@@ -10,6 +10,33 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
   const loadingArticles = ref(false)
   const initialized = ref(false)
 
+  // 文章缓存上限：只淘汰「非当前文件夹」的旧条目；返回该文件夹时 navigateTo() 会重新拉取。
+  // 当前文件夹的文章保留完整对象（列表卡片要用 content 首行做预览），避免列表显示空洞。
+  const MAX_ARTICLE_CACHE = 200
+  const articleAccessOrder = [] // 非响应式 LRU 顺序，不参与 Vue 依赖追踪
+  function touchArticle(id) {
+    if (!id) return
+    const i = articleAccessOrder.indexOf(id)
+    if (i >= 0) articleAccessOrder.splice(i, 1)
+    articleAccessOrder.push(id)
+  }
+  function pruneArticleCache() {
+    for (const id of Object.keys(articles.value)) {
+      if (!articleAccessOrder.includes(id)) touchArticle(id)
+    }
+    const current = currentFolderId.value
+    const stale = articleAccessOrder.filter(
+      (id) => articles.value[id] && articles.value[id].folderId !== current,
+    )
+    const excess = stale.length - MAX_ARTICLE_CACHE
+    if (excess <= 0) return
+    for (const id of stale.slice(0, excess)) {
+      delete articles.value[id]
+      const i = articleAccessOrder.indexOf(id)
+      if (i >= 0) articleAccessOrder.splice(i, 1)
+    }
+  }
+
   // ===== 从 API 加载数据 =====
   async function loadFolders() {
     loading.value = true
@@ -180,7 +207,9 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
       const res = await api.fetchArticles(folderId)
       for (const item of res.data) {
         articles.value[item.id] = item
+        touchArticle(item.id)
       }
+      pruneArticleCache()
     } catch (err) {
       console.error('加载文章失败:', err)
     }
@@ -191,6 +220,8 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
     try {
       const res = await api.createArticle(data)
       articles.value[res.data.id] = res.data
+      touchArticle(res.data.id)
+      pruneArticleCache()
       return true
     } catch (err) {
       console.error('创建文章失败:', err)
@@ -202,6 +233,8 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
     try {
       await api.deleteArticle(articleId)
       delete articles.value[articleId]
+      const i = articleAccessOrder.indexOf(articleId)
+      if (i >= 0) articleAccessOrder.splice(i, 1)
       return true
     } catch (err) {
       console.error('删除文章失败:', err)
@@ -216,6 +249,8 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
         if (data.title !== undefined) articles.value[articleId].title = data.title
         if (data.content !== undefined) articles.value[articleId].content = data.content
         if (data.folderId !== undefined) articles.value[articleId].folderId = data.folderId
+        touchArticle(articleId)
+        pruneArticleCache()
       }
       return true
     } catch (err) {
@@ -286,6 +321,7 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
   return {
     folders,
     articles,
+    touchArticle,
     currentFolderId,
     currentFolder,
     currentChildren,

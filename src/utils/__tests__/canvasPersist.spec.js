@@ -117,6 +117,24 @@ describe('createStrokeWriter', () => {
     expect(writer.pending()).toBeNull()
   })
 
+  it('同文章待写快照超过上限时合并，避免慢网时队列无限增长', async () => {
+    let releaseFirst
+    const save = vi.fn((id, strokes) => {
+      if (strokes[0].n === 1) return new Promise((r) => { releaseFirst = r })
+      return Promise.resolve()
+    })
+    const writer = createStrokeWriter({ save })
+    writer.commit('a1', [{ n: 1 }]) // 在途，不参与合并
+    for (let n = 2; n <= 9; n++) writer.commit('a1', [{ n }])
+    expect(save).toHaveBeenCalledTimes(1) // 其余 8 笔都在排队
+    releaseFirst()
+    await writer.flush()
+    // 在途 1 个 + 队列上限 4 个；中间快照被最新整幅覆盖，最终落库的是 [1,2,3,4,9]
+    expect(save).toHaveBeenCalledTimes(5)
+    expect(save.mock.calls.map(([, strokes]) => strokes[0].n)).toEqual([1, 2, 3, 4, 9])
+    expect(writer.pending()).toBeNull()
+  })
+
   it('flush 在全部写入结束前不提前 resolve', async () => {
     let release
     const save = vi.fn(() => new Promise((r) => { release = r }))

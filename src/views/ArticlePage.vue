@@ -533,6 +533,7 @@ async function loadArticle(id) {
     const res = await fetchArticle(id)
     if (res.status === 'ok') {
       store.articles[id] = res.data
+      store.touchArticle(id) // 刷新文章缓存 LRU，避免常被当作淘汰候选
     } else console.error('获取文章失败:', res)
   } catch (err) {
     console.error('获取文章异常:', err)

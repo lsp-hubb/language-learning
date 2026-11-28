@@ -29,7 +29,6 @@ const lastY = ref(0)
 const eraseStartX = ref(0) // 橡皮擦虚线框选起点
 const eraseStartY = ref(0)
 const strokes = ref([])
-const savedCanvasData = ref(null)
 
 let _resizeObserver = null
 let _observedBody = null // 当前被观察的 .reader-body，切换文章后 DOM 会换新
@@ -137,7 +136,6 @@ function _relayout() {
   if (_disposed || !props.drawMode || !drawCanvas.value) return
   _initCanvas()
   _redrawAll()
-  _saveCanvas()
   _bindResizeObserver()
 }
 
@@ -148,7 +146,10 @@ watch(
     if (_disposed) return
     if (val) {
       // 组件可能是随 v-if="article" 重建的新实例（书签跳到未缓存文章），
-      // 走 immediate 分支，需自己初始化并加载该文章笔迹
+      // 走 immediate 分支，需自己初始化并加载该文章笔迹。
+      // 重新开启时内存里可能还留着上次开启的同一批笔迹：先清空再以服务端为准，
+      // 否则 _loadStrokes() 合并旧 + 新会得到重复线，半透明红底逐次叠加越来越深。
+      strokes.value = []
       _initCanvas()
       await _loadStrokes()
       _bindResizeObserver()
@@ -205,7 +206,6 @@ watch(() => props.articleId, async () => {
     await strokeWriter.flush()
     if (_disposed || seq !== _switchSeq) return
     strokes.value = []
-    savedCanvasData.value = null
     if (!props.drawMode) return
     // canvas 带 :key="articleId"，切文章会重建 DOM，需等下一帧
     await nextTick()
@@ -256,35 +256,26 @@ async function _loadStrokes() {
       return
     }
     _clearLoadFailure()
-    // 旧格式笔迹直接丢弃：标记补偿提交，finally 里把清理后的快照覆盖入库
-    const cleaned = loaded.filter(isCurrentStroke)
+    // 旧格式笔迹直接丢弃；同组同文本区间的历史重复线也去重，避免半透明红底叠加变深。
+    // 有丢弃 / 去重时标记补偿提交，finally 里把清理后的快照覆盖入库。
+    const seen = new Set()
+    const cleaned = []
+    for (const s of loaded) {
+      if (!isCurrentStroke(s)) continue
+      const key = `${s.groupId}|${s.t.pIdx}|${s.t.start}|${s.t.end}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      cleaned.push(s)
+    }
     if (cleaned.length !== loaded.length) _suppressedCommit = true
     // 加载在途期间用户可能已画出新笔迹，合并而不是覆盖，避免丢失
     strokes.value = mergeLoadedStrokes(cleaned, strokes.value)
-    if (strokes.value.length > 0) {
-      _redrawAll()
-      _saveCanvas()
-    } else if (savedCanvasData.value) {
-      _drawImg(savedCanvasData.value)
-    }
+    _redrawAll() // 无笔迹时也要清空旧画面；笔迹数组是唯一数据源，不再用 dataURL 回填
   } finally {
     // 只解除「本次加载」标志：连续加载时旧回调不得提前放开窗口
     if (token === _loadToken) _loading = false
     _flushSuppressedCommit()
   }
-}
-// 只保存内存快照用于重绘；落库由每次笔迹变更的 _commitStrokes() 负责
-function _saveCanvas() {
-  const c = drawCanvas.value
-  if (!c) return
-  savedCanvasData.value = c.toDataURL()
-}
-function _drawImg(url) {
-  const c = drawCanvas.value
-  if (!c) return
-  const img = new Image()
-  img.onload = () => c.getContext('2d').drawImage(img, 0, 0)
-  img.src = url
 }
 // ===== 段落列表：文本区间锚点按段落序号 + 段内字符起止定位 =====
 function _blocks() {
@@ -512,7 +503,6 @@ function _eraseRect(rx, ry, rw, rh) {
   if (changed) {
     strokes.value = strokes.value.filter((s) => !(s.groupId && eraseGroups.has(s.groupId)))
     _redrawAll()
-    _saveCanvas()
     _commitStrokes() // 删一笔立即入库
   }
 }
@@ -558,7 +548,6 @@ function endDraw() {
   isDrawing.value = false
   _eraseRect(eraseStartX.value, eraseStartY.value, lastX.value - eraseStartX.value, lastY.value - eraseStartY.value)
   _redrawAll()
-  _saveCanvas()         // 仅更新内存快照；命中删除已由 _eraseRect 即时入库
 }
 
 // ===== 选中文本 → 自动在该行文字下方加线 =====
@@ -770,7 +759,6 @@ function applySelectionLines() {
     }
   }
   _redrawAll()
-  _saveCanvas()
   _commitStrokes() // 画一笔（或取消一组）立即入库
   // 清除选区：::selection 的粉色只覆盖字形区，与 canvas 红底（整行盒）几何不一致，
   // 两者叠加会视觉割裂。线已记下文本锚点，选区只是触发动作，无需保留。
@@ -890,7 +878,6 @@ function doNew() {
   const c = drawCanvas.value
   if (!c) return
   c.getContext('2d').clearRect(0, 0, c.width, c.height)
-  savedCanvasData.value = null
   strokes.value = []
   _commitStrokes() // 清空立即入库（写入空数组）
 }

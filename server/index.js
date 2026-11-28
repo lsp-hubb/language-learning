@@ -1116,7 +1116,11 @@ function synthTtsBatch(items, voice, rate) {
     )
     proc.stdout.on('data', (d) => { out += d.toString('utf8') })
     proc.stderr.on('data', (d) => { err += d.toString('utf8') })
-    proc.on('error', reject)
+    proc.on('error', (err) => {
+      // spawn 失败可能不再触发 close；不清理会遗留一个最长约 93s 的 kill 定时器
+      clearTimeout(timer)
+      reject(err)
+    })
     proc.on('close', (code) => {
       clearTimeout(timer)
       if (code !== 0) {

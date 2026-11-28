@@ -33,13 +33,28 @@ export function createStrokeWriter({
   const waiters = []
   let running = false
   let lastFailed = null
+  // 后端是整幅快照覆盖：同一篇文章堆积的中间快照没有意义。
+  // 只合并「尚未开始」的排队项（在途的 queue[0] 不动），避免慢网时队列无上限增长。
+  const MAX_PENDING_PER_ARTICLE = 4
 
   const clone = (arr) => JSON.parse(JSON.stringify(arr ?? []))
 
   /** 一次笔迹变更后立即调用；无防抖，立即发起（或排队）写入 */
   function commit(articleId, strokes) {
     if (!articleId || articleId === 'default') return
-    queue.push({ articleId, strokes: clone(strokes), attempts: 0 })
+    const snapshot = clone(strokes)
+    const pending = []
+    for (let i = running ? 1 : 0; i < queue.length; i++) {
+      if (queue[i].articleId === articleId) pending.push(queue[i])
+    }
+    const last = pending[pending.length - 1]
+    if (pending.length >= MAX_PENDING_PER_ARTICLE && last) {
+      // 用最新整幅快照覆盖最后一个排队项：中间版本会被最终版本取代
+      last.strokes = snapshot
+      last.attempts = 0
+    } else {
+      queue.push({ articleId, strokes: snapshot, attempts: 0 })
+    }
     void drain()
   }
 

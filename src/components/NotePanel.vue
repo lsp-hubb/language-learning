@@ -658,6 +658,13 @@ export default {
     if (this._noteScrollTimer) clearTimeout(this._noteScrollTimer)
     clearTimeout(this._annotTipTimer)
     clearTimeout(this._annotSpeechTimer)
+    if (this._tipTimers) {
+      for (const entry of this._tipTimers) {
+        clearTimeout(entry.timer)
+        if (entry.el && entry.el.parentNode === document.body) document.body.removeChild(entry.el)
+      }
+      this._tipTimers = []
+    }
   },
   methods: {
     // 把当前笔记的全部英文行同步给正文逐句朗读（定位交给 ArticleReader）。
@@ -818,19 +825,7 @@ export default {
         }
       }
       // 在右键位置附近轻提示结果
-      if (ok) {
-        const tip = document.createElement('div')
-        tip.textContent = '已复制：' + text
-        tip.style.cssText =
-          'position:fixed;z-index:9999;left:' +
-          (e.clientX + 8) +
-          'px;top:' +
-          (e.clientY + 8) +
-          'px;background:rgba(0,0,0,.75);color:#fff;' +
-          'padding:4px 10px;border-radius:4px;font-size:12px;pointer-events:none;'
-        document.body.appendChild(tip)
-        setTimeout(() => document.body.removeChild(tip), 1200)
-      }
+      if (ok) this.showTip('已复制：' + text, e.clientX, e.clientY, 1200)
     },
     // 判断某个词汇项是否被标记为重点
     isMarked(noteIndex, v) {
@@ -1975,8 +1970,10 @@ export default {
       }
       return [Math.max(160, window.innerWidth / 2), 120]
     },
-    // 轻提示：在指定位置短暂显示一段文字（与复制提示同款）
-    showTip(msg, x, y) {
+    // 轻提示：在指定位置短暂显示一段文字（与复制提示同款）。
+    // 记录到 _tipTimers，卸载时统一清 timer 并移除 DOM，避免时间窗内卸载留下孤儿节点。
+    showTip(msg, x, y, duration = 1600) {
+      if (!this._tipTimers) this._tipTimers = []
       const tip = document.createElement('div')
       tip.textContent = msg
       tip.style.cssText =
@@ -1987,7 +1984,13 @@ export default {
         'px;background:rgba(0,0,0,.75);color:#fff;' +
         'padding:4px 10px;border-radius:4px;font-size:12px;pointer-events:none;'
       document.body.appendChild(tip)
-      setTimeout(() => document.body.removeChild(tip), 1600)
+      const entry = { el: tip, timer: 0 }
+      entry.timer = setTimeout(() => {
+        if (tip.parentNode === document.body) document.body.removeChild(tip)
+        const idx = this._tipTimers.indexOf(entry)
+        if (idx >= 0) this._tipTimers.splice(idx, 1)
+      }, duration)
+      this._tipTimers.push(entry)
     },
   },
 }

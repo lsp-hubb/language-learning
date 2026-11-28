@@ -72,6 +72,12 @@ async function open() {
 
 function close() {
   showDialog.value = false
+  resetIfClosed()
+}
+
+// 关闭后释放 bundle / audioSidecar 等大对象；导入请求在途时等 finally 再释放，避免误清状态
+function resetIfClosed() {
+  if (!showDialog.value && !busy.value && !audioBusy.value) reset()
 }
 
 function reset() {
@@ -199,6 +205,7 @@ async function doImport() {
     error.value = err.message || '导入失败'
   } finally {
     busy.value = false
+    resetIfClosed()
   }
 }
 
@@ -215,6 +222,7 @@ async function doImportAudio() {
     audioError.value = err.message || '音频导入失败'
   } finally {
     audioBusy.value = false
+    resetIfClosed()
   }
 }
 

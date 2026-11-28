@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, nextTick, computed } from 'vue'
+import { ref, watch, nextTick, computed, onUnmounted } from 'vue'
 import { lookupWord, fetchSuggestions } from '@/api'
 import { useWordTts } from '@/composables/useWordTts'
 import { isLongQuery, lookupErrorMessage } from '@/utils/wordQuery'
@@ -311,6 +311,11 @@ function onDragEnd() {
   document.removeEventListener('mouseup', onDragEnd)
   savePos(cardPos.value.x, cardPos.value.y)
 }
+onUnmounted(() => {
+  // 拖拽中关闭卡片 / 切页时，document 监听不会随 DOM 一起释放
+  document.removeEventListener('mousemove', onDragMove)
+  document.removeEventListener('mouseup', onDragEnd)
+})
 </script>
 
 <template>

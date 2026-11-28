@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import pdfIcon from './icons/pdf文件.svg'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
@@ -31,6 +31,9 @@ const exporting = ref(false)
 const checking = ref(false)
 const serviceUp = ref(null) // null=未检测，true/false=检测结果
 const checked = ref(false)
+// 导出产生的 blob URL 与延迟 revoke 定时器：组件卸载时立即清理，避免大 PDF 短时堆积
+const objectUrls = new Set()
+const revokeTimers = new Set()
 
 // 指示灯：绿=服务已连接，红=服务未启动，黄闪=检测中
 const dotClass = computed(() => {
@@ -172,6 +175,7 @@ async function handleExport() {
     // 服务回写：1 = 已附带笔记侧片段（笔记全文或批注/重点节任一有内容；全空时为 0）
     const withNotes = res.headers.get('X-Include-Notes') === '1'
     const url = URL.createObjectURL(await res.blob())
+    objectUrls.add(url)
     const a = document.createElement('a')
     a.href = url
     a.download =
@@ -180,7 +184,12 @@ async function handleExport() {
     document.body.appendChild(a)
     a.click()
     a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 40000)
+    const timer = setTimeout(() => {
+      revokeTimers.delete(timer)
+      objectUrls.delete(url)
+      URL.revokeObjectURL(url)
+    }, 40000)
+    revokeTimers.add(timer)
 
     loadingMsg.close()
     const parts = []
@@ -199,6 +208,12 @@ async function handleExport() {
 }
 
 onMounted(checkService)
+onUnmounted(() => {
+  for (const timer of revokeTimers) clearTimeout(timer)
+  revokeTimers.clear()
+  for (const url of objectUrls) URL.revokeObjectURL(url)
+  objectUrls.clear()
+})
 </script>
 
 <template>

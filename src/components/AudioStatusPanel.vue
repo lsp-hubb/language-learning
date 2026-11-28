@@ -20,6 +20,7 @@ const error = ref('')
 const data = ref(null)
 const showDetail = ref(false)
 let reqId = 0
+let disposed = false
 const CHECK_INTERVAL_MS = 1000
 let checkTimer = 0
 const panelEl = ref(null)
@@ -30,7 +31,7 @@ function stopDetection() {
 }
 function scheduleNext() {
   stopDetection()
-  if (!props.visible) return
+  if (disposed || !props.visible) return
   checkTimer = setTimeout(refresh, CHECK_INTERVAL_MS)
 }
 
@@ -45,7 +46,7 @@ function handleStatus(res) {
 }
 
 async function refresh() {
-  if (!props.visible) return
+  if (disposed || !props.visible) return
   const id = ++reqId
   const firstLoad = !data.value
   if (firstLoad) loading.value = true
@@ -53,16 +54,17 @@ async function refresh() {
   let allReady = false
   try {
     const res = await fetchReadTtsStatus(props.texts)
-    if (id !== reqId) return
+    if (disposed || id !== reqId) return
     data.value = res
     allReady = handleStatus(res)
   } catch (e) {
-    if (id !== reqId) return
+    if (disposed || id !== reqId) return
     error.value = e?.message || '查询失败'
     data.value = null
   } finally {
-    if (id === reqId && firstLoad) loading.value = false
+    if (!disposed && id === reqId && firstLoad) loading.value = false
   }
+  if (disposed) return
   if (allReady) {
     stopDetection()
     return
@@ -91,6 +93,8 @@ watch(() => props.visible, (v) => {
   }
 })
 onUnmounted(() => {
+  disposed = true
+  reqId++ // 作废在途请求，回包后不再写状态 / 不再排下一次轮询
   stopDetection()
   clearTimeout(docListenTimer)
   document.removeEventListener('click', onDocClick)

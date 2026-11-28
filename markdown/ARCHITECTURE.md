@@ -11,7 +11,7 @@
 3. **单页阅读视图** — 滚动阅读，两端对齐排版，滚动条在容器右侧；工具栏 A−/A+ 调字号（12–32px）
 4. **智能单词查询** — 选中英文单词后，自动查询有道词典，弹出浮动词卡展示音标、释义；音标区鼠标悬停自动播放英式/美式发音；支持 T 键全局开关（默认关闭；工具栏「查词」下拉的「自动查词」项等价切换）
 5. **PDF 风格批注** — 黄色高亮(E键) + 红色下划线(W键, `#e74c3c`)：屏幕上高亮为「经典荧光笔」渐变（`linear-gradient(120deg,#fff9b0,#fff176)`，参考 `标注方式大全.html` 的 `.mark-yellow`），数据色仍记 `#FFEB3B`（供 PDF 导出 Highlight 注释）；悬停 200ms 查看注释并自动播发音，点击编辑/自动填入查词结果，同类型不可重叠，按 Delete 键删除，数据保存在 MySQL。
-6. **画布（选中即标注）** — **进入文章页默认开启**（`useCanvas.drawMode` 初值 `true`，工具态 `drawActive` 仍默认关闭、不拦截鼠标），Ctrl+R 开关，**不支持手画**：选中正文文本即按固定的红色波浪线 + 红色背景（参考 `下划线.html` 的 `.wavy-bg`）在该行下方生成笔迹；无样式切换控件，正文无选区时右键开/关「自动添加」（**默认关**，开启绿/关闭红通知）；橡皮擦(1)保留，笔迹按文章 ID 存入 MySQL，**每画一笔 / 删一笔 / 清空都立即入库**（串行写入、失败重试、页面关闭兜底），与批注一样无「未保存」窗口
+6. **画布（选中即标注）** — **进入文章页默认开启**（`useCanvas.drawMode` 初值 `true`，工具态 `drawActive` 仍默认关闭、不拦截鼠标），Ctrl+R 开关，**不支持手画**：选中正文文本即按固定的红色波浪线 + 红色背景（参考 `下划线.html` 的 `.wavy-bg`）在该行下方生成笔迹；无样式切换控件，正文无选区时右键开/关「自动添加」（**默认关**，不弹通知，左下状态按钮显示开 / 关）；橡皮擦(1)保留，笔迹按文章 ID 存入 MySQL，**每画一笔 / 删一笔 / 清空都立即入库**（串行写入、失败重试、页面关闭兜底），与批注一样无「未保存」窗口
 7. **段落编号提示** — 鼠标悬停段落时左侧浮出「第 N 段」（CSS `counter` + `::before`）
 8. **收藏文章** — 文章卡片右上角 SVG 书签图标，切换收藏状态，数据持久化
 9. **右侧面板（AI / 笔记）** — 右侧悬浮面板（46vw），通过工具栏开关互斥切换显示内容（面板内无标签栏）：
@@ -207,6 +207,21 @@ PdfExportButton.vue ──直连──> pdf_service.py :5057
   服务未启动时按钮显示红灯并提示，不影响其他功能
 - **局域网访问**：其他设备通过 `http://<主机IP>:5173` 访问。
   注意 5057 只监听 `127.0.0.1`，**局域网设备无法使用 PDF 导出**（该场景未支持）
+
+---
+
+## 资源释放与内存管理
+
+长时间使用（频繁切文章 / 反复开关画布 / 多次导出 PDF）时，避免监听、异步轮询和大对象在组件卸载后残留：
+
+- `AudioStatusPanel.vue`：`disposed` 标志 + 卸载时 `reqId++` 作废在途请求；停掉 1 秒轮询、`document` click 监听与延迟注册定时器，在途回包不再写状态、也不再拉起下一轮
+- `ManualWordCard.vue`：`onUnmounted` 移除 `document` 的 `mousemove` / `mouseup` 拖拽监听（拖拽中关闭卡片 / 切页同样释放）
+- `NotePanel.vue`：轻提示统一走 `showTip()`，timer 与 body 节点登记在 `_tipTimers`，`beforeUnmount` 统一清理；词汇右键复制提示复用同一路径，不再单独裸 `setTimeout`
+- `FolderImportDialog.vue`：关闭后 `resetIfClosed()` 释放 `bundle` / `audioSidecar` 等大对象；导入请求在途时等 `finally` 再释放，避免误清状态
+- `PdfExportButton.vue`：blob URL 与 40 秒 `revoke` 定时器集中登记，`onUnmounted` 立即 `clearTimeout` + `revokeObjectURL`
+- `server/index.js`：TTS 合成子进程 `spawn` 失败时先 `clearTimeout(timer)` 再 reject，避免遗留最长约 93s 的 kill 定时器
+- 画布：不再保留 dataURL 内存快照，`strokes` 数组是唯一数据源，重绘只走 `_redrawAll()`；写入队列按文章限制待写快照数（见「画布」章节）
+- `fileExplorer` store：文章缓存 LRU 上限（见「Pinia Store」章节）
 
 ---
 
@@ -522,7 +537,7 @@ App.vue
 - **橡皮擦**：拖拽绘制淡蓝色虚线框，框内及与边框相交的笔触被删除；按钮再按一次即关闭工具（只按 `drawActive` 判断，不依赖 `drawTool`）。工具激活时 canvas 改为 `pointer-events:auto`，会拦截覆盖区域内的点击，故固定工具栏 `.canvas-tools` / `.reader-left-tools` 的 `z-index`（1000）必须高于 canvas（900）：侧面板展开时阅读区从 x=0 铺开，canvas 恰好盖住左下角，层级过低会出现「开启橡皮后按钮点不到、无法关闭工具」
 - **画布范围**：仅限于 `.reader-content` 容器内（高度为 `scrollHeight`，随内容滚动）
 - **与注释共存**：工具关闭时画布 `pointer-events: none`，可正常查词注释，也是「选中即自动添加」的工作态；工具激活时自动关闭查词/批注卡片并取消文本选中（此时无法选中文本，自动加线不触发）
-- **数据存储（即时入库）**：每篇文章笔迹经 API 保存在 MySQL `canvas_strokes` 表，自动建表。**无防抖**：每次笔迹变更（选中加线 / 橡皮擦删除 / 清空）都立刻调用 `_commitStrokes()` → `src/utils/canvasPersist.js` 的 `createStrokeWriter` 串行写入 `POST /api/canvas-strokes/:articleId`（整幅快照覆盖）。串行是必须的，否则旧的慢请求会后到并抹掉刚画的一笔；`commit()` 克隆快照并冻结 `articleId`，切文章不会串写到新文章。写入失败按退避重试 3 次，仍失败则 `notifyError` 提示并保留 `pending()` 快照；`pagehide` / `visibilitychange(hidden)` / 组件卸载时用 `sendCanvasStrokesBeacon()`（`navigator.sendBeacon`，失败回退 `fetch keepalive`）兜底投递，避免刷新或页面切换丢数据。
+- **数据存储（即时入库）**：每篇文章笔迹经 API 保存在 MySQL `canvas_strokes` 表，自动建表。**无防抖**：每次笔迹变更（选中加线 / 橡皮擦删除 / 清空）都立刻调用 `_commitStrokes()` → `src/utils/canvasPersist.js` 的 `createStrokeWriter` 串行写入 `POST /api/canvas-strokes/:articleId`（整幅快照覆盖）。串行是必须的，否则旧的慢请求会后到并抹掉刚画的一笔；`commit()` 克隆快照并冻结 `articleId`，切文章不会串写到新文章。写入失败按退避重试 3 次，仍失败则 `notifyError` 提示并保留 `pending()` 快照；`pagehide` / `visibilitychange(hidden)` / 组件卸载时用 `sendCanvasStrokesBeacon()`（`navigator.sendBeacon`，失败回退 `fetch keepalive`）兜底投递，避免刷新或页面切换丢数据。写入队列设 `MAX_PENDING_PER_ARTICLE = 4`：同一文章尚未开始的排队快照超过 4 个时，用最新整幅快照覆盖最后一个排队项，避免慢网 / 失败重试时全量笔迹快照无限堆积（在途的那一个不动）。
 - **笔迹格式**：`{ type: 'double', origin: 'selection', groupId, style: 'redWavyBg', color, h, x1, y1, x2, y2, t: { pIdx, start, end } }`（`t` 为段落字符区间锚点，重绘 / 重合 / 擦除一律按 `_textLineGeom(t)` 定位；`groupId` 把同一次跨行选区的多条线作为整组）。不再有 `a1/a2` 像素锚点、`pen` / `wavy` 手绘线、`type:'rect'` 等旧格式：加载时由 `isCurrentStroke()` 直接过滤并把清理结果覆盖入库。
 - **跨设备共享**：笔迹存入 MySQL，局域网多设备可共享同一画布内容
 - **侧边栏兼容**：画布工具栏随右侧面板开闭平移（`translateX(calc(-50% - 23vw))`）
@@ -531,7 +546,7 @@ App.vue
   - **画布保持开启**：`goToArticle()` 不重置 `drawMode`（连续浏览同文件夹时可继续画线），但会把 `drawActive` 置 false —— 橡皮激活时 canvas 的 `pointer-events:auto` 会拦截新文章正文、且 `collectSelectionLines()` 会静默跳过「选中即加线」。书签面板仍保持打开
   - **正文稳定后重排**：`ArticlePage.loadArticle()` 在 `await loadAnnotations()` + `nextTick()` + `applyReaderScroll()` 之后递增 `contentReadyTick`，经 `ArticleReader` 传到 `DrawCanvas`；后者重置 `refCanvasW/H` 并 `_relayout()`（`_initCanvas` + `_redrawAll`），修正 `scrollHeight` 与 `.para-block` 锚点。`ResizeObserver` 同时观察 `.reader-content` 与 `.reader-body`（容器是固定视口，文章变长只改 `.reader-body` 高度），覆盖批注渲染 / 字号变化；DOM 重建时按 `_observedBody` 重新绑定
   - **组件重建路径**：目标文章未缓存时 `v-if="article"` 会卸载重建 `ArticleReader`/`DrawCanvas`，新实例不触发非 immediate 的 `articleId` watch，靠 `watch(drawMode, {immediate:true})` 初始化并加载；`contentReadyTick` watch 也设 `immediate:true` 兜底。旧实例 `onUnmounted` 置 `_disposed`，在途异步回调全部退出
-  - **窗口期不丢笔迹**：`_switching`（切文章）/ `_loading`（加载在途）期间 `applySelectionLines` / `_eraseRect` / `doNew` 直接忽略操作（正文正在替换，锚点不可靠），`_commitStrokes()` 也会记 `_suppressedCommit` 而不整幅写库；窗口结束后 `_flushSuppressedCommit()` 按「加载结果 + 本地新笔迹」的最终快照补一次入库。加载成功时 `mergeLoadedStrokes()` 把在途新笔迹追加在服务端结果之后，不再互相覆盖
+  - **窗口期不丢笔迹**：`_switching`（切文章）/ `_loading`（加载在途）期间 `applySelectionLines` / `_eraseRect` / `doNew` 直接忽略操作（正文正在替换，锚点不可靠），`_commitStrokes()` 也会记 `_suppressedCommit` 而不整幅写库；窗口结束后 `_flushSuppressedCommit()` 按「加载结果 + 本地新笔迹」的最终快照补一次入库。加载成功时 `mergeLoadedStrokes()` 把在途新笔迹追加在服务端结果之后，不再互相覆盖；**重新开启画布**（`drawMode: false→true`）时先清空内存笔迹与快照，再以服务端为准重新加载，加载时按 `groupId + t.pIdx/start/end` 去重（有去重则补偿提交），避免同批笔迹重复绘制导致半透明红底逐次叠加变深
 - **关闭画布 / 组件卸载**：不再「补一次保存」（已无未保存数据），只等待在途写入结束并对未确认快照做 beacon 兜底
 - **加载失败兜底**：自动重试一次，仍失败则回退读 `localStorage._canvas_strokes_<articleId>`；若两者都为空，置 `_loadFailed` 并**暂停一切写入**（整幅覆盖会抹掉服务端已有笔迹），提示用户刷新重试；加载恢复成功即自动解除保护
 
@@ -989,7 +1004,7 @@ ArticleToolbar.vue
 **核心状态**：
 
 - `folders` — `{ id → folder }` 映射，含虚拟 `root` 根节点
-- `articles` — `{ articleId → article }` 映射
+- `articles` — `{ articleId → article }` 映射；非响应式的 `articleAccessOrder` 维护 LRU，`MAX_ARTICLE_CACHE = 200` 只淘汰**非当前文件夹**的旧文章缓存（当前列表卡片要读 `content` 首行做预览，故保留完整对象），返回该文件夹时 `navigateTo()` 会重新拉取。文章读取 / 创建 / 更新都会 `touchArticle(id)` 刷新顺序
 - `currentFolderId` — 当前浏览的文件夹 ID
 - `loading` / `loadingArticles` / `initialized` — 加载状态
 - `showTrash` / `trashedFolders` / `trashedArticles` — 回收站的显示开关与内容
@@ -1007,7 +1022,7 @@ ArticleToolbar.vue
 - `loadFolders()` / `initDB()` / `restoreFolder()`
 - `navigateTo(id)` / `getChildren(id)`
 - `createFolder()` / `renameFolder()` / `deleteFolder()`
-- `loadArticles()` / `createArticle()` / `deleteArticle()` / `updateArticle()`
+- `loadArticles()` / `createArticle()` / `deleteArticle()` / `updateArticle()` / `touchArticle(id)` — 加载 / 创建 / 更新刷新 LRU 并修剪缓存，删除同步移除缓存与 LRU 条目
 - `loadTrash()` / `restoreFromTrash(id)` / `permanentDelete(id)` — 回收站
 - `loadFavorites()` / `isFavorited(id)` / `toggleFavorite(id)`
 
