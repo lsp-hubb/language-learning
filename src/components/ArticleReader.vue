@@ -1,5 +1,5 @@
 <script setup>
-import DrawCanvas from './DrawCanvas.vue'
+import RedLineOverlay from './RedLineOverlay.vue'
 import AudioStatusPanel from './AudioStatusPanel.vue'
 
 import { ref, inject, watch, onMounted, onUnmounted, nextTick, computed } from 'vue'
@@ -23,8 +23,6 @@ const props = defineProps({
   article: { type: Object, required: true },
   paragraphSegments: { type: Array, required: true },
   drawMode: Boolean,
-  drawActive: Boolean,
-  drawTool: String,
   drawColor: String,
   articleId: String,
   // 正文渲染完成计数：文章数据/批注/滚动恢复落地后由 ArticlePage 递增
@@ -43,24 +41,12 @@ const emit = defineEmits([
   'annotMouseLeave',
   'annotClick',
   'scrollAway',
-  'toggleTool',
-  'toggleDraw',
-  'closeCanvas',
-  'newCanvas',
-  'update:tool',
   'toggleBookmarks',
   'toggleAnnotationsLandscape',
 ])
 
 const hoveredPara = ref(-1)
-const drawCanvasRef = ref(null)
-// 选中文本自动添加线（右键开/关），单源状态，下传 DrawCanvas 并在左下控件显示
-const autoAddLines = ref(false) // 默认关闭：进入文章不自动加线，需右键或点状态按钮开启
-
-// 左下状态按钮切换：只翻转状态，不弹消息（状态按钮本身显示开 / 关）
-function toggleAutoAddLines() {
-  autoAddLines.value = !autoAddLines.value
-}
+const overlayRef = ref(null)
 
 // 朗读音色切换：在「音频准备情况」面板点选 Andrew / Emma / Ryan（原工具条循环按钮已移除）。
 // 正在朗读时取同段文本的新音色缓存音频，按词偏移对齐后从【下一个词】续播；
@@ -982,18 +968,9 @@ function onAnnotLeave() {
 function onAnnotClick(e, annotation) {
   emit('annotClick', e, annotation)
 }
-// 橡皮擦开关：工具已激活就关闭，不依赖 drawTool 的值（状态不一致时也能关掉）
-function onEraserClick() {
-  if (props.drawActive) {
-    emit('toggleTool')
-  } else {
-    emit('update:tool', 'eraser')
-    emit('toggleTool')
-  }
-}
-// 「新画布」清空当前画布（保留开启态），复用 DrawCanvas 暴露的 clearCanvas
+// 清空全部红线标记（保留标记层开启态），复用 RedLineOverlay 暴露的 clearCanvas
 function onNewCanvas() {
-  drawCanvasRef.value?.clearCanvas?.()
+  overlayRef.value?.clearCanvas?.()
 }
 function onWheel() {
   emit('scrollAway')
@@ -1030,12 +1007,6 @@ function onWheel() {
               <path d="M22 20H2" />
             </svg>
           </button>
-          <button class="lt-btn" :class="{ active: drawMode }" title="启动/关闭画布 (Ctrl+R)" @click="emit('toggleCanvas')">
-            <svg class="lt-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 20h9" />
-              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-            </svg>
-          </button>
           <button
             class="lt-btn"
             :class="{ active: annotationsLandscape }"
@@ -1049,37 +1020,9 @@ function onWheel() {
           </button>
         </div>
       </div>
-      <!-- 画布控件：开启后左下贴边，独立于左侧工具条 -->
-      <div v-if="drawMode" class="canvas-tools">
-        <!-- 右键「选中文本自动添加线」开关状态指示 -->
-        <button
-          class="lt-status"
-          :class="autoAddLines ? 'on' : 'off'"
-          :title="`右键开关「选中文本自动添加线」：当前${autoAddLines ? '开启（选中不可跨段落）' : '关闭（选中可跨段落）'}`"
-          @click="toggleAutoAddLines"
-        >
-          <svg class="lt-switch" viewBox="0 0 1024 1024" width="20" height="20" fill="currentColor">
-            <path d="M661.3504 195.1744H362.6496A313.8048 313.8048 0 0 0 48.896 508.9792a313.8048 313.8048 0 0 0 313.7536 313.7536h298.7008a313.8048 313.8048 0 0 0 313.7536-313.7536 313.8048 313.8048 0 0 0-313.7536-313.8048zM372.3776 744.96a235.9808 235.9808 0 1 1 235.9296-235.9808 235.9808 235.9808 0 0 1-235.9296 235.9808z" />
-          </svg>
-          <b>{{ autoAddLines ? '开' : '关' }}</b>
-        </button>
-        <button
-          class="lt-cbtn"
-          :class="{ active: drawActive && drawTool === 'eraser' }"
-          title="橡皮擦"
-          @click="onEraserClick"
-        >
-          <svg viewBox="0 0 1024 1024" width="18" height="18" fill="currentColor">
-            <path d="M567.494 765.551L270.292 557.448c-22.62-15.839-28.117-47.016-12.278-69.636l234.648-335.113c15.84-22.62 47.017-28.118 69.637-12.28L859.5 348.524c22.62 15.839 28.118 47.016 12.28 69.636L637.13 753.272c-15.839 22.62-47.016 28.118-69.636 12.28zM382.44 861.973L242.979 764.32c-45.241-31.678-56.236-94.032-24.558-139.273l22.28-31.82 303.294 212.369-22.28 31.82c-31.678 45.24-94.033 56.235-139.273 24.557z" />
-          </svg>
-        </button>
-        <button class="lt-cbtn lt-cbtn-primary" title="完成并关闭画布" @click="emit('closeCanvas')">
-          <svg viewBox="0 0 1024 1024" width="18" height="18" fill="currentColor">
-            <path d="M512 64A448 448 0 1 1 64 512 448 448 0 0 1 512 64m0-64a512 512 0 1 0 512 512A512 512 0 0 0 512 0z" />
-            <path d="M790.4 304.96a32 32 0 0 0-22.72 9.28L428.16 653.76l-160-160a32 32 0 0 0-42.56 0l-1.6 2.88a32 32 0 0 0 0 42.88l182.4 182.08a28.8 28.8 0 0 0 21.12 8.96 29.44 29.44 0 0 0 21.44-8.96L812.8 359.68a32 32 0 0 0 0-45.12 32 32 0 0 0-22.4-9.28z" />
-          </svg>
-        </button>
-        <button class="lt-cbtn" title="清空当前画布" @click="onNewCanvas">
+      <!-- 红线标记控件：左下贴边，独立于左侧工具条 -->
+      <div v-if="drawMode" class="redline-tools">
+        <button class="lt-cbtn" title="清空全部红线标记" @click="onNewCanvas">
           <svg viewBox="0 0 1024 1024" width="18" height="18" fill="currentColor">
             <path d="M66.56 66.56v890.88h890.88V66.56H66.56z m827.24352 827.24352H130.18624V130.19648h763.6224v763.60704z" />
             <path d="M480.23552 480.25088H311.13728c-17.5616 0-32.01024 14.208-32.01024 31.74912 0 17.65888 14.33088 31.75936 32.01024 31.75936h169.09824v169.09824c0 17.5616 14.22336 32.01024 31.75936 32.01024 17.664 0 31.75936-14.33088 31.75936-32.01024v-169.09824h169.10848c17.5616 0 32-14.21824 32-31.75936 0-17.65888-14.32064-31.74912-32-31.74912h-169.10848V311.1424c0-17.56672-14.21312-32.02048-31.75936-32.02048-17.65376 0-31.75936 14.34112-31.75936 32.02048v169.10848z" />
@@ -1167,22 +1110,13 @@ function onWheel() {
           </p>
         </div>
       </div>
-      <DrawCanvas
-        ref="drawCanvasRef"
+      <RedLineOverlay
+        ref="overlayRef"
         :draw-mode="drawMode"
-        :draw-active="drawActive"
-        :tool="drawTool"
         :color="drawColor"
         :article-id="articleId"
         :content-ready-tick="contentReadyTick"
         :panel-open="panelOpen"
-        :auto-add-lines="autoAddLines"
-        @toggle-tool="emit('toggleTool')"
-        @toggle-draw="emit('toggleDraw')"
-        @close-canvas="emit('closeCanvas')"
-        @new-canvas="emit('newCanvas')"
-        @update:tool="emit('update:tool', $event)"
-        @update:auto-add-lines="autoAddLines = $event"
       />
       <AudioStatusPanel
         ref="audioStatusPanelRef"
@@ -1488,7 +1422,7 @@ function onWheel() {
 }
 /* 画布控件：开启后左下贴边，独立于左侧工具条。
    z-index 必须高于 canvas 的 900，否则橡皮激活（pointer-events:auto）后整组按钮被画布拦截 */
-.canvas-tools {
+.redline-tools {
   position: fixed;
   left: 8px;
   bottom: 8px;

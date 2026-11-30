@@ -279,7 +279,7 @@
 | `_manual_word_card_pos`    | `src/components/ManualWordCard.vue:76,80,86`                                             | 手动查词卡片位置 `{x,y}`                              |
 | `read-aloud-voice`         | `src/composables/useReadAloud.js:15,19,30`                                               | 当前朗读音色 ShortName                                |
 
-> 历史遗留键：`_canvas_strokes_<articleId>`（`src/components/DrawCanvas.vue:238-242`）代码中只剩 `getItem` 兜底回退，**已无 `setItem` 写入方**，等价于只读残留；`note_marks_<articleId>` 已彻底废弃（重点改入库 `articles.marks`）。
+> 历史遗留键：`_canvas_strokes_<articleId>`（`src/components/RedLineOverlay.vue:241`）代码中只剩 `getItem` 兜底回退，**已无 `setItem` 写入方**，等价于只读残留；`note_marks_<articleId>` 已彻底废弃（重点改入库 `articles.marks`）。
 
 ---
 
@@ -388,7 +388,7 @@
 | 单词发音   | `server/index.js:901` `https://dict.youdao.com/dictvoice?...`；`:921` `warmupTts()` 后台预热失败**完全静默**                   | 无声，且无提示                         |
 | 逐段朗读   | `server/tts_synth.py:20,38-40,65-70` edge-tts 走微软在线 WebSocket（端点在库内固定）+ 3 次重试/20s 超时                        | 每段带 `error`，前端报「TTS 进程退出」 |
 | 侧边栏 AI  | `src/App.vue:107-110` 元宝/豆包/千问/DeepSeek 四个 `https://...`                                                               | iframe 空白或需外部打开                |
-| 非网络项   | `src/components/DrawCanvas.vue:1004` SVG data URI 里的 `http://www.w3.org/2000/svg` 只是命名空间，不请求网络                   | 无需处理                               |
+| 非网络项   | `src/components/RedLineOverlay.vue:747` SVG 覆盖层 `xmlns` 里的 `http://www.w3.org/2000/svg` 只是命名空间，不请求网络（已无 data URI 光标） | 无需处理                       |
 
 > 这些 URL 全为硬编码，但属**外部 SaaS**，不是“新机接口”，一般无需随迁移修改；只需保证新机 DNS/代理/防火墙放通 443 与 WebSocket。
 

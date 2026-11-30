@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createStrokeWriter, mergeLoadedStrokes } from '../canvasPersist'
+import { createStrokeWriter, mergeLoadedStrokes } from '../strokePersist'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 

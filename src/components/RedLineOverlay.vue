@@ -1,34 +1,36 @@
 <script setup>
-import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { fetchCanvasStrokes, saveCanvasStrokes, sendCanvasStrokesBeacon } from '@/api'
-import { createStrokeWriter, mergeLoadedStrokes } from '@/utils/canvasPersist'
+import { createStrokeWriter, mergeLoadedStrokes } from '@/utils/strokePersist'
 import { notifyError } from '@/utils/feedback'
 
+// 红色标记覆盖层：不再使用 <canvas> 位图，改为 SVG 覆盖层渲染。
+// 笔迹数据（strokes）、文本锚点 t、即时入库与加载清洗全部沿用原逻辑；
+// 删除方式由「拖拽框选」改为：鼠标悬停波浪线后按 1 直接整组删除。
 const props = defineProps({
   drawMode: Boolean,
-  drawActive: Boolean,
-  tool: { type: String, default: 'eraser' },
-  // 兼容上层传参；当前样式固定 RED_WAVY_COLOR，不再读取该颜色
+  // 兼容上层传参；样式固定 RED_WAVY_COLOR，不再读取该颜色
   color: { type: String, default: '#f08200' },
   articleId: { type: String, default: '' },
-  // ArticlePage 正文/批注/滚动恢复全部落地后递增，用于重算画布尺寸与段落锚点
+  // ArticlePage 正文/批注/滚动恢复全部落地后递增，用于重算覆盖层尺寸与段落锚点
   contentReadyTick: { type: Number, default: 0 },
   panelOpen: { type: Boolean, default: false },
-  autoAddLines: { type: Boolean, default: false }, // 选中文本是否自动添加线（右键开/关，默认关）
 })
 
-const emit = defineEmits([
-  'toggle-draw', 'toggle-tool', 'close-canvas', 'new-canvas',
-  'update:tool', 'update:autoAddLines',
-])
-
-const drawCanvas = ref(null)
-const isDrawing = ref(false)
-const lastX = ref(0)
-const lastY = ref(0)
-const eraseStartX = ref(0) // 橡皮擦虚线框选起点
-const eraseStartY = ref(0)
+const overlayEl = ref(null) // SVG 覆盖层，坐标量取与命中都以它为基准
+const overlayWidth = ref(0)
+const overlayHeight = ref(0)
+const hoveredGroupId = ref(null) // 当前鼠标悬停的红线组，按 1 直接删除
+const renderTick = ref(0) // 布局变化后强制按当前 DOM 重新量取笔迹几何
 const strokes = ref([])
+
+const WAVY_AMP = 2 // 细密波浪，接近 CSS `underline wavy`
+const WAVY_WAVELEN = 12
+const RED_WAVY_COLOR = '#e06c75'
+const RED_WAVY_BG = 'rgba(224, 108, 117, 0.15)'
+const LINE_GAP = 5 // 波浪中心相对文字行盒底部的距离（px）
+const TOL_X = 4 // 完全重合的横向容差（px）
+const TOL_Y = 5 // 同一行的纵向容差（px）
 
 let _resizeObserver = null
 let _observedBody = null // 当前被观察的 .reader-body，切换文章后 DOM 会换新
@@ -42,7 +44,7 @@ let _loadFailed = false // 加载失败时不写库，避免整幅覆盖抹掉�
 let _loadFailureNotified = false // 加载失败提示去重
 let _disposed = false // 组件已卸载：所有在途异步回调立即退出
 
-// 即时入库（无防抖）：每画一笔 / 擦除一笔 / 清空都立刻写库。
+// 即时入库（无防抖）：每加一组 / 删一组 / 清空都立刻写库。
 // 后端是整幅快照覆盖，写入器负责串行化，避免旧请求后到把新笔迹抹掉；
 // commit 时冻结 articleId，文章切换后在途请求不会串写到新文章。
 const strokeWriter = createStrokeWriter({
@@ -59,7 +61,7 @@ const strokeWriter = createStrokeWriter({
   },
 })
 
-// 当前只保留「选中自动线」：必须有 origin:'selection' 与文本区间锚点 t。
+// 当前只保留「选中加线」：必须有 origin:'selection' 与文本区间锚点 t。
 // 历史手绘 / 像素锚点笔迹加载时直接丢弃，不再渲染、不再兼容。
 function isCurrentStroke(s) {
   return !!(
@@ -116,7 +118,7 @@ function _beaconPendingStrokes() {
 // 观察容器和正文内容：.reader-content 是固定视口，文章变长只改 .reader-body 的高度，
 // 只观察容器会漏掉「切文章 / 批注渲染 / 字号变化」导致的尺寸与锚点变化。
 function _bindResizeObserver() {
-  const c = drawCanvas.value
+  const c = overlayEl.value
   if (!c || _disposed) return
   const container = c.closest('.reader-content')
   if (!container) return
@@ -124,17 +126,17 @@ function _bindResizeObserver() {
   if (_resizeObserver && _observedBody === body) return
   if (_resizeObserver) _resizeObserver.disconnect()
   _resizeObserver = new ResizeObserver(() => {
-    if (props.drawMode && !_disposed) { _initCanvas(); _redrawAll() }
+    if (props.drawMode && !_disposed) { _initOverlay(); _redrawAll() }
   })
   _resizeObserver.observe(container)
   if (body) _resizeObserver.observe(body)
   _observedBody = body || null
 }
 
-// 正文稳定后重算画布尺寸并按新文章段落锚点重绘
+// 正文稳定后重算覆盖层尺寸并按新文章段落锚点重绘
 function _relayout() {
-  if (_disposed || !props.drawMode || !drawCanvas.value) return
-  _initCanvas()
+  if (_disposed || !props.drawMode || !overlayEl.value) return
+  _initOverlay()
   _redrawAll()
   _bindResizeObserver()
 }
@@ -147,14 +149,14 @@ watch(
     if (val) {
       // 组件可能是随 v-if="article" 重建的新实例（书签跳到未缓存文章），
       // 走 immediate 分支，需自己初始化并加载该文章笔迹。
-      // 重新开启时内存里可能还留着上次开启的同一批笔迹：先清空再以服务端为准，
+      // 重新初始化时内存里可能还留着上次开启的同一批笔迹：先清空再以服务端为准，
       // 否则 _loadStrokes() 合并旧 + 新会得到重复线，半透明红底逐次叠加越来越深。
       strokes.value = []
-      _initCanvas()
+      _initOverlay()
       await _loadStrokes()
       _bindResizeObserver()
     } else {
-      // 每笔已即时入库，关闭画布只需等待在途写入结束
+      // 每笔已即时入库，只需等待在途写入结束
       await strokeWriter.flush()
       _beaconPendingStrokes()
       if (_resizeObserver) {
@@ -167,30 +169,24 @@ watch(
   { immediate: true },
 )
 
-// ArticlePage 正文 / 批注 / 滚动恢复都落地后递增：此刻 _initCanvas 才能拿到
+// ArticlePage 正文 / 批注 / 滚动恢复都落地后递增：此刻 _initOverlay 才能拿到
 // 正确的 scrollHeight 与 .para-block，笔迹锚点才不会串段或错位。
 watch(() => props.contentReadyTick, async () => {
   if (!props.drawMode || _disposed) return
   await nextTick()
-  if (!props.drawMode || _disposed || !drawCanvas.value) return
+  if (!props.drawMode || _disposed || !overlayEl.value) return
   _relayout()
 }, { immediate: true })
 
-function _initCanvas() {
-  const c = drawCanvas.value
+function _initOverlay() {
+  const c = overlayEl.value
   if (!c) return
   const container = c.closest('.reader-content')
   if (!container) return
   // 用 clientWidth（不含滚动条）而非 getBoundingClientRect().width（含滚动条），
-  // 否则开启画布、正文出现纵向滚动条后，画布比内容宽约 15px，触发 .reader-content 横向滚动条
-  const w = container.clientWidth
-  const h = container.scrollHeight
-  c.width = w
-  c.height = h
-  c.style.width = w + 'px'
-  c.style.height = h + 'px'
-  c.style.left = '0'
-  c.style.top = '0'
+  // 否则正文出现纵向滚动条后覆盖层比内容宽约 15px，触发横向滚动条
+  overlayWidth.value = container.clientWidth
+  overlayHeight.value = container.scrollHeight
 }
 
 // 切换文章（含书签跳转）：用序号串行化，连续跳转 A→B→C 时只有 C 能重置状态并收尾。
@@ -207,10 +203,10 @@ watch(() => props.articleId, async () => {
     if (_disposed || seq !== _switchSeq) return
     strokes.value = []
     if (!props.drawMode) return
-    // canvas 带 :key="articleId"，切文章会重建 DOM，需等下一帧
+    // SVG 带 :key="articleId"，切文章会重建 DOM，需等下一帧
     await nextTick()
     if (_disposed || seq !== _switchSeq || !props.drawMode) return
-    _initCanvas()
+    _initOverlay()
     await _loadStrokes()
     if (_disposed || seq !== _switchSeq) return
     _relayout()
@@ -230,7 +226,7 @@ async function _loadStrokes() {
   let loaded = []
   let ok = false
   try {
-    // 一次自动重试：书签跳转时后端偶发抖动不该让用户丢画布
+    // 一次自动重试：书签跳转时后端偶发抖动不该让用户丢标记
     for (let attempt = 0; attempt < 2 && !ok; attempt++) {
       try {
         const res = await fetchCanvasStrokes(articleId)
@@ -268,23 +264,24 @@ async function _loadStrokes() {
       cleaned.push(s)
     }
     if (cleaned.length !== loaded.length) _suppressedCommit = true
-    // 加载在途期间用户可能已画出新笔迹，合并而不是覆盖，避免丢失
+    // 加载在途期间用户可能已加出新笔迹，合并而不是覆盖，避免丢失
     strokes.value = mergeLoadedStrokes(cleaned, strokes.value)
-    _redrawAll() // 无笔迹时也要清空旧画面；笔迹数组是唯一数据源，不再用 dataURL 回填
+    _redrawAll()
   } finally {
     // 只解除「本次加载」标志：连续加载时旧回调不得提前放开窗口
     if (token === _loadToken) _loading = false
     _flushSuppressedCommit()
   }
 }
+
 // ===== 段落列表：文本区间锚点按段落序号 + 段内字符起止定位 =====
 function _blocks() {
-  const container = drawCanvas.value?.closest('.reader-content')
+  const container = overlayEl.value?.closest('.reader-content')
   if (!container) return []
   return Array.from(container.querySelectorAll('.reader-title, .para-block'))
 }
 // ===== 文本区间锚点：像批注一样按「段落 + 字符起止」记忆位置 =====
-// 重绘时用 Range 重新量出该行矩形，字号 / 换行 / 侧栏变化都能跟随；不再保留像素锚点。
+// 每次渲染用 Range 重新量出该行矩形，字号 / 换行 / 侧栏变化都能跟随；不再保留像素锚点。
 function _offsetInBlock(block, node, offset) {
   const pre = document.createRange()
   pre.selectNodeContents(block)
@@ -298,7 +295,7 @@ function _offsetInBlock(block, node, offset) {
 // 选区逐字符量矩形，得到每字符在段落纯文本中的起止与屏幕位置
 function _selectionCharRects(range, blocks, cr) {
   const chars = []
-  // 超长选区跳过逐字符测量，避免卡顿（回退像素锚点）
+  // 超长选区跳过逐字符测量，避免卡顿
   if (range.toString().length > 2000) return chars
   for (let pIdx = 0; pIdx < blocks.length; pIdx++) {
     const block = blocks[pIdx]
@@ -361,7 +358,7 @@ function _groupCharRects(chars) {
 }
 // 文本区间 → 当前布局下的行矩形；字号变大折行时取文本顺序的首行
 function _textLineGeom(t) {
-  const c = drawCanvas.value
+  const c = overlayEl.value
   if (!t || !c || t.start == null || t.end == null) return null
   const block = _blocks()[t.pIdx]
   if (!block) return null
@@ -411,155 +408,66 @@ function _strokeGeom(s) {
   if (!tg) return null
   return { x1: tg.x1, y1: tg.y, x2: tg.x2, y2: tg.y, h: tg.h }
 }
-function _redrawAll() {
-  const c = drawCanvas.value
-  if (!c) return
-  const ctx = c.getContext('2d')
-  ctx.clearRect(0, 0, c.width, c.height)
-  ctx.save()
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
-  ctx.lineWidth = 2
-  for (const s of strokes.value) {
-    const g = _strokeGeom(s)
-    if (!g) continue
-    _drawWavyBg(ctx, g.x1, g.y1, g.x2, RED_WAVY_COLOR, g.h ?? s.h)
-  }
-  ctx.restore()
-}
 
-// ===== 下划线样式：红色波浪线 + 红色背景 =====
-// 参考 下划线.html 的 .wavy-bg（波浪线 + 背景色），改为全红系；无切换控件 / 快捷键。
-// 画布覆盖在正文之上（pointer-events:none），背景只能用半透明填充让文字透出。
-// 当前只有这一种样式，旧格式笔迹在加载时已丢弃。
-const WAVY_AMP = 2 // 细密波浪，接近 CSS `underline wavy`
-const WAVY_WAVELEN = 12
-const RED_WAVY_COLOR = '#e06c75'
-const RED_WAVY_BG = 'rgba(224, 108, 117, 0.15)'
-
-function _drawWavyLine(ctx, x1, y1, x2, color) {
-  const xFrom = Math.min(x1, x2)
-  const xTo = Math.max(x1, x2)
-  if (xTo - xFrom < 1) return
-  ctx.save()
-  ctx.strokeStyle = color
-  ctx.lineWidth = 2
-  ctx.lineCap = 'round'
-  ctx.beginPath()
-  let first = true
-  for (let x = xFrom; x <= xTo; x++) {
-    const y = y1 + WAVY_AMP * Math.cos((2 * Math.PI * (x - xFrom)) / WAVY_WAVELEN)
-    if (first) { ctx.moveTo(x, y); first = false }
-    else ctx.lineTo(x, y)
-  }
-  ctx.stroke()
-  ctx.restore()
-}
-
-// 红色波浪线 + 红色背景：背景覆盖被选中文字所在行盒（h 为行高），波浪线落在其下方 LINE_GAP 处
-function _drawWavyBg(ctx, x1, y1, x2, color, h) {
-  const xFrom = Math.min(x1, x2) - 2
-  const xTo = Math.max(x1, x2) + 2
-  if (xTo - xFrom < 1) return
-  const lineH = h || 24
-  const bottom = y1 - LINE_GAP
-  ctx.save() // 隔离 fillStyle，避免污染后续笔迹绘制
-  ctx.fillStyle = RED_WAVY_BG
-  ctx.fillRect(xFrom, bottom - lineH, xTo - xFrom, lineH)
-  ctx.restore()
-  _drawWavyLine(ctx, x1, y1, x2, color)
-}
-function _eraseRect(rx, ry, rw, rh) {
-  // 切文章窗口内正文正在替换，此处产生的锚点不可靠，直接忽略操作
-  if (_switching || _disposed) return
-  if (rw === 0 && rh === 0) return
-  if (rw < 0) { rx += rw; rw = -rw }
-  if (rh < 0) { ry += rh; rh = -rh }
-  let changed = false
-  const eraseGroups = new Set() // 命中同组任意一行 → 整组一起擦除
-  for (const s of strokes.value) {
+// 波浪线用 SVG path 复刻原 canvas 的 cos 采样（振幅 2、波长 12、步长 1px），
+// 红底 rect 覆盖整行文字行盒并左右各外扩 2px，与原 fillRect 视觉一致。
+const renderedStrokes = computed(() => {
+  renderTick.value // 布局变化时强制按当前 DOM 重新量取
+  if (!overlayEl.value) return []
+  const items = []
+  for (let i = 0; i < strokes.value.length; i++) {
+    const s = strokes.value[i]
     const g = _strokeGeom(s)
     if (!g) continue
     const xFrom = Math.min(g.x1, g.x2)
     const xTo = Math.max(g.x1, g.x2)
     if (xTo - xFrom < 1) continue
-    let hit = false
-    // 沿波浪轨迹采样，任一点落在橡皮矩形内即命中
-    for (let x = xFrom; x <= xTo; x += 2) {
-      const py = g.y1 + WAVY_AMP * Math.cos((2 * Math.PI * (x - xFrom)) / WAVY_WAVELEN)
-      if (x >= rx && x <= rx + rw && py >= ry && py <= ry + rh) { hit = true; break }
+    let d = ''
+    for (let x = xFrom; x <= xTo; x++) {
+      const y = g.y1 + WAVY_AMP * Math.cos((2 * Math.PI * (x - xFrom)) / WAVY_WAVELEN)
+      d += (d ? ' L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1)
     }
-    // 红底覆盖文字行：框选落在行盒（不含下方波浪线）时也应命中
-    if (!hit) {
-      const lineH = g.h || 24
-      const bottom = g.y1 - LINE_GAP
-      hit = xFrom - 2 < rx + rw && xTo + 2 > rx && bottom - lineH < ry + rh && bottom > ry
-    }
-    if (hit && s.groupId) {
-      eraseGroups.add(s.groupId)
-      changed = true
-    }
+    const lineH = g.h || 24
+    const bottom = g.y1 - LINE_GAP
+    items.push({
+      key: `${s.groupId || 'g'}-${i}-${s.t?.pIdx ?? ''}-${s.t?.start ?? ''}`,
+      groupId: s.groupId,
+      d,
+      bgX: xFrom - 2,
+      bgY: bottom - lineH,
+      bgW: xTo - xFrom + 4,
+      bgH: lineH,
+    })
   }
-  if (changed) {
-    strokes.value = strokes.value.filter((s) => !(s.groupId && eraseGroups.has(s.groupId)))
-    _redrawAll()
-    _commitStrokes() // 删一笔立即入库
-  }
-}
-function getPos(e) {
-  const c = drawCanvas.value
-  if (!c) return { x: 0, y: 0 }
-  const r = c.getBoundingClientRect()
-  return { x: e.clientX - r.left, y: e.clientY - r.top }
-}
-// 画布不再支持手画：canvas 上的鼠标拖拽只用于橡皮擦框选，笔迹一律由「选中文本」生成。
-function startDraw(e) {
-  if (e.button !== 0 || props.tool !== 'eraser') return
-  isDrawing.value = true
-  const p = getPos(e)
-  eraseStartX.value = p.x
-  eraseStartY.value = p.y
-  lastX.value = p.x
-  lastY.value = p.y
-}
-function draw(e) {
-  if (!isDrawing.value || props.tool !== 'eraser') return
-  const c = drawCanvas.value
-  if (!c) return
-  const p = getPos(e)
-  _redrawAll()
-  const ctx = c.getContext('2d')
-  ctx.save()
-  ctx.strokeStyle = 'rgba(100, 180, 255, 0.7)'
-  ctx.lineWidth = 1.5
-  ctx.setLineDash([6, 4])
-  ctx.strokeRect(
-    eraseStartX.value,
-    eraseStartY.value,
-    p.x - eraseStartX.value,
-    p.y - eraseStartY.value,
-  )
-  ctx.restore()
-  lastX.value = p.x
-  lastY.value = p.y
-}
-function endDraw() {
-  if (!isDrawing.value || props.tool !== 'eraser') return
-  isDrawing.value = false
-  _eraseRect(eraseStartX.value, eraseStartY.value, lastX.value - eraseStartX.value, lastY.value - eraseStartY.value)
-  _redrawAll()
+  return items
+})
+
+// 布局 / 笔迹变化后触发重新量取；strokes 本身是响应式，computed 会自动追踪其变化
+function _redrawAll() {
+  renderTick.value++
 }
 
-// ===== 选中文本 → 自动在该行文字下方加线 =====
-// 选中即触发（见下方 document mousedown/mouseup 监听）：按选区矩形逐行生成
+// ===== 按 1 直接删除当前悬停的红线组（不动批注数据）=====
+function deleteGroup(groupId) {
+  if (_switching || _disposed || !groupId) return
+  const before = strokes.value.length
+  strokes.value = strokes.value.filter((s) => s.groupId !== groupId)
+  if (strokes.value.length === before) return
+  hoveredGroupId.value = null // 该组已消失，避免连按误删别组
+  _redrawAll()
+  _commitStrokes() // 删一组立即入库
+}
+
+// ===== 选中文本 → 按数字键 2 在该行文字下方加线 =====
+// 选中本身不产生任何副作用；按 2 后才按选区矩形逐行生成
 // 红色细密波浪线 + 红色半透明背景（参考 下划线.html 的 .wavy-bg）；每笔只记
 // 文本区间锚点 t={pIdx,start,end}，不再保留像素 / 手绘锚点，也不兼容旧格式。
 // 正文被 .annotated / <mark> 切成多个 span，getClientRects() 会返回碎片，
-// 需按所在段落 + 行 top 合并后逐行处理；选区禁止跨段落。
+// 需按所在段落 + 行 top 合并后逐行处理；选区允许跨段落。
 // 返回 { lines, cr, blockRects }，供 applySelectionLines() 做重合判断与落库。
 function collectSelectionLines() {
-  const c = drawCanvas.value
-  if (!props.drawMode || props.drawActive || !props.autoAddLines || !c) return null
+  const c = overlayEl.value
+  if (!props.drawMode || !c) return null
   const sel = window.getSelection?.()
   if (!sel || sel.isCollapsed || !sel.rangeCount || !sel.toString().trim()) return null
   const range = sel.getRangeAt(0)
@@ -571,12 +479,6 @@ function collectSelectionLines() {
   const blocks = _blocks()
   if (!blocks.length) return
   const blockRects = blocks.map((b) => b.getBoundingClientRect())
-  // 画布开启时选区只允许在同一段落内：以起点所在块为准，过滤越界的行矩形
-  const startNode = range.startContainer.nodeType === 1
-    ? range.startContainer
-    : range.startContainer?.parentElement
-  const startBlock = startNode?.closest?.('.reader-title, .para-block')
-  const startIdx = startBlock ? blocks.indexOf(startBlock) : -1
   // 行矩形 → 所属段落：优先取纵向覆盖该行的块，否则取 top 最近的块
   const blockIndexFor = (rect) => {
     let idx = blockRects.findIndex((r) => rect.top >= r.top - 2 && rect.bottom <= r.bottom + 2)
@@ -601,10 +503,9 @@ function collectSelectionLines() {
     if (rect.width < 1 || rect.height < 1) continue
     const pIdx = blockIndexFor(rect)
     if (pIdx < 0 || !blockRects[pIdx]) continue
-    if (startIdx >= 0 && pIdx !== startIdx) continue // 跨段落选区：只认起始段，禁止给下一段加线
-    if (!rowsByBlock.has(pIdx)) rowsByBlock.set(pIdx, [])
     const top = rect.top - cr.top
     const tg = textGroups.find((g) => g.pIdx === pIdx && Math.abs(g.top - top) <= 3)
+    rowsByBlock.get(pIdx) || rowsByBlock.set(pIdx, [])
     rowsByBlock.get(pIdx).push({
       pIdx,
       top,
@@ -637,16 +538,13 @@ function collectSelectionLines() {
   return { lines, cr, blockRects }
 }
 
-// 与已有的「选中自动线」（origin:'selection'）按「组」比较：
+// 与已有的「选中加线」（origin:'selection'）按「组」比较：
 // 同一次选区跨行产生的多条线共用一个 groupId，是一个整体，不能各自为营：
 //   · 组内任意一行被重新画 / 部分重合 → 整组一起删除，再按本次选区整组重画
-//   · 本次选区与某个组完全重合 → 整组删除、不添加（再次选中同一处即取消整组）；
+//   · 本次选区与某个组完全重合 → 整组删除、不添加（再次按 2 选中同一处即取消整组）；
 //     完全重合优先按文本区间（pIdx + 段内起止）精确比对，跨行线条不受像素容差影响
 //   · 不重合 → 直接添加一个新组
 // 旧格式笔迹（无 origin / groupId / t）加载时已丢弃，不参与任何判断。
-const LINE_GAP = 5 // 波浪中心相对文字行盒底部的距离（px）：原 3px + 文字底部增加 2px
-const TOL_X = 4 // 完全重合的横向容差（px）
-const TOL_Y = 5 // 同一行的纵向容差（px）
 let _selectionGroupSeq = 0
 function _newSelectionGroupId() {
   return `sel-${Date.now().toString(36)}-${++_selectionGroupSeq}`
@@ -655,8 +553,7 @@ function _groupKey(s) {
   return s.groupId
 }
 function applySelectionLines() {
-  // 切文章窗口内正文正在替换，锚点会算错；onReaderMouseUp 的 setTimeout 可能
-  // 恰好落在窗口里，必须在这里再挡一次
+  // 切文章窗口内正文正在替换，锚点会算错；按 2 时也必须在这里再挡一次
   if (_switching || _disposed) return
   const data = collectSelectionLines()
   if (!data) return
@@ -702,7 +599,7 @@ function applySelectionLines() {
   }
 
   // 3) 整组完全重合 → 取消。优先按文本区间精确比对：跨行选区每行都有 t 锚点，
-  //    几何 x/y 容差会因逐字符矩形与行盒的微小差异漏判，导致「再次选中却重画」。
+  //    几何 x/y 容差会因逐字符矩形与行盒的微小差异漏判，导致「再次按 2 却重画」。
   const intervalKey = (t) =>
     t && t.start != null && t.end != null ? `${t.pIdx}:${t.start}:${t.end}` : null
   const selectedKeys = rows.map((r) =>
@@ -759,89 +656,56 @@ function applySelectionLines() {
     }
   }
   _redrawAll()
-  _commitStrokes() // 画一笔（或取消一组）立即入库
-  // 清除选区：::selection 的粉色只覆盖字形区，与 canvas 红底（整行盒）几何不一致，
+  _commitStrokes() // 画一组（或取消一组）立即入库
+  // 清除选区：::selection 的粉色只覆盖字形区，与红底（整行盒）几何不一致，
   // 两者叠加会视觉割裂。线已记下文本锚点，选区只是触发动作，无需保留。
   window.getSelection?.()?.removeAllRanges()
 }
 
-// 只响应「从正文段落左键按下开始」的一次选择，避免点工具条按钮 / 右键批注浮栏时重复触发；
-// setTimeout(0) 排在 ArticlePage.onMouseUpHandler 的 applyExpandedSelection() 之后，
-// 取到扩展后（即用户看到的蓝色区域）的最终选区。
-let _selectFromReader = false
-let _selectionBlock = null // 本次拖选的起始段落：画布开启时选区不得跨出该段
-function onReaderMouseDown(e) {
-  _selectFromReader = !!(
-    props.drawMode && !props.drawActive && e.button === 0 &&
-    e.target instanceof Element && e.target.closest('.reader-content .article-para')
-  )
-  _selectionBlock = _selectFromReader ? e.target.closest('.reader-title, .para-block') : null
-}
-// 自动加线开启时的拖选：选区一旦跨段就钳回起始段落边界（正文视觉上也不能跨段选中）。
-// 自动加线关闭时不做限制，选区可正常跨段落。
-function clampSelectionToBlock() {
-  if (!props.autoAddLines || !_selectFromReader || !_selectionBlock) return
-  const sel = window.getSelection?.()
-  if (!sel || !sel.rangeCount || sel.isCollapsed) return
-  const range = sel.getRangeAt(0)
-  const inBlock = (n) => {
-    const el = n?.nodeType === 1 ? n : n?.parentElement
-    return !!(el && _selectionBlock.contains(el))
+// ===== 悬停命中 =====
+// document 级 mousemove 做几何命中：不依赖 SVG 子元素 pointer-events
+// （根元素 pointer-events:none 时子路径事件不可靠），也不吞正文选区 / 批注 hover。
+// 命中整块红底区域（用户视觉上的标记范围），而不是只有 10px 的波浪线。
+function onMouseMove(e) {
+  if (!props.drawMode || _disposed || _switching) return
+  const c = overlayEl.value
+  if (!c) {
+    if (hoveredGroupId.value) hoveredGroupId.value = null
+    return
   }
-  if (inBlock(range.startContainer) && inBlock(range.endContainer)) return
-  const edge = document.createRange()
-  edge.selectNodeContents(_selectionBlock)
-  try {
-    if (!inBlock(range.startContainer)) range.setStart(edge.startContainer, edge.startOffset)
-    if (!inBlock(range.endContainer)) range.setEnd(edge.endContainer, edge.endOffset)
-    sel.removeAllRanges()
-    sel.addRange(range)
-  } catch {}
-}
-function onReaderMouseUp() {
-  if (!_selectFromReader) return
-  _selectFromReader = false
-  _selectionBlock = null
-  setTimeout(applySelectionLines, 0)
+  const cr = c.getBoundingClientRect()
+  const x = e.clientX - cr.left
+  const y = e.clientY - cr.top
+  const hit = renderedStrokes.value.find(
+    (item) =>
+      x >= item.bgX && x <= item.bgX + item.bgW &&
+      y >= item.bgY && y <= item.bgY + item.bgH,
+  )
+  const next = hit ? hit.groupId : null
+  if (hoveredGroupId.value !== next) hoveredGroupId.value = next
 }
 
 // ===== 快捷键 =====
 function onKeydown(e) {
   if (!props.drawMode) return
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
-  const key = e.key.toLowerCase()
-  // `1` 激活 / 关闭橡皮擦（再按一次关闭工具）
-  if (key === '1') { onToolClick('eraser'); e.preventDefault() }
-}
-// ===== 右键：画布开启、正文面板内且无选中文本时，开/关「选中文本自动添加线」=====
-// 只切换组件内的 autoAddLines，不动 drawActive / drawMode；橡皮擦工具仍由 2 或工具条按钮激活。
-function onCanvasContextMenu(e) {
-  if (!props.drawMode) return // 未开启画布：右键完全交还原手动注释功能
   const t = e.target
-  if (!(t instanceof Element)) return
-  // 只接管正文面板；侧面板（笔记 / AI）、重点集中卡片、输入区、画布工具条、左侧工具栏一律不干涉
-  if (!t.closest('.reader-content')) return
-  if (
-    t.closest(
-      '.side-panel, .note-root, .marked-panel, .input-section, .reader-left-tools',
-    )
-  ) return
-  if (t.closest('input, textarea, [contenteditable]')) return
-  // 有选中文本 / 已被正文右键批注处理 → 走原「右键手动注释」，不切换开关
-  const sel = window.getSelection?.()
-  if (e.defaultPrevented || (sel && !sel.isCollapsed && sel.toString().trim())) return
-  e.preventDefault() // 阻止系统右键菜单
-  emit('update:autoAddLines', !props.autoAddLines) // 只翻转状态，不弹消息
+  if (t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA' || t?.isContentEditable) return
+  const key = e.key.toLowerCase()
+  // `1` 直接删除当前悬停的红线组；无悬停则无操作
+  if (key === '1') {
+    if (hoveredGroupId.value) deleteGroup(hoveredGroupId.value)
+    e.preventDefault()
+    return
+  }
+  // `2` 对当前正文选区添加 / 取消线；无选区时 collectSelectionLines() 直接返回
+  if (key === '2') { applySelectionLines(); e.preventDefault() }
 }
 function onVisibilityHidden() {
   if (document.visibilityState === 'hidden') _beaconPendingStrokes()
 }
 onMounted(() => {
   document.addEventListener('keydown', onKeydown)
-  document.addEventListener('contextmenu', onCanvasContextMenu)
-  document.addEventListener('mousedown', onReaderMouseDown)
-  document.addEventListener('mouseup', onReaderMouseUp)
-  document.addEventListener('selectionchange', clampSelectionToBlock)
+  document.addEventListener('mousemove', onMouseMove, { passive: true })
   window.addEventListener('pagehide', _beaconPendingStrokes)
   document.addEventListener('visibilitychange', onVisibilityHidden)
 })
@@ -849,10 +713,7 @@ onUnmounted(() => {
   // 先标记卸载：切文章（v-if="article"）时旧实例仍在途的 flush / 加载回调必须立即退出
   _disposed = true
   document.removeEventListener('keydown', onKeydown)
-  document.removeEventListener('contextmenu', onCanvasContextMenu)
-  document.removeEventListener('mousedown', onReaderMouseDown)
-  document.removeEventListener('mouseup', onReaderMouseUp)
-  document.removeEventListener('selectionchange', clampSelectionToBlock)
+  document.removeEventListener('mousemove', onMouseMove)
   window.removeEventListener('pagehide', _beaconPendingStrokes)
   document.removeEventListener('visibilitychange', onVisibilityHidden)
   // 每笔已即时入库；卸载时把在途/未确认的快照交给浏览器兜底投递
@@ -863,61 +724,61 @@ onUnmounted(() => {
     _observedBody = null
   }
 })
-
-function onToolClick(t) {
-  if (props.drawActive && props.tool === t) {
-    emit('toggle-tool') // 关闭当前工具
-  } else {
-    emit('update:tool', t)
-    if (!props.drawActive) emit('toggle-tool') // 开启工具
-  }
-}
 function doNew() {
   // 切文章窗口内清空会把「旧文章清空」误写到新文章上
   if (_switching || _disposed) return
-  const c = drawCanvas.value
-  if (!c) return
-  c.getContext('2d').clearRect(0, 0, c.width, c.height)
   strokes.value = []
+  _redrawAll()
   _commitStrokes() // 清空立即入库（写入空数组）
 }
-// 暴露给 ArticleReader 左侧栏「新画布」按钮，复用清空逻辑
+// 暴露给 ArticleReader 左侧栏「清空标记」按钮，复用清空逻辑
 defineExpose({ clearCanvas: doNew })
 </script>
 
 <template>
-  <div class="draw-container">
-    <canvas
+  <div class="redline-container">
+    <svg
       :key="articleId"
-      ref="drawCanvas"
+      ref="overlayEl"
       v-show="drawMode"
-      class="draw-canvas-el"
-      :class="{ active: drawActive }"
-      @mousedown="startDraw"
-      @mousemove="draw"
-      @mouseup="endDraw"
-      @mouseleave="endDraw"
-    ></canvas>
-
+      class="redline-overlay"
+      :width="overlayWidth"
+      :height="overlayHeight"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <g v-for="item in renderedStrokes" :key="item.key">
+        <rect
+          :x="item.bgX"
+          :y="item.bgY"
+          :width="item.bgW"
+          :height="item.bgH"
+          :fill="RED_WAVY_BG"
+          pointer-events="none"
+        />
+        <path
+          :d="item.d"
+          fill="none"
+          :stroke="RED_WAVY_COLOR"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          pointer-events="none"
+        />
+      </g>
+    </svg>
   </div>
 </template>
 
 <style scoped>
-.draw-container {
+.redline-container {
   display: contents;
 }
-.draw-canvas-el {
+.redline-overlay {
   position: absolute;
   top: 0;
   left: 0;
   pointer-events: none;
   z-index: 900;
-  /* 笔形光标：热点落在笔尖（约 2,21），兜底 crosshair */
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%231f1f1f' stroke='%23fff' stroke-width='1' d='M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34a.9959.9959 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z'/%3E%3C/svg%3E") 2 21, crosshair;
+  overflow: visible;
 }
-.draw-canvas-el.active {
-  pointer-events: auto;
-}
-
-
 </style>

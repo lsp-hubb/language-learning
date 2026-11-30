@@ -11,7 +11,7 @@
 3. **单页阅读视图** — 滚动阅读，两端对齐排版，滚动条在容器右侧；工具栏 A−/A+ 调字号（12–32px）
 4. **智能单词查询** — 选中英文单词后，自动查询有道词典，弹出浮动词卡展示音标、释义；音标区鼠标悬停自动播放英式/美式发音；支持 T 键全局开关（默认关闭；工具栏「查词」下拉的「自动查词」项等价切换）
 5. **PDF 风格批注** — 黄色高亮(E键) + 红色下划线(W键, `#e74c3c`)：屏幕上高亮为「经典荧光笔」渐变（`linear-gradient(120deg,#fff9b0,#fff176)`，参考 `标注方式大全.html` 的 `.mark-yellow`），数据色仍记 `#FFEB3B`（供 PDF 导出 Highlight 注释）；悬停 200ms 查看注释并自动播发音，点击编辑/自动填入查词结果，同类型不可重叠，按 Delete 键删除，数据保存在 MySQL。
-6. **画布（选中即标注）** — **进入文章页默认开启**（`useCanvas.drawMode` 初值 `true`，工具态 `drawActive` 仍默认关闭、不拦截鼠标），Ctrl+R 开关，**不支持手画**：选中正文文本即按固定的红色波浪线 + 红色背景（参考 `下划线.html` 的 `.wavy-bg`）在该行下方生成笔迹；无样式切换控件，正文无选区时右键开/关「自动添加」（**默认关**，不弹通知，左下状态按钮显示开 / 关）；橡皮擦(1)保留，笔迹按文章 ID 存入 MySQL，**每画一笔 / 删一笔 / 清空都立即入库**（串行写入、失败重试、页面关闭兜底），与批注一样无「未保存」窗口
+6. **红线标记（选中标注）** — **永久开启**（`useRedLine.drawMode` 恒为 `true`，无开关按钮、无 Ctrl+R、无关闭按钮），SVG 覆盖层不拦截鼠标，正文可正常选中与批注 hover；**不支持手画**：在正文选中文本后按数字键 `2` 才按固定红色波浪线 + 红色背景（参考 `下划线.html` 的 `.wavy-bg`）在该行下方生成笔迹，选中本身无副作用、选区可跨段落；无样式切换控件，右键回归原手动注释；鼠标悬停红线后按 `1` 即整组删除（只删红线不动批注，无需切换模式）；渲染改用 SVG 覆盖层（不再有 canvas 元素），笔迹按文章 ID 存入 MySQL，**每加一组 / 删一组 / 清空都立即入库**（串行写入、失败重试、页面关闭兜底），与批注一样无「未保存」窗口
 7. **段落编号提示** — 鼠标悬停段落时左侧浮出「第 N 段」（CSS `counter` + `::before`）
 8. **收藏文章** — 文章卡片右上角 SVG 书签图标，切换收藏状态，数据持久化
 9. **右侧面板（AI / 笔记）** — 右侧悬浮面板（46vw），通过工具栏开关互斥切换显示内容（面板内无标签栏）：
@@ -31,7 +31,7 @@
 | `false`（默认，进入文章后的初始态） | **显示**（选中文本后点击直接标注） | 不弹（`visible = annotToolbarVisible && enabled` 恒 false） |
 |     `true`（正文右键过一次后）      |              **隐藏**              |                   右键选区时在光标处弹出                    |
 
-> `annotToolbarEnabled` 一旦置 `true` 就不再自动复位，直到重新进入文章页。16. **阅读区左侧工具栏** — 文章阅读区左缘小半圆钮（▶），**点击小半圆钮手动展开 / 收起** 4 个功能按钮（书签 / 音频准备情况 / 画布 / 批注横版；朗读音色改在「音频准备情况」面板内点选），不再 hover 自动弹出、移开收起；书签面板头部第一行显示当前文章所在文件夹名称（`ArticlePage.folderName` → `BookmarksPanel` 的 `folderName` prop，文件夹树未加载时按需 `store.loadFolders()`，长名称省略并带 title）；点击书签条目跳转文章后**保持面板打开**（连续浏览同文件夹文章），关闭统一由点击面板以外区域（`BookmarksPanel` overlay `@click.self`）或 ✕ 按钮触发 17. **一键启停脚本** — `scripts/start-all.py` / `scripts/stop-all.py` 按端口幂等拉起/停止全部服务
+> `annotToolbarEnabled` 一旦置 `true` 就不再自动复位，直到重新进入文章页。16. **阅读区左侧工具栏** — 文章阅读区左缘小半圆钮（▶），**点击小半圆钮手动展开 / 收起** 3 个功能按钮（书签 / 音频准备情况 / 批注横版；红线标记永久开启无需开关，朗读音色改在「音频准备情况」面板内点选），不再 hover 自动弹出、移开收起；书签面板头部第一行显示当前文章所在文件夹名称（`ArticlePage.folderName` → `BookmarksPanel` 的 `folderName` prop，文件夹树未加载时按需 `store.loadFolders()`，长名称省略并带 title）；点击书签条目跳转文章后**保持面板打开**（连续浏览同文件夹文章），关闭统一由点击面板以外区域（`BookmarksPanel` overlay `@click.self`）或 ✕ 按钮触发 17. **一键启停脚本** — `scripts/start-all.py` / `scripts/stop-all.py` 按端口幂等拉起/停止全部服务
 
 ---
 
@@ -140,7 +140,7 @@ Language-learning/
 │   │   ├── useReadAloud.js             # 逐段朗读（三音色 currentVoice / Edge TTS /api/tts/read + /batch 并发预取 + 音频 blob 缓存 + 进度驱动高亮）
 │   │   ├── useAnnotations.js           # 批注 CRUD + 工具栏/卡片 UI
 │   │   ├── useTimer.js                 # 阅读计时器
-│   │   ├── useCanvas.js                # 画布模式/工具/颜色
+│   │   ├── useRedLine.js                # 标记层状态 / 颜色
 │   │   └── useArticleContextMenu.js    # 文章卡右键菜单 / 删除确认通知共享状态
 │   ├── views/
 │   │   ├── ArticlePage.vue             # 文章阅读/编辑页（编排层：composables + 快捷键 + 面板联动）
@@ -165,7 +165,7 @@ Language-learning/
 │       ├── NotePanel.vue               # 结构化笔记面板（解析生文本 → 英文/中文/词汇卡片）
 │       ├── BookmarksPanel.vue         # 书签面板（左侧工具栏，同文件夹文章导航）
 │       ├── CodeGate.vue               # 无 UI 的空组件（挂载即 emit verified 放行）
-│       ├── DrawCanvas.vue              # 画布绘制组件（选中生成笔迹 / 橡皮擦）
+│       ├── RedLineOverlay.vue              # 红线标记 SVG 覆盖层（选中加线 / 悬停删除）
 │       ├── PdfExportButton.vue         # PDF 导出按钮（调 5057 服务，含状态指示灯）
 │       ├── icons/                      # SVG 图标（edit.svg / import.svg；手动查词卡片：复制.svg「复制全部」/ 清空.svg「清空」/ 搜索.svg 查询按钮；pdf文件.svg PDF 导出按钮）
 │       └── __tests__/
@@ -212,7 +212,7 @@ PdfExportButton.vue ──直连──> pdf_service.py :5057
 
 ## 资源释放与内存管理
 
-长时间使用（频繁切文章 / 反复开关画布 / 多次导出 PDF）时，避免监听、异步轮询和大对象在组件卸载后残留：
+长时间使用（频繁切文章 / 多次导出 PDF）时，避免监听、异步轮询和大对象在组件卸载后残留：
 
 - `AudioStatusPanel.vue`：`disposed` 标志 + 卸载时 `reqId++` 作废在途请求；停掉 1 秒轮询、`document` click 监听与延迟注册定时器，在途回包不再写状态、也不再拉起下一轮
 - `ManualWordCard.vue`：`onUnmounted` 移除 `document` 的 `mousemove` / `mouseup` 拖拽监听（拖拽中关闭卡片 / 切页同样释放）
@@ -220,7 +220,7 @@ PdfExportButton.vue ──直连──> pdf_service.py :5057
 - `FolderImportDialog.vue`：关闭后 `resetIfClosed()` 释放 `bundle` / `audioSidecar` 等大对象；导入请求在途时等 `finally` 再释放，避免误清状态
 - `PdfExportButton.vue`：blob URL 与 40 秒 `revoke` 定时器集中登记，`onUnmounted` 立即 `clearTimeout` + `revokeObjectURL`
 - `server/index.js`：TTS 合成子进程 `spawn` 失败时先 `clearTimeout(timer)` 再 reject，避免遗留最长约 93s 的 kill 定时器
-- 画布：不再保留 dataURL 内存快照，`strokes` 数组是唯一数据源，重绘只走 `_redrawAll()`；写入队列按文章限制待写快照数（见「画布」章节）
+- 红线标记：不再保留 dataURL 内存快照与 canvas 位图，`strokes` 数组是唯一数据源，SVG 渲染由 `renderedStrokes` computed 驱动；写入队列按文章限制待写快照数（见「红线标记」章节）
 - `fileExplorer` store：文章缓存 LRU 上限（见「Pinia Store」章节）
 
 ---
@@ -487,12 +487,12 @@ App.vue
      │    │    ├── useWordLookup      —— 单词查询 + 文本选择 + 卡片状态
      │    │    ├── useAnnotations     —— 批注 CRUD + 工具栏/卡片 UI
      │    │    ├── useTimer           —— 阅读计时器
-     │    │    ├── useCanvas          —— 画布模式/工具/颜色
+     │    │    ├── useRedLine          —— 标记层状态 / 颜色
      │    │    └── useArticleContextMenu —— 文章卡右键菜单 / 删除确认通知共享状态
      │    ├── ArticleToolbar         —— 顶部工具栏（返回/编辑/字号/计时/单词数/查词下拉（手动/自动）/AI/笔记/PDF，以及 annotToolbarEnabled=false 时显示的内嵌高亮/下划线按钮；Element Plus 按钮与原生 button 混用）
      │    │    └── PdfExportButton   —— PDF 导出（直连 5057，状态指示灯：绿=在线/红=未启动/黄闪=检测中）
      │    ├── ArticleReader          —— 文章阅读区（普通文章；白色圆角卡片，段落/批注标记/画布/左侧工具栏/段落编号）
-     │    │    └── DrawCanvas        —— 画布（选中生成笔迹 / 橡皮擦 + 底部工具条）
+     │    │    └── RedLineOverlay        —— 红线标记 SVG 覆盖层（选中加线 / 悬停删除 + 底部工具条）
      │    ├── ArticleEditor          —— 文章编辑器（contenteditable 正文 + 标题输入）
      │    ├── AnnotToolbar           —— 浮动批注工具栏（高亮/下划线）
      │    ├── WordCard               —— 浮动查词卡片（选中查词，自动/悬停发音）
@@ -513,41 +513,39 @@ App.vue
 
 ---
 
-## 画布（选中即标注）
+## 红线标记（选中标注）
 
-画布组件 `DrawCanvas.vue` 提供在文章上标记的笔迹（**不再支持手画，笔迹只由「选中文本」生成**）：
+标记组件 `RedLineOverlay.vue` 在文章上绘制红色波浪线 + 红底（**不再支持手画，笔迹只由「选中文本 + 按数字键 2」生成**）。**已移除 `<canvas>` 元素，改用 SVG 覆盖层渲染**：
 
-- **开关**：`Ctrl+R` 切换；也可点画布工具栏「✓ 完成」关闭（`Esc` **不**关闭画布）。**开启时 `drawActive=false`**（`ArticlePage` 的 isR 分支）：canvas 保持 `pointer-events:none`，正文才能选中文本触发自动加线；仅橡皮擦需要激活工具（`1` 或工具条按钮）
-- **右键开关自动添加**（`DrawCanvas.onCanvasContextMenu`，`document` 上的 `contextmenu` 监听）：画布开启（`drawMode`）且右键落在**正文面板** `.reader-content`、页面**无选中文本**时，`preventDefault()` 并翻转组件内的 `autoAddLines`（默认 `false`）—— 决定「选中文本时是否自动添加线」，同时弹出带颜色的通知（开启绿色 success / 关闭红色 error）；**不动 `drawActive` / `drawMode`**
-  - 有选中文本、或事件已被正文右键批注处理（`defaultPrevented`）→ 直接 return，保留原「右键手动注释」浮栏，不切换开关
-  - 未开启画布 → 完全不介入，右键仅原手动注释
-  - 显式排除：`.side-panel` / `.note-root` / `.marked-panel` / `.input-section` / `.draw-toolbar` / `.reader-left-tools` / 输入区，避免干涉笔记卡片右键重新录入、词汇右键复制等侧面板功能
-  - `startDraw` 的 `e.button !== 0` 守卫：右键按下不进入橡皮擦框选
-- **工具**：**无手画工具**；只剩橡皮擦（`1`、工具条按钮，再按一次关闭工具）。画布开启时 `drawTool` 默认为 `eraser` 且 `drawActive=false`，不会进入手画态。无样式切换控件、快捷键或色板
-- **下划线样式固定为红色波浪线 + 红色背景**（参考 `下划线.html` 的 `.wavy-bg` 组合效果）：细密波浪（振幅 `WAVY_AMP=2`、波长 `WAVY_WAVELEN=12`，接近 CSS `underline wavy`）用浅红 `#e06c75`（旧值 `#cf222e` 太深）；背景块是覆盖文字行盒的半透明红底 `rgba(224,108,117,0.15)`。画布在正文之上且 `pointer-events:none`，背景只能半透明让文字透出（文字仍可选中）；高度取笔迹 `h`（`Range.getClientRects()` 行高），左右各外扩 2px，波浪线仍落在行盒下方 `LINE_GAP` 处。笔迹固定带 `style:'redWavyBg'` 并统一用当前浅红常量渲染；旧格式笔迹加载时直接丢弃，不再渲染
-- **笔迹来源**：canvas 上的鼠标拖拽**只**用于橡皮擦的虚线框选；`startDraw` / `draw` / `endDraw` 已无非橡皮擦分支，不再产生手绘笔迹。旧格式 `pen` / `wavy` 数据加载时直接丢弃，不渲染、不可擦除
-- **绘制与擦除**：`_redrawAll()` 按 `style` 分支调 `_drawWavyBg` / `_drawSketch`；`_sketchParams(s)` 保证橡皮擦采样与绘制波形一致，红底样式另判断背景块与橡皮框相交（只框文字行也可擦掉）
-- **选中即自动添加**（`DrawCanvas.collectSelectionLines` + `applySelectionLines`）：画布开启且工具未激活时，在正文用左键选中文本、松手即按固定红色波浪线 + 红底（`RED_WAVY_COLOR`），把 `Range.getClientRects()` 的行矩形换算成画布内容坐标，在文字下方 5px（`LINE_GAP`，原 3px + 文字底部增加 2px；波浪线因此落在文字行盒底部下方）生成带 `style` / `h` 的 `double` 笔迹并立即落库。受右键开关 `autoAddLines` 控制（关闭时 `collectSelectionLines()` 直接返回 `null`，不生成任何线）；**自动加线开启时**，`selectionchange` 才会把跨段拖选钳回起始段落边界，`collectSelectionLines()` 同时只取起点所在段落的行矩形，**选区不能跨段落**；自动加线关闭时选区可正常跨段落；无新增快捷键、无弹窗；与 W 下划线批注是两套独立数据，PDF 也不导出画布笔迹。生成 / 取消线后立即清除浏览器选区：`::selection` 粉色只覆盖字形区，与 canvas 红底（整行盒，左右各外扩 2px）几何不一致，叠加会视觉割裂；线已记文本锚点，选区仅作触发动作。
-  - **触发**：`document` 上的 `mousedown` / `mouseup` 监听（`onReaderMouseDown` / `onReaderMouseUp`），只响应「`drawMode && !drawActive`、左键、按下点落在 `.reader-content .article-para`」的一次选择，避免点工具条按钮 / 右键批注浮栏时重复触发；`setTimeout(0)` 排在 `ArticlePage.onMouseUpHandler` 的 `applyExpandedSelection()` 之后，取到扩展后（用户看到的蓝色区域）的最终选区。
-  - 正文被 `.annotated` / `<mark>` 切成多个 span，`getClientRects()` 会返回碎片：按所属 `.para-block`（即 `_blocks()` 的 `pIdx`）分组、按行 `top` 排序，3px 内合并为同一行；跨行生成多条水平线；选区禁止跨段落，只取起点所在段落。
+> 命名说明：组件 / composable / 工具已分别改名为 `RedLineOverlay` / `useRedLine` / `strokePersist`，代码中不再有 canvas 渲染依赖；仅 MySQL 表 `canvas_strokes`、API 路径 `/api/canvas-strokes/:articleId` 与 localStorage 历史键 `_canvas_strokes_<articleId>` 沿用旧名，属既有数据契约，改动需迁移数据，故保留。
+
+- **永久开启**：`drawMode` 恒为 `true`，无开关按钮、无 `Ctrl+R`、无「完成并关闭」按钮；SVG 覆盖层根 `pointer-events:none`，正文可正常选中文本与 hover 批注
+- **右键回归原逻辑**：不再有 `onCanvasContextMenu` / `autoAddLines` 开关；正文内有选区时右键仍是原来的手动注释浮栏，无选区时直接走浏览器右键
+- **工具**：无手画工具、无模式切换；只保留左下角「清空全部红线标记」按钮。无样式切换控件、色板
+- **下划线样式固定为红色波浪线 + 红色背景**（参考 `下划线.html` 的 `.wavy-bg` 组合效果）：细密波浪（振幅 `WAVY_AMP=2`、波长 `WAVY_WAVELEN=12`）用浅红 `#e06c75`；背景块是覆盖文字行盒的半透明红底 `rgba(224,108,117,0.15)`。SVG 覆盖层在正文之上且根元素 `pointer-events:none`，红底半透明让文字透出（文字仍可选中）；高度取笔迹 `h`（`Range.getClientRects()` 行高），左右各外扩 2px，波浪线仍落在行盒下方 `LINE_GAP` 处。笔迹固定带 `style:'redWavyBg'`；旧格式笔迹加载时直接丢弃，不再渲染
+- **渲染**：`renderedStrokes` computed 按 `_strokeGeom(s)`（内部 `_textLineGeom(t)` 用 Range 按文本区间重测）生成每条线的红底 `<rect>` 与波浪 `<path>`（cos 采样复刻原 canvas 曲线）；`renderTick` 在布局变化（字号 / 折行 / 侧栏 / 切文章 / ResizeObserver）后强制重测。`strokes` 数组是唯一数据源，不再有 canvas 位图与 dataURL 快照
+- **删除**：`RedLineOverlay.onMouseMove`（document 级被动监听）按鼠标坐标与 `renderedStrokes` 的红底矩形做几何命中，维护 `hoveredGroupId`（命中整块红底，不依赖 SVG 子元素 `pointer-events`，无视觉高亮）；用户**悬停红线后按 `1`**，`RedLineOverlay.onKeydown` 直接 `deleteGroup(hoveredGroupId)` 整组删除该 `groupId` 的所有线，无需切换模式、不弹卡片、不按 Delete，且**只过滤 strokes，不碰批注数据**。删除后清空 `hoveredGroupId`、`_redrawAll()` 与 `_commitStrokes()` 入库。覆盖层根始终 `pointer-events:none`，几何命中完全不拦截 DOM 事件，正文选区与 `.annotated` hover 不受影响
+- **选中文本 + 按 2 加线**（`RedLineOverlay.collectSelectionLines` + `applySelectionLines`）：在正文选中文本本身**不产生任何副作用**（选区可跨段落，也不再被钳回起始段）；随后按数字键 `2` 由 `RedLineOverlay.onKeydown` 调用 `applySelectionLines()`，把 `Range.getClientRects()` 的行矩形换算成覆盖层内容坐标，在文字下方 5px（`LINE_GAP`，原 3px + 文字底部增加 2px；波浪线因此落在文字行盒底部下方）生成带 `style` / `h` 的 `double` 笔迹并立即落库；无选区时无操作。与 W 下划线批注是两套独立数据，PDF 也不导出红线标记。生成 / 取消线后立即清除浏览器选区：`::selection` 粉色只覆盖字形区，与 SVG 红底（整行盒，左右各外扩 2px）几何不一致，叠加会视觉割裂；线已记文本锚点，选区仅作触发动作。
+  - **触发**：`document` 上的 `keydown` 监听（`RedLineOverlay.onKeydown`），`1` 删除当前悬停红线、`2` 加线；输入框 / textarea / contenteditable 内不响应。此前「松手即加线」的 `mousedown` / `mouseup` / `selectionchange` 监听已移除，选区词边界扩展仍由 `ArticlePage.onMouseUpHandler` → `useAnnotations.onMouseUp` → `applyExpandedSelection()` 在 mouseup 阶段完成，按 `2` 时取到的就是用户看到的最终选区。
+  - 正文被 `.annotated` / `<mark>` 切成多个 span，`getClientRects()` 会返回碎片：按所属 `.para-block`（即 `_blocks()` 的 `pIdx`）分组、按行 `top` 排序，3px 内合并为同一行；跨行 / 跨段生成多条水平线。
   - 每条线只带 `t = { pIdx, start, end }`（段落纯文本字符区间，与批注的 `startOffset/endOffset` 同款），**不再保留像素锚点**：生成时 `_selectionCharRects()` 逐字符量矩形并按视觉行聚合（top 3px 内同一行，超 2000 字符跳过该行），与 `Range.getClientRects()` 的行矩形一一对齐；`_strokeGeom()` / 重合判断 `geomOf()` 只用 `_textLineGeom(t)` 按字符区间重新量出该行真实矩形，字号、折行、侧栏开合都能自动跟随。缺少 `t` / `origin:'selection'` / `groupId` / `style:'redWavyBg'` 的旧格式笔迹在 `_loadStrokes()` 加载时直接丢弃，并在加载窗口结束把清理后的快照覆盖入库，不再渲染或参与重合 / 擦除判断。
-  - **重合处理**：自动线带 `origin:'selection'` 标记，同一次跨行选区的多条线共用一个 `groupId` 作为整组。几何上按同 `pIdx`、同 `y`（`TOL_Y=5`）比较 x 区间（`TOL_X=4`）判定部分重合；**完全重合优先按文本区间精确判定**：本次每行 `{pIdx,start,end}` 与某组全部线条的 `t` 锚点集合一致（行数也相同）→ 整组删除、不添加，跨行重复选中也能可靠取消；几何判定仅作当前格式下的兜底。部分重合 → 删除触及的整组并按本次选区重画；不重合 → 直接添加新组。旧格式笔迹已在加载时丢弃，不参与判断。
-  - 生成的是普通 `strokes` 元素，可被橡皮擦擦掉；全部笔迹共用 `_redrawAll()` / `_commitStrokes()`（即时入库，不再依赖切换文章时补保存）。
+  - **重合处理**：自动线带 `origin:'selection'` 标记，同一次跨行选区的多条线共用一个 `groupId` 作为整组。几何上按同 `pIdx`、同 `y`（`TOL_Y=5`）比较 x 区间（`TOL_X=4`）判定部分重合；**完全重合优先按文本区间精确判定**：本次每行 `{pIdx,start,end}` 与某组全部线条的 `t` 锚点集合一致（行数也相同）→ 整组删除、不添加，再次按 `2` 选中同一处即可可靠取消；几何判定仅作当前格式下的兜底。部分重合 → 删除触及的整组并按本次选区重画；不重合 → 直接添加新组。旧格式笔迹已在加载时丢弃，不参与判断。
+  - 生成的是普通 `strokes` 元素，可悬停波浪线后按 `1` 删掉；全部笔迹共用 `_redrawAll()` / `_commitStrokes()`（即时入库，不再依赖切换文章时补保存）。
   - **字号跟随**：笔迹统一按 `t` 字符区间重算位置，红底高度也取当前行盒 `h`（不再是落库时的固定像素），不再有像素锚点回退。字符区间因字号变大折成多行时取文本顺序首行（一条记录仍只画一条线）。
-- **橡皮擦**：拖拽绘制淡蓝色虚线框，框内及与边框相交的笔触被删除；按钮再按一次即关闭工具（只按 `drawActive` 判断，不依赖 `drawTool`）。工具激活时 canvas 改为 `pointer-events:auto`，会拦截覆盖区域内的点击，故固定工具栏 `.canvas-tools` / `.reader-left-tools` 的 `z-index`（1000）必须高于 canvas（900）：侧面板展开时阅读区从 x=0 铺开，canvas 恰好盖住左下角，层级过低会出现「开启橡皮后按钮点不到、无法关闭工具」
-- **画布范围**：仅限于 `.reader-content` 容器内（高度为 `scrollHeight`，随内容滚动）
-- **与注释共存**：工具关闭时画布 `pointer-events: none`，可正常查词注释，也是「选中即自动添加」的工作态；工具激活时自动关闭查词/批注卡片并取消文本选中（此时无法选中文本，自动加线不触发）
-- **数据存储（即时入库）**：每篇文章笔迹经 API 保存在 MySQL `canvas_strokes` 表，自动建表。**无防抖**：每次笔迹变更（选中加线 / 橡皮擦删除 / 清空）都立刻调用 `_commitStrokes()` → `src/utils/canvasPersist.js` 的 `createStrokeWriter` 串行写入 `POST /api/canvas-strokes/:articleId`（整幅快照覆盖）。串行是必须的，否则旧的慢请求会后到并抹掉刚画的一笔；`commit()` 克隆快照并冻结 `articleId`，切文章不会串写到新文章。写入失败按退避重试 3 次，仍失败则 `notifyError` 提示并保留 `pending()` 快照；`pagehide` / `visibilitychange(hidden)` / 组件卸载时用 `sendCanvasStrokesBeacon()`（`navigator.sendBeacon`，失败回退 `fetch keepalive`）兜底投递，避免刷新或页面切换丢数据。写入队列设 `MAX_PENDING_PER_ARTICLE = 4`：同一文章尚未开始的排队快照超过 4 个时，用最新整幅快照覆盖最后一个排队项，避免慢网 / 失败重试时全量笔迹快照无限堆积（在途的那一个不动）。
-- **笔迹格式**：`{ type: 'double', origin: 'selection', groupId, style: 'redWavyBg', color, h, x1, y1, x2, y2, t: { pIdx, start, end } }`（`t` 为段落字符区间锚点，重绘 / 重合 / 擦除一律按 `_textLineGeom(t)` 定位；`groupId` 把同一次跨行选区的多条线作为整组）。不再有 `a1/a2` 像素锚点、`pen` / `wavy` 手绘线、`type:'rect'` 等旧格式：加载时由 `isCurrentStroke()` 直接过滤并把清理结果覆盖入库。
-- **跨设备共享**：笔迹存入 MySQL，局域网多设备可共享同一画布内容
+- **层级**：覆盖层根 `z-index:900`，固定工具栏 `.redline-tools` / `.reader-left-tools` 保持 `z-index:1000` 高于它；几何命中不占用 DOM 事件，不存在 `pointer-events:auto` 拦截正文的问题
+- **覆盖层范围**：仅限于 `.reader-content` 容器内（高度为 `scrollHeight`，随内容滚动）
+- **与注释共存**：覆盖层根始终 `pointer-events:none`，查词 / 批注 / 选区始终可用，也是「选中 + 按 `2` 加线」的工作态；批注 hover 由批注 DOM 自身处理，红线命中只由 document mousemove 几何计算，画布只过滤 strokes
+- **数据存储（即时入库）**：每篇文章笔迹经 API 保存在 MySQL `canvas_strokes` 表，自动建表。**无防抖**：每次笔迹变更（选中加线 / 悬停删除 / 清空）都立刻调用 `_commitStrokes()` → `src/utils/strokePersist.js` 的 `createStrokeWriter` 串行写入 `POST /api/canvas-strokes/:articleId`（整幅快照覆盖）。串行是必须的，否则旧的慢请求会后到并抹掉刚画的一笔；`commit()` 克隆快照并冻结 `articleId`，切文章不会串写到新文章。写入失败按退避重试 3 次，仍失败则 `notifyError` 提示并保留 `pending()` 快照；`pagehide` / `visibilitychange(hidden)` / 组件卸载时用 `sendCanvasStrokesBeacon()`（`navigator.sendBeacon`，失败回退 `fetch keepalive`）兜底投递，避免刷新或页面切换丢数据。写入队列设 `MAX_PENDING_PER_ARTICLE = 4`：同一文章尚未开始的排队快照超过 4 个时，用最新整幅快照覆盖最后一个排队项，避免慢网 / 失败重试时全量笔迹快照无限堆积（在途的那一个不动）。
+- **笔迹格式**：`{ type: 'double', origin: 'selection', groupId, style: 'redWavyBg', color, h, x1, y1, x2, y2, t: { pIdx, start, end } }`（`t` 为段落字符区间锚点，渲染 / 重合 / 删除一律按 `_textLineGeom(t)` 定位；`groupId` 把同一次跨行选区的多条线作为整组）。不再有 `a1/a2` 像素锚点、`pen` / `wavy` 手绘线、`type:'rect'` 等旧格式：加载时由 `isCurrentStroke()` 直接过滤并把清理结果覆盖入库。
+- **跨设备共享**：笔迹存入 MySQL，局域网多设备可共享同一红线标记
 - **侧边栏兼容**：画布工具栏随右侧面板开闭平移（`translateX(calc(-50% - 23vw))`）
-- **新画布**：清空当前文章笔迹并立即写入空数组
+- **清空标记**：清空当前文章全部红线并立即写入空数组
 - **切换文章（含书签跳转）**：旧文章笔迹早已逐笔入库，切文章只 `await strokeWriter.flush()` 等在途写入结束。用 `_switchSeq` 序号串行化，连续点击 A→B→C 时只有最新一轮能清空状态并收尾，旧回调在 `await` 后校验序号/`_disposed` 立即退出；`_loadStrokes()` 另带 `_loadToken` 丢弃过期加载结果，**不会把旧文章笔迹画到新文章上**
-  - **画布保持开启**：`goToArticle()` 不重置 `drawMode`（连续浏览同文件夹时可继续画线），但会把 `drawActive` 置 false —— 橡皮激活时 canvas 的 `pointer-events:auto` 会拦截新文章正文、且 `collectSelectionLines()` 会静默跳过「选中即加线」。书签面板仍保持打开
-  - **正文稳定后重排**：`ArticlePage.loadArticle()` 在 `await loadAnnotations()` + `nextTick()` + `applyReaderScroll()` 之后递增 `contentReadyTick`，经 `ArticleReader` 传到 `DrawCanvas`；后者重置 `refCanvasW/H` 并 `_relayout()`（`_initCanvas` + `_redrawAll`），修正 `scrollHeight` 与 `.para-block` 锚点。`ResizeObserver` 同时观察 `.reader-content` 与 `.reader-body`（容器是固定视口，文章变长只改 `.reader-body` 高度），覆盖批注渲染 / 字号变化；DOM 重建时按 `_observedBody` 重新绑定
-  - **组件重建路径**：目标文章未缓存时 `v-if="article"` 会卸载重建 `ArticleReader`/`DrawCanvas`，新实例不触发非 immediate 的 `articleId` watch，靠 `watch(drawMode, {immediate:true})` 初始化并加载；`contentReadyTick` watch 也设 `immediate:true` 兜底。旧实例 `onUnmounted` 置 `_disposed`，在途异步回调全部退出
-  - **窗口期不丢笔迹**：`_switching`（切文章）/ `_loading`（加载在途）期间 `applySelectionLines` / `_eraseRect` / `doNew` 直接忽略操作（正文正在替换，锚点不可靠），`_commitStrokes()` 也会记 `_suppressedCommit` 而不整幅写库；窗口结束后 `_flushSuppressedCommit()` 按「加载结果 + 本地新笔迹」的最终快照补一次入库。加载成功时 `mergeLoadedStrokes()` 把在途新笔迹追加在服务端结果之后，不再互相覆盖；**重新开启画布**（`drawMode: false→true`）时先清空内存笔迹与快照，再以服务端为准重新加载，加载时按 `groupId + t.pIdx/start/end` 去重（有去重则补偿提交），避免同批笔迹重复绘制导致半透明红底逐次叠加变深
-- **关闭画布 / 组件卸载**：不再「补一次保存」（已无未保存数据），只等待在途写入结束并对未确认快照做 beacon 兜底
+  - **标记层永久开启**：`goToArticle()` 只切文章，无需重置工具态；书签面板仍保持打开
+  - **正文稳定后重排**：`ArticlePage.loadArticle()` 在 `await loadAnnotations()` + `nextTick()` + `applyReaderScroll()` 之后递增 `contentReadyTick`，经 `ArticleReader` 传到 `RedLineOverlay`；后者重置 `overlayWidth/Height` 并 `_relayout()`（`_initOverlay` + `_redrawAll`），修正 `scrollHeight` 与 `.para-block` 锚点。`ResizeObserver` 同时观察 `.reader-content` 与 `.reader-body`（容器是固定视口，文章变长只改 `.reader-body` 高度），覆盖批注渲染 / 字号变化；DOM 重建时按 `_observedBody` 重新绑定
+  - **组件重建路径**：目标文章未缓存时 `v-if="article"` 会卸载重建 `ArticleReader`/`RedLineOverlay`，新实例不触发非 immediate 的 `articleId` watch，靠 `watch(drawMode, {immediate:true})` 初始化并加载；`contentReadyTick` watch 也设 `immediate:true` 兜底。旧实例 `onUnmounted` 置 `_disposed`，在途异步回调全部退出
+  - **窗口期不丢笔迹**：`_switching`（切文章）/ `_loading`（加载在途）期间 `applySelectionLines` / `deleteGroup` / `doNew` 直接忽略操作（正文正在替换，锚点不可靠），`_commitStrokes()` 也会记 `_suppressedCommit` 而不整幅写库；窗口结束后 `_flushSuppressedCommit()` 按「加载结果 + 本地新笔迹」的最终快照补一次入库。加载成功时 `mergeLoadedStrokes()` 把在途新笔迹追加在服务端结果之后，不再互相覆盖；**每次重新加载笔迹**（切文章 / 正文重排）时先清空内存笔迹，再以服务端为准加载，加载时按 `groupId + t.pIdx/start/end` 去重（有去重则补偿提交），避免同批笔迹重复绘制导致半透明红底逐次叠加变深
+- **组件卸载**：不再「补一次保存」（已无未保存数据），只等待在途写入结束并对未确认快照做 beacon 兜底
 - **加载失败兜底**：自动重试一次，仍失败则回退读 `localStorage._canvas_strokes_<articleId>`；若两者都为空，置 `_loadFailed` 并**暂停一切写入**（整幅覆盖会抹掉服务端已有笔迹），提示用户刷新重试；加载恢复成功即自动解除保护
 
 ---
@@ -611,7 +609,7 @@ ArticleToolbar.vue
 - **服务未启动**：按钮显示红灯并提示「请先运行 scripts/start-all.py」，
   **无浏览器端回退**（jsPDF 无两端对齐与注释 API，且批注按偏移量定位需先完成排版，
   等于在浏览器重写 reportlab —— 不划算，详见 PDF_EXPORT.md）
-- **画布笔迹不导出**：`canvas_strokes` 是相对阅读容器的屏幕像素，
+- **红线标记不导出**：`canvas_strokes` 按段落字符区间锚点定位正文行，
   与 PDF 的分页版心不存在可换算的映射，强行缩放必然错位
 - **局域网设备不可用**：5057 只监听 `127.0.0.1`
 
@@ -623,14 +621,13 @@ ArticleToolbar.vue
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | E / W                                | 高亮 / 下划线（对当前选区）；无选区直接返回；已有同类型标记重叠时跳过创建（不取消已有标记）                                                                                                                                                                                                                   | `ArticlePage.onAnnotShortcut`                                         |
 | T                                    | 全局开关单词查询（默认关闭；工具栏「查词」下拉的「自动查词」项等价）                                                                                                                                                                                                                                                                                  | `ArticlePage.onAnnotShortcut`                                         |
-| Ctrl+R                               | 开关画布模式（笔迹已逐笔即时入库，关闭只需等待在途写入）；**未排除 Shift**，Ctrl+Shift+R 同样命中                                                                                                                                                                                                             | `ArticlePage.onAnnotShortcut`                                         |
 | L                                    | 切换 AI 助手面板（与点击 AI 按钮等价）                                                                                                                                                                                                                                                                        | `ArticlePage.onAnnotShortcut`                                         |
-| r                                    | 切换笔记面板；**画布工具激活（`drawActive`）时无效**                                                                                                                                                                                                                                                          | `ArticlePage.onAnnotShortcut`                                         |
+| r                                    | 切换笔记面板
 | i                                    | 开关书签索引面板（与点击左侧书签按钮等价；Ctrl+I 留给 Vite 组件检查器，故要求无修饰键）                                                                                                                                                                                                                       | `ArticlePage.onAnnotShortcut`                                         |
 | Ctrl+Shift+Z                         | 打开/关闭手动查词卡片（缺省开启，状态持久化、下次进入恢复退出前状态；**输入框内也生效**；工具栏「查词」下拉的「手动查词」项等价）                                                                                                                                                                                                                                     | `ArticlePage.onAnnotShortcut`                                         |
 | Ctrl+I                               | 开关 Vue 组件检查器（`vite-plugin-vue-devtools` 的 `toggleComboKey`，`vite.config.js` 配置）                                                                                                                                                                                                                  | Vite 插件                                                             |
-| 1                                    | 橡皮擦（再按一次关闭工具；要求 `drawMode` 为真，**不要求** `drawActive`）                                                                                                                                                                                                                                     | `DrawCanvas.onKeydown`                                                |
-| 正文右键（无选区）/ 左下状态按钮点击 | 开 / 关「选中文本自动添加线」（`autoAddLines`），两种入口都只翻转状态、不弹提示（左下按钮显示开 / 关）                                                                                                                                                                                                                                  | `DrawCanvas.onCanvasContextMenu` / `ArticleReader.toggleAutoAddLines` |
+| 1                                    | 删除当前悬停的红线（悬停后直接按，无需切换模式；只删红线不动批注）                                                                                                                                                                                                                                     | `RedLineOverlay.onKeydown`                                                |
+| 2                                    | 对当前正文选区添加 / 取消红色波浪线 + 红底（无选区则无操作；选区可跨段落，加线后自动清选区）                                                                                                                                                                                                            | `RedLineOverlay.onKeydown` → `applySelectionLines`                        |
 | Esc                                  | 一次只做一件事：有浮层（词卡 / 批注卡 / 标注工具栏 / 集中卡片面板）时只关闭浮层；无浮层时**返回首页**（落到文章所属文件夹），与首页 Esc 串成「一路返回根文件夹」。**手动查词卡片默认常驻、不因 Esc 关闭，联想层也不响应 Esc**（Esc 完全由文章页全局处理，不碰查词卡片与其联想层）；不关闭画布；输入框内仍生效 | `ArticlePage.onAnnotShortcut`                                         |
 | Delete / Backspace                   | 删除当前查看的批注（编辑中的 textarea 内不拦截；集中卡片三栏列表弹出的只读卡片不生效）                                                                                                                                                                                                                        | `AnnotationCard.onKeyDown`                                            |
 | Ctrl+Enter / Ctrl+S                  | 编辑模式下保存更改（标题 input 绑 Ctrl+Enter；编辑态下 Ctrl+S 由 `ArticlePage.onAnnotShortcut` 全局捕获，同样会保存）                                                                                                                                                                                         | `ArticlePage.onAnnotShortcut` / `ArticleEditor`                       |
@@ -653,13 +650,12 @@ ArticleToolbar.vue
 
 函数内分两段，**只有后段的正文标注类才受侧栏让位影响**：
 
-1. **① 控制类前置段**（T / Ctrl+Shift+Z / Ctrl+R / Space / L / r / i / Esc）：不依赖正文选区，
+1. **① 控制类前置段**（T / Ctrl+Shift+Z / Space / L / r / i / Esc）：不依赖正文选区，
    **不受「侧栏 / 笔记选区让位」影响**，因此在笔记 / AI 面板内同样可用（详见下方「笔记 / AI 面板内复用」）。
 2. 编辑态（`isEditing`）→ 只处理 Ctrl+Enter / Ctrl+S，其余 return。
 3. `document.activeElement` 为 `INPUT` / `TEXTAREA` → return
    （**Esc 与 Ctrl+Shift+Z 的判断在它之前**，故这两个键在输入框内仍然生效）。
-4. `drawActive` 为真 → return，即**画布工具激活时 r / i / T 失效**。
-5. **② 正文标注类（E / W）**：焦点在右侧面板内（`e.target.closest('.side-panel')`）→ return；
+4. **② 正文标注类（E / W）**：焦点在右侧面板内（`e.target.closest('.side-panel')`）→ return；
    选区落在笔记面板（`.note-root`）内 → 同样 return。这两处让位是笔记面板能正常输入、
    且笔记英文行的 e / w 交由 `NotePanel` 自己监听处理的前提。
 
@@ -673,7 +669,6 @@ ArticleToolbar.vue
 | ------------ | ---------------------------------------------------- | -------------------------------------- |
 | T            | 开关自动单词查询（自动查词）                         | `ArticlePage.onAnnotShortcut` ① 前置段 |
 | Ctrl+Shift+Z | 开关手动查词卡片（缺省开启但状态持久化、下次进入恢复退出前状态；无视输入框，随时可调用） | `ArticlePage.onAnnotShortcut` ① 前置段 |
-| Ctrl+R       | 开关画布（笔迹已逐笔即时入库）                       | `ArticlePage.onAnnotShortcut` ① 前置段 |
 | L            | 切换 AI 助手面板                                     | `ArticlePage.onAnnotShortcut` ① 前置段 |
 | r            | 切换笔记面板（在笔记内按即收起自身）                 | `ArticlePage.onAnnotShortcut` ① 前置段 |
 | i            | 开关书签索引面板                                     | `ArticlePage.onAnnotShortcut` ① 前置段 |
@@ -681,7 +676,7 @@ ArticleToolbar.vue
 > 历史实现曾由 `NotePanel._sideShortcutHandler` 经 `annotationBridge.shortcuts` 接管；因它与 `ArticlePage` 各自判断是否让位，
 > 容易形成「两边都不管」的死角（表现为在笔记里选中英文后按 T / L / r / i 无反应），故已统一回单一 handler。
 
-守卫：焦点在 `INPUT` / `TEXTAREA` 内时，单字母（T / L / r / i）与 `Ctrl+R`、`Space` 不触发（保护输入）；`Ctrl+Shift+Z` 按正文习惯无视输入框仍生效。笔记英文行内的 `e` / `w` 标注仍由 `NotePanel` 原有监听处理（见下），不受此表影响。
+守卫：焦点在 `INPUT` / `TEXTAREA` 内时，单字母（T / L / r / i）与 `Space` 不触发（保护输入）；`Ctrl+Shift+Z` 按正文习惯无视输入框仍生效。笔记英文行内的 `e` / `w` 标注仍由 `NotePanel` 原有监听处理（见下），不受此表影响。
 
 ### 统一反馈层（消息提示 / 结果弹窗 / 确认框）
 
@@ -779,7 +774,7 @@ ArticleToolbar.vue
 
 独立笔记组件，常驻右侧面板（`panelMode === 'note'` 时显示），以 `articleId` 为粒度读写笔记。
 
-**侧栏内快捷键**：控制类快捷键（T / Ctrl+Shift+Z / Ctrl+R / Space / L / r / i / Esc）统一由 `ArticlePage.onAnnotShortcut` 的**① 前置段**全局处理，焦点在笔记 / AI 面板（`.side-panel`）内时同样生效，输入框内不触发单字母；依赖正文选区的 E / W 让位给笔记英文行，由 `NotePanel._noteAnnotKeyHandler` 处理（面板内 Enter / Esc 亦由 `NotePanel` 自己接管）。完整映射见上方 [快捷键](#快捷键) 章节。
+**侧栏内快捷键**：控制类快捷键（T / Ctrl+Shift+Z / Space / L / r / i / Esc）统一由 `ArticlePage.onAnnotShortcut` 的**① 前置段**全局处理，焦点在笔记 / AI 面板（`.side-panel`）内时同样生效，输入框内不触发单字母；依赖正文选区的 E / W 让位给笔记英文行，由 `NotePanel._noteAnnotKeyHandler` 处理（面板内 Enter / Esc 亦由 `NotePanel` 自己接管）。完整映射见上方 [快捷键](#快捷键) 章节。
 
 历史实现曾由 `NotePanel._sideShortcutHandler` 经 `annotationBridge.shortcuts` 接管，因与 `ArticlePage` 各自判断让位容易形成「两边都不管」的死角（在笔记里选中英文后按 T / L / r / i 无反应），现已统一回单一 handler。
 

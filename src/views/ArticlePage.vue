@@ -7,7 +7,7 @@ import { normalizeQuotes } from '@/utils/normalizeQuotes'
 import { normalizeLookupText } from '@/utils/wordQuery'
 import { notifyError } from '@/utils/feedback'
 import { useTimer } from '@/composables/useTimer'
-import { useCanvas } from '@/composables/useCanvas'
+import { useRedLine } from '@/composables/useRedLine'
 import { useWordLookup } from '@/composables/useWordLookup'
 import { useAnnotations } from '@/composables/useAnnotations'
 import ArticleToolbar from '@/components/ArticleToolbar.vue'
@@ -55,7 +55,7 @@ async function lookupForAnnotation(text) {
 const article = computed(() => store.articles[route.params.id])
 const loadingArticle = ref(true)
 // 正文渲染完成信号：文章数据 / 批注 / 滚动恢复都落地后递增，
-// 供 DrawCanvas 重算画布尺寸与段落锚点（书签跳转时正文会多次重渲染）。
+// 供 RedLineOverlay 重算覆盖层尺寸与段落锚点（书签跳转时正文会多次重渲染）。
 const contentReadyTick = ref(0)
 // 编辑保存信号：仅当正文【段落文本】真的变化时才置 1，通知 ArticleReader 重新预热朗读音频。
 // 缓存 key 含文本，未变段落直接命中缓存；只下载新文本 / 失败段，不重复下载已成功的段。
@@ -140,22 +140,7 @@ const {
   lockCard,
   cleanupAnnotTimers,
 } = useAnnotations(route, wordResult, closeWordCard, onTextSelection)
-const { drawMode, drawActive, drawTool, drawColor, closeCanvas } = useCanvas(
-  closeWordCard,
-  closeAnnotationCard,
-  hideAnnotToolbar,
-)
-
-// 启动 / 关闭画布（Ctrl+R 与左侧栏「启动画布」按钮共用）
-function toggleCanvas() {
-  if (drawMode.value) {
-    closeCanvas()
-  } else {
-    drawMode.value = true
-    drawActive.value = false
-    drawTool.value = 'eraser'
-  }
-}
+const { drawMode, drawColor } = useRedLine()
 
 // ===== 批注工具栏开关 =====
 const annotToolbarEnabled = ref(false)
@@ -520,9 +505,6 @@ async function loadFolderArticles() {
 // 点击书签条目跳转：仅切换文章，不关闭面板，方便连续浏览同文件夹文章。
 // 面板关闭统一交给「点击面板以外区域」(BookmarksPanel overlay @click.self) 与 ✕ 按钮。
 function goToArticle(articleId) {
-  // 画布保持开启，但必须退出橡皮等工具态：drawActive 为真时 canvas 的
-  // pointer-events:auto 会拦截新文章正文，且「选中文本自动加线」会被静默跳过。
-  if (drawMode.value && drawActive.value) drawActive.value = false
   router.push(`/article/${articleId}`)
 }
 
@@ -608,15 +590,8 @@ function onAnnotShortcut(e) {
   }
   const tag = document.activeElement?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
-  const isR = e.ctrlKey && (e.code === 'KeyR' || e.key === 'r' || e.key === 'R')
   const isL =
     !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyL' || e.key === 'l' || e.key === 'L')
-
-  if (isR) {
-    e.preventDefault()
-    toggleCanvas()
-    return
-  }
   // l 键：切换 AI 助手面板（与点击工具栏 AI 按钮等价）
   if (isL) {
     e.preventDefault()
@@ -624,9 +599,7 @@ function onAnnotShortcut(e) {
     return
   }
   // b 键由 ArticleReader 内部处理并 emit('toggleNote')
-  if (drawActive.value) return
-
-  // r 键：切换笔记面板（无修饰键，避免与 Ctrl+R 画布快捷键冲突）
+  // r 键：切换笔记面板
   const isNoteKey =
     !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyR' || e.key === 'r' || e.key === 'R')
   if (isNoteKey) {
@@ -788,8 +761,6 @@ onUnmounted(() => {
           :article="article"
           :paragraph-segments="paragraphSegments"
           :draw-mode="drawMode"
-          :draw-active="drawActive"
-          :draw-tool="drawTool"
           :draw-color="drawColor"
           :article-id="route.params.id"
           :content-ready-tick="contentReadyTick"
@@ -802,13 +773,7 @@ onUnmounted(() => {
           @annot-mouse-leave="onAnnotMouseLeave"
           @annot-click="onAnnotClick"
           @scroll-away="onReaderScrollAway"
-          @toggle-tool="drawActive = !drawActive"
-          @toggle-draw="drawActive = !drawActive"
-          @close-canvas="closeCanvas"
-          @new-canvas="closeCanvas"
-          @update:tool="drawTool = $event"
           @toggle-bookmarks="toggleBookmarks"
-          @toggle-canvas="toggleCanvas"
           @toggle-annotations-landscape="annotationsLandscape = !annotationsLandscape"
           @contextmenu="onReaderContextMenu"
         />
