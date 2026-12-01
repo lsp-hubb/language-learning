@@ -25,7 +25,7 @@
 | 日志          | 启动 / 重启脚本           | `<项目根>\logs\*.log`（运行时创建，已 gitignore）                           |
 | 配置          | `.env`                    | 项目根，需自行新建，已 gitignore                                            |
 | 浏览器下载    | 文件夹包 / PDF            | `Blob` + `URL.createObjectURL` + `<a download>.click()`                     |
-| 本地状态      | `localStorage`            | 9 个键，见 §6.5                                                             |
+| 本地状态      | `localStorage`            | 11 个键，见 §6.5                                                            |
 | 端口          | 3306 / 3000 / 5173 / 5057 | 启停脚本用 `netstat -ano` + `taskkill` 管理                                 |
 
 ---
@@ -265,7 +265,7 @@
 
 `src/composables/useReadAloud.js:50,61,63`、`useWordTts.js:21,32,59`、`useAnnotations.js:68,80,506`：`URL.createObjectURL(blob)` / `revokeObjectURL`，均为**内存**缓存，不写盘（持久化靠服务端 `.tts-cache`）。`useWordTts` / `useAnnotations` 另有预加载代次守卫：快速切换单词时旧请求回包直接丢弃，不覆盖新词 URL，也不在卸载后重建缓存。
 
-### 6.5 `localStorage` 键全量（9 个）
+### 6.5 `localStorage` 键全量（11 个）
 
 | 键                         | 位置                                                                                     | 用途                                                  |
 | -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -278,6 +278,8 @@
 | `noteScroll:<articleId>`   | `src/components/NotePanel.vue:436,573,593`                                               | 笔记面板滚动位置                                      |
 | `_manual_word_card_pos`    | `src/components/ManualWordCard.vue:76,80,86`                                             | 手动查词卡片位置 `{x,y}`                              |
 | `read-aloud-voice`         | `src/composables/useReadAloud.js:15,19,30`                                               | 当前朗读音色 ShortName                                |
+| `wordLookupSettings`       | `src/composables/useWordLookup.js:7,10,33`                                               | 查词开关 `{auto,manual}`（自动 / 手动查词）           |
+| `wordAutoPronounce`        | `src/composables/useWordTts.js:5,8,14,16`                                                | 查词后自动发音统一开关（自动 / 手动共用，默认 false，记住上次状态） |
 
 > 历史遗留键：`_canvas_strokes_<articleId>`（`src/components/RedLineOverlay.vue:241`）代码中只剩 `getItem` 兜底回退，**已无 `setItem` 写入方**，等价于只读残留；`note_marks_<articleId>` 已彻底废弃（重点改入库 `articles.marks`）。
 
@@ -1024,11 +1026,11 @@
 | 移植动作 | 无需改                                                                       |
 | 失败症状 | 下载无反应时检查浏览器下载权限 / Content-Disposition                         |
 
-#### `FE-03` localStorage 键（9 个）
+#### `FE-03` localStorage 键（11 个）
 
-| 字段     | 内容                                                                                                                                                                |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`） |
+| 字段     | 内容                                                                                                                                                                                                              |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`） |
 | 作用     | 浏览器本地状态（重启恢复、面板偏好、滚动位置等）                                                                                                                    |
 | 当前值   | 存于浏览器 profile，随浏览器走不随项目走                                                                                                                            |
 | 覆盖方式 | 无（浏览器本地）                                                                                                                                                    |
@@ -1045,6 +1047,17 @@
 | 覆盖方式 | 无                                                                                                     |
 | 移植动作 | 无需改                                                                                                 |
 | 失败症状 | 超限文件被前端预检拒绝；beacon 失败回退 `fetch keepalive`                                              |
+
+#### `FE-05` 查词后自动发音开关
+
+| 字段     | 内容                                                                                                                                            |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 位置     | `src/composables/useWordTts.js:5,8,14,16`（模块级 `autoPronounce` 与读写）、`src/components/ArticleReader.vue:1026-1038`（左侧工具条喇叭按钮）       |
+| 作用     | 自动查词与手动查词共用 `autoPlayAudio()` 入口，一个开关统一控制查词结果是否自动发音；不影响手动点音标播放                                       |
+| 当前值   | `localStorage.wordAutoPronounce`，缺省 `false`（首次无键按关闭处理，之后恢复上次状态）                                                         |
+| 覆盖方式 | 无（仅左侧工具条按钮；浏览器本地）                                                                                                              |
+| 移植动作 | 无需迁移，新机默认关闭                                                                                                                          |
+| 失败症状 | 开关状态不恢复；关闭后查词不再自动出声，但音标区手动播放仍可用                                                                                  |
 
 ### 12.9 依赖 / 网络 / 编码类（DEP / NET / LOC）
 

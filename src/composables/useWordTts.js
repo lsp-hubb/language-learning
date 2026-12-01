@@ -1,4 +1,20 @@
-import { onUnmounted } from 'vue'
+import { onUnmounted, ref, watch } from 'vue'
+
+// 查词后自动发音的统一开关：自动查词卡片与手动查词卡片都走 autoPlayAudio，
+// 在这里统一拦截即可同时控制两者；默认关闭，用户开启后记住状态，下次进入恢复。
+const AUTO_PRONOUNCE_KEY = 'wordAutoPronounce'
+function loadAutoPronounce() {
+  try {
+    const raw = localStorage.getItem(AUTO_PRONOUNCE_KEY)
+    return raw === null ? false : JSON.parse(raw) === true
+  } catch {
+    return false
+  }
+}
+export const autoPronounce = ref(loadAutoPronounce())
+watch(autoPronounce, (v) => {
+  try { localStorage.setItem(AUTO_PRONOUNCE_KEY, JSON.stringify(v)) } catch {}
+})
 
 // 统一 TTS 发音逻辑：预下载 + Blob 缓存 + 点击/自动播放 + 卸载回收。
 // 手动卡片与划词卡片共用，消除两套逐行重复代码。
@@ -46,9 +62,11 @@ export function useWordTts() {
 
   async function autoPlayAudio(word) {
     if (!word) return
+    // 无论开关状态都要按当前词预加载：关闭自动发音时若跳过预加载，
+    // 缓存里仍是上一个词的 URL，手动点音标就会播到旧词。
     await preloadAudio(word)
     if (word !== lastCachedWord) return
-    playAudio('uk')
+    if (autoPronounce.value) playAudio('uk')
   }
 
   onUnmounted(() => {
