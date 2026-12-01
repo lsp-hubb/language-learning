@@ -1,6 +1,6 @@
 <script setup>
 import { useRoute, useRouter } from 'vue-router'
-import { useFileExplorerStore } from '@/stores/fileExplorer'
+import { useFileExplorerStore, compareArticlesByTitle } from '@/stores/fileExplorer'
 import { ref, computed, inject, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { fetchArticle, fetchArticles, lookupWord, updateAnnotation } from '@/api'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
@@ -487,15 +487,8 @@ async function loadFolderArticles() {
   try {
     const res = await fetchArticles(article.value.folderId)
     if (res.status === 'ok') {
-      // 按标题数字排序
-      folderArticles.value = res.data.sort((a, b) => {
-        const ma = a.title?.match(/^(\d+)/)
-        const mb = b.title?.match(/^(\d+)/)
-        const na = ma ? parseInt(ma[1]) : a.title || ''
-        const nb = mb ? parseInt(mb[1]) : b.title || ''
-        if (typeof na === 'number' && typeof nb === 'number') return na - nb
-        return String(na).localeCompare(String(nb))
-      })
+      // 与文件夹列表共用排序：支持前导数字与 "Page11-..." 页码格式
+      folderArticles.value = res.data.sort(compareArticlesByTitle)
     }
   } catch (err) {
     console.error('加载同文件夹文章失败:', err)

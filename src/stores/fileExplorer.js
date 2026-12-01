@@ -2,6 +2,23 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import * as api from '@/api'
 
+// 标题排序键：前导数字（"27 Business..." → 27）与 Page 页码（"Page11-Lighting the Way" → 11）
+// 都按数值排，其余标题回退为整串比较；文件夹列表与文章页书签列表共用，避免两处规则漂移。
+export function articleSortKey(title) {
+  const m = String(title || '').match(/^(?:page\s*)?(\d+)/i)
+  return m ? parseInt(m[1], 10) : title || ''
+}
+export function compareArticlesByTitle(a, b) {
+  const ka = articleSortKey(a.title)
+  const kb = articleSortKey(b.title)
+  if (typeof ka === 'number' && typeof kb === 'number') {
+    // 页码 / 前导数字相同时不能靠稳定排序保留接口原始顺序，再按完整标题定序
+    if (ka !== kb) return ka - kb
+    return String(a.title || '').localeCompare(String(b.title || ''))
+  }
+  return String(ka).localeCompare(String(kb))
+}
+
 export const useFileExplorerStore = defineStore('fileExplorer', () => {
   const folders = ref({})        // id → folder object
   const articles = ref({})       // articleId → article object
@@ -185,20 +202,10 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
   }
 
   // ===== 外刊文章 =====
-  // 提取标题前导数字用于排序（如 "27 Business..." → 27）
-  function articleSortKey(title) {
-    const m = title?.match(/^(\d+)/)
-    return m ? parseInt(m[1], 10) : title || ''
-  }
   const currentArticles = computed(() =>
     Object.values(articles.value)
       .filter((a) => a.folderId === currentFolderId.value)
-      .sort((a, b) => {
-        const ka = articleSortKey(a.title)
-        const kb = articleSortKey(b.title)
-        if (typeof ka === 'number' && typeof kb === 'number') return ka - kb
-        return String(ka).localeCompare(String(kb))
-      })
+      .sort(compareArticlesByTitle)
   )
 
   async function loadArticles(folderId) {
