@@ -1002,10 +1002,18 @@ const READ_TTS_VOICE = 'en-US-AndrewNeural'
 // 磁盘缓存工具 / 音色常量已抽到 ./ttsCache.js（供 folderBundle 复用）；
 // 这里只保留进程内的内存 LRU 与进行中去重（不跨模块共享）。
 function storeReadTts(key, payload) {
+  if (readTtsCache.has(key)) readTtsCache.delete(key)
   if (readTtsCache.size >= READ_TTS_CACHE_MAX) {
     readTtsCache.delete(readTtsCache.keys().next().value)
   }
   readTtsCache.set(key, payload)
+}
+// 命中后挪到 Map 末尾，使 200 条内存缓存成为真正的 LRU（原实现只按插入顺序 FIFO 淘汰）
+function touchReadTts(key) {
+  if (!readTtsCache.has(key)) return
+  const entry = readTtsCache.get(key)
+  readTtsCache.delete(key)
+  readTtsCache.set(key, entry)
 }
 // 与 tts_synth.py 一致：单段最多 3 次尝试、每次限时 20s、退避 1s+2s。
 // Python 用 asyncio.gather 并发合成，故整批超时按「单次重试最坏耗时 + 30s 启动余量」给，不按段数累加。
@@ -1077,11 +1085,21 @@ async function cleanupUnusedTtsCache(reason = '') {
 }
 
 // 删除类操作专用：客户端「取消在途请求」只断前端连接，已到后端的合成仍会完成并写盘，
-// 若写盘发生在首轮清理之后就会留下孤儿。故立即清一次 + 延迟补清一次覆盖该窗口。
+// 若写盘发生在首轮清理之后就会留下孤儿。故立即清一次 + 延迟补清覆盖该窗口。
 // 定时器 unref，不阻塞进程退出；即便错过窗口，下次启动 / 编辑 / 删除也会再清。
+let ttsRecheckTimer = null
+let ttsRecheckReason = ''
 function cleanupTtsCacheAfterDelete(reason) {
   cleanupUnusedTtsCache(reason)
-  const timer = setTimeout(() => cleanupUnusedTtsCache(`${reason}-recheck`), 25_000)
+  // 批量删除时只保留一个补清定时器，避免重复触发全表正文读取 + 目录扫描
+  if (ttsRecheckTimer) clearTimeout(ttsRecheckTimer)
+  ttsRecheckReason = reason
+  const timer = setTimeout(() => {
+    ttsRecheckTimer = null
+    cleanupUnusedTtsCache(`${ttsRecheckReason}-recheck`)
+    ttsRecheckReason = ''
+  }, 25_000)
+  ttsRecheckTimer = timer
   if (timer.unref) timer.unref()
 }
 
@@ -1109,13 +1127,18 @@ function synthTtsBatch(items, voice, rate) {
     })
     let out = ''
     let err = ''
+    // 报错时只取前 200 字符，无需在内存里攒完整 stderr（进程最长可跑约 93s）
+    const STDERR_KEEP = 4096
     // Python 内并发 + 单段最多 3 次 × 20s + 退避 3s，取最坏耗时再留 30s 启动余量
     const timer = setTimeout(
       () => proc.kill(),
       30000 + TTS_MAX_ATTEMPTS * TTS_ATTEMPT_TIMEOUT_MS + TTS_RETRY_BACKOFF_MS,
     )
     proc.stdout.on('data', (d) => { out += d.toString('utf8') })
-    proc.stderr.on('data', (d) => { err += d.toString('utf8') })
+    proc.stderr.on('data', (d) => {
+      if (err.length >= STDERR_KEEP) return
+      err += d.toString('utf8').slice(0, STDERR_KEEP - err.length)
+    })
     proc.on('error', (err) => {
       // spawn 失败可能不再触发 close；不清理会遗留一个最长约 93s 的 kill 定时器
       clearTimeout(timer)
@@ -1145,7 +1168,10 @@ function synthTtsBatch(items, voice, rate) {
 async function getReadTts(text, voice, rate, force = false) {
   const key = readTtsKey(text, voice, rate)
   if (!force) {
-    if (readTtsCache.has(key)) return { ...readTtsCache.get(key), cache: 'HIT' }
+    if (readTtsCache.has(key)) {
+      touchReadTts(key)
+      return { ...readTtsCache.get(key), cache: 'HIT' }
+    }
     const disk = readTtsDiskFile(key)
     if (disk) {
       storeReadTts(key, disk)
@@ -1213,6 +1239,7 @@ app.post('/api/tts/read/batch', async (req, res) => {
     if (force) {
       pending.push({ ...it, key })
     } else if (readTtsCache.has(key)) {
+      touchReadTts(key)
       results[it.id] = { ...readTtsCache.get(key), cache: 'HIT' }
     } else {
       const disk = readTtsDiskFile(key)

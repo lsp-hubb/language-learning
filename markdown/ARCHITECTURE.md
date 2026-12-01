@@ -15,8 +15,8 @@
 7. **段落编号提示** — 鼠标悬停段落时左侧浮出「第 N 段」（CSS `counter` + `::before`）
 8. **收藏文章** — 文章卡片右上角 SVG 书签图标，切换收藏状态，数据持久化
 9. **右侧面板（AI / 笔记）** — 右侧悬浮面板（46vw），通过工具栏开关互斥切换显示内容（面板内无标签栏）：
-   - **AI**（`panelMode === 'link'`）：嵌入多个 AI 站点 iframe（元宝 / 豆包 / 千问 / DeepSeek），可嵌入站点切换只显隐不重建；不支持嵌入的站点显示占位提示 +「外部打开」按钮。当前站点记忆在 `localStorage.sidePanelState`
-   - **笔记**（`panelMode === 'note'`，`NotePanel.vue`）：粘贴结构化笔记，自动解析为「英文 / 中文 / 词汇」卡片；支持追加 / 修改全文、导航栏快速跳转、**单击词汇项切换重点**（变艳红 `#ff1f1f` + 加粗，词汇项统一 `user-select: none` 避免误选文本；导出 PDF 时对应词组同步标红）、**右键单击复制词汇内容**、**卡片收藏** —— **英文区右键**进入「修改」（单卡片重新录入，沿用原有卡片级右键逻辑）；**中文区右键**切换该卡片「收藏」（`.fav-star` 星标显示在卡片左上角，点击星标亦可取消），收藏的是**卡片内容的拷贝**（存 `{english, chinese, vocabItems}`，与卡片在列表中的顺序/索引无关，编辑重排后星标仍正确），按 `articleId` 持久化到服务端 `articles.note_favorites`（MEDIUMTEXT/JSON 数组，经 `GET/PUT /api/articles/:id/note-favorites` 读写，不改动 `notes` 结构与解析逻辑）、**重点标记持久化在数据库 `articles.marks`**（TEXT/JSON，键 `noteIndex__词汇`；经 `GET /api/articles/:id/marks` 读取、`PUT /api/articles/:id/marks` 覆盖写入）、**集中卡片** — 顶部「收藏」按钮（`toggleMarkedPanel`，warning 实心背景、与「修改」同款，文案 = 收藏数量；点击打开时恢复上次退出前的视图，首次为三栏批注集中）以**弹出式全屏卡片**呈现（`.marked-panel`：`position: fixed; left/top: 0`、宽 `100vw`、高 `100vh` 顶满整个网页，内部滚动），头部「批注 N / 重点 N / 句子 N」三个按钮经 `switchMarkedView` 切换视图（三个视图都用 `v-show` 保留 DOM，切换不丢滚动位置与选中态；三按钮统一样式，激活态均用 `primary`，标题固定宽度避免切换时按钮横向跳动）；**收藏集中视图**（`markedView === 'favorites'`）列出 `favoriteList` 中的内容拷贝（英文 / 中文 / Vocabulary，只读），每张卡片可点 `✕` 取消收藏（调 `removeFavorite` 回写服务端）；每次由顶部按钮打开都把 `markedView` 重置为默认视图。**默认视图：三栏批注集中**（`markedView === 'annotations'`）：`annotationItems` 直接取批注桥的同一份 `annotations`（按 `paragraphIndex → startOffset → createdAt` 排序、`articleId` 兜底过滤），`annotationColumns` 以 `Math.ceil(n / 3)` 按列优先切成三列，按正文顺序「从上到下、从左到右」铺开；每格 `.annot-cell` **只显示被标注的原文** `a.text`，用 `annotClasses / annotStyle` 保留黄色高亮 / 红色下划线。**只读**（标题带「只读」标签）：悬停整行经 `onAnnotCellEnter` 立即在该行下方弹出 `AnnotationCard` 的 `readonly` 模式，仅查看 `note`，禁止点击编辑与 Delete 删除；不走批注桥的 `onAnnotMouseEnter/Leave`（那条链路弹出的是可编辑卡片），故不会回写数据。移出 150ms 收起、鼠标可移入卡片滚动查看，关闭按钮 / Esc（`closeMarkedPanel`）/ 切换视图 / 切换文章都会调 `hideAnnotTip()` 收起。**单单词自动发音**：`onAnnotCellEnter` 用与正文 `onAnnotMouseEnter` 相同的规则（`speakableAnnotWord` 去首尾标点，仅单个英文单词、可带连字符、≤30 字符）延迟 200ms 后经 `useWordTts` 预下载英/美音并自动播英式发音；快速划过时旧请求由 `_annotSpeechSeq` 序号守卫拦截，移出 / 关闭卡片清定时器，组件卸载时 composable 回收 Blob URL。**原重点集中视图**（`markedView === 'vocab'`，切换按钮进入）内容由计算属性 `markedItems` 按笔记顺序汇总 `marked` 中为 true 的项，每项带所属笔记编号（灰色徽章，纯数字）；**只读**：不能在此取消重点（重点的增删仍在原笔记卡片中单击词汇进行）；条目允许选中复制文本；无重点时显示空提示。**右侧边栏**（`.marked-sidebar`，与左侧列表各 `flex: 1 1 0` 平分宽度、独立滚动）直接渲染 `activeNote` 对应的**原笔记卡片**（与笔记列表同结构 `.note-card`：英文 + 中文 + Vocabulary 列表，无编号徽章 / 副标题头部，重点项 `vocab-marked` 红色加粗），只读；`toggleMarkedPanel` 打开时若未选笔记默认显示第一张含重点的卡片，单击左侧重点项经 `selectNote` 在右侧边栏显示其所属笔记卡片并高亮该项（`is-active`）；无重点时不渲染
+   - **AI**（`panelMode === 'link'`）：仅元宝 / 豆包两个内嵌 iframe，切换只显隐不重建；已移除千问 / DeepSeek 及对应的外部打开入口与占位分支。当前站点记忆在 `localStorage.sidePanelState`（旧值自动回退元宝）
+   - **笔记**（`panelMode === 'note'`，`NotePanel.vue`）：粘贴结构化笔记（兼容「编号. 英文 / 中文 /（词汇）」与无编号的「英文行 + 中文行」空行分隔对照两种格式），自动解析为「英文 / 中文 / 词汇」卡片；支持追加 / 修改全文、导航栏快速跳转、**单击词汇项切换重点**（变艳红 `#ff1f1f` + 加粗，词汇项统一 `user-select: none` 避免误选文本；导出 PDF 时对应词组同步标红）、**右键单击复制词汇内容**、**卡片收藏** —— **英文区右键**进入「修改」（单卡片重新录入，沿用原有卡片级右键逻辑）；**中文区右键**切换该卡片「收藏」（`.fav-star` 星标显示在卡片左上角，点击星标亦可取消），收藏的是**卡片内容的拷贝**（存 `{english, chinese, vocabItems}`，与卡片在列表中的顺序/索引无关，编辑重排后星标仍正确），按 `articleId` 持久化到服务端 `articles.note_favorites`（MEDIUMTEXT/JSON 数组，经 `GET/PUT /api/articles/:id/note-favorites` 读写，不改动 `notes` 结构与解析逻辑）、**重点标记持久化在数据库 `articles.marks`**（TEXT/JSON，键 `noteIndex__词汇`；经 `GET /api/articles/:id/marks` 读取、`PUT /api/articles/:id/marks` 覆盖写入）、**集中卡片** — 顶部「收藏」按钮（`toggleMarkedPanel`，warning 实心背景、与「修改」同款，文案 = 收藏数量；点击打开时恢复上次退出前的视图，首次为三栏批注集中）以**弹出式全屏卡片**呈现（`.marked-panel`：`position: fixed; left/top: 0`、宽 `100vw`、高 `100vh` 顶满整个网页，内部滚动），头部「批注 N / 重点 N / 句子 N」三个按钮经 `switchMarkedView` 切换视图（三个视图都用 `v-show` 保留 DOM，切换不丢滚动位置与选中态；三按钮统一样式，激活态均用 `primary`，标题固定宽度避免切换时按钮横向跳动）；**收藏集中视图**（`markedView === 'favorites'`）列出 `favoriteList` 中的内容拷贝（英文 / 中文 / Vocabulary，只读），每张卡片可点 `✕` 取消收藏（调 `removeFavorite` 回写服务端）；每次由顶部按钮打开都把 `markedView` 重置为默认视图。**默认视图：三栏批注集中**（`markedView === 'annotations'`）：`annotationItems` 直接取批注桥的同一份 `annotations`（按 `paragraphIndex → startOffset → createdAt` 排序、`articleId` 兜底过滤），`annotationColumns` 以 `Math.ceil(n / 3)` 按列优先切成三列，按正文顺序「从上到下、从左到右」铺开；每格 `.annot-cell` **只显示被标注的原文** `a.text`，用 `annotClasses / annotStyle` 保留黄色高亮 / 红色下划线。**只读**（标题带「只读」标签）：悬停整行经 `onAnnotCellEnter` 立即在该行下方弹出 `AnnotationCard` 的 `readonly` 模式，仅查看 `note`，禁止点击编辑与 Delete 删除；不走批注桥的 `onAnnotMouseEnter/Leave`（那条链路弹出的是可编辑卡片），故不会回写数据。移出 150ms 收起、鼠标可移入卡片滚动查看，关闭按钮 / Esc（`closeMarkedPanel`）/ 切换视图 / 切换文章都会调 `hideAnnotTip()` 收起。**单单词自动发音**：`onAnnotCellEnter` 用与正文 `onAnnotMouseEnter` 相同的规则（`speakableAnnotWord` 去首尾标点，仅单个英文单词、可带连字符、≤30 字符）延迟 200ms 后经 `useWordTts` 预下载英/美音并自动播英式发音；快速划过时旧请求由 `_annotSpeechSeq` 序号守卫拦截，移出 / 关闭卡片清定时器，组件卸载时 composable 回收 Blob URL。**原重点集中视图**（`markedView === 'vocab'`，切换按钮进入）内容由计算属性 `markedItems` 按笔记顺序汇总 `marked` 中为 true 的项，每项带所属笔记编号（灰色徽章，纯数字）；**只读**：不能在此取消重点（重点的增删仍在原笔记卡片中单击词汇进行）；条目允许选中复制文本；无重点时显示空提示。**右侧边栏**（`.marked-sidebar`，与左侧列表各 `flex: 1 1 0` 平分宽度、独立滚动）直接渲染 `activeNote` 对应的**原笔记卡片**（与笔记列表同结构 `.note-card`：英文 + 中文 + Vocabulary 列表，无编号徽章 / 副标题头部，重点项 `vocab-marked` 红色加粗），只读；`toggleMarkedPanel` 打开时若未选笔记默认显示第一张含重点的卡片，单击左侧重点项经 `selectNote` 在右侧边栏显示其所属笔记卡片并高亮该项（`is-active`）；无重点时不渲染
    - L 键切换 AI 助手面板、r 键切换笔记面板，工具栏「AI」「笔记」按钮等价切换；**默认展开并显示笔记面板**（`showSidePanel = true`、`panelMode = 'note'`，阅读区初始即为 54vw 收缩态）
 10. **局域网共享** — 同一网络下多设备可同时访问，共享文章和批注数据（无验证码）
 11. **阅读计时器** — 工具栏显示，点击循环切换开始 → 暂停 → 归零
@@ -218,7 +218,7 @@ PdfExportButton.vue ──直连──> pdf_service.py :5057
 - `ManualWordCard.vue`：`onUnmounted` 移除 `document` 的 `mousemove` / `mouseup` 拖拽监听（拖拽中关闭卡片 / 切页同样释放）
 - `NotePanel.vue`：轻提示统一走 `showTip()`，timer 与 body 节点登记在 `_tipTimers`，`beforeUnmount` 统一清理；词汇右键复制提示复用同一路径，不再单独裸 `setTimeout`
 - `FolderImportDialog.vue`：关闭后 `resetIfClosed()` 释放 `bundle` / `audioSidecar` 等大对象；导入请求在途时等 `finally` 再释放，避免误清状态
-- `PdfExportButton.vue`：blob URL 与 40 秒 `revoke` 定时器集中登记，`onUnmounted` 立即 `clearTimeout` + `revokeObjectURL`
+- `PdfExportButton.vue`：blob URL 与 2 秒 `revoke` 定时器集中登记，`onUnmounted` 立即 `clearTimeout` + `revokeObjectURL`
 - `server/index.js`：TTS 合成子进程 `spawn` 失败时先 `clearTimeout(timer)` 再 reject，避免遗留最长约 93s 的 kill 定时器
 - 红线标记：不再保留 dataURL 内存快照与 canvas 位图，`strokes` 数组是唯一数据源，SVG 渲染由 `renderedStrokes` computed 驱动；写入队列按文章限制待写快照数（见「红线标记」章节）
 - `fileExplorer` store：文章缓存 LRU 上限（见「Pinia Store」章节）
@@ -501,7 +501,7 @@ App.vue
      │    └── BookmarksPanel         —— 书签面板（左侧工具栏，同文件夹文章导航）
      │
      └── 右侧面板（App.vue 层，由工具栏开关决定显示 AI 或笔记）
-          ├── AI iframe（元宝 / 豆包 常驻 DOM、切换只显隐；千问 / DeepSeek 不嵌入，显示占位提示 +「外部打开」）
+          ├── AI iframe（元宝 / 豆包 常驻 DOM、切换只显隐，无外部打开入口）
           └── NotePanel.vue          —— 结构化笔记（解析生文本 → 英文/中文/词汇卡片）
      │
      └── ReviewPage.vue ( /review/:id, 当前标签)
@@ -628,7 +628,7 @@ ArticleToolbar.vue
 | Ctrl+I                               | 开关 Vue 组件检查器（`vite-plugin-vue-devtools` 的 `toggleComboKey`，`vite.config.js` 配置）                                                                                                                                                                                                                  | Vite 插件                                                             |
 | 1                                    | 删除当前悬停的红线（悬停后直接按，无需切换模式；只删红线不动批注）                                                                                                                                                                                                                                     | `RedLineOverlay.onKeydown`                                                |
 | 2                                    | 对当前正文选区添加 / 取消红色波浪线 + 红底（无选区则无操作；选区可跨段落，加线后自动清选区）                                                                                                                                                                                                            | `RedLineOverlay.onKeydown` → `applySelectionLines`                        |
-| Esc                                  | 一次只做一件事：有浮层（词卡 / 批注卡 / 标注工具栏 / 集中卡片面板）时只关闭浮层；无浮层时**返回首页**（落到文章所属文件夹），与首页 Esc 串成「一路返回根文件夹」。**手动查词卡片默认常驻、不因 Esc 关闭，联想层也不响应 Esc**（Esc 完全由文章页全局处理，不碰查词卡片与其联想层）；不关闭画布；输入框内仍生效 | `ArticlePage.onAnnotShortcut`                                         |
+| Esc                                  | 一次只做一件事：有浮层（词卡 / 批注卡 / 标注工具栏 / 集中卡片面板）时只关闭浮层；无浮层时**返回首页**（落到文章所属文件夹），与首页 Esc 串成「一路返回根文件夹」。**手动查词卡片默认常驻、不因 Esc 关闭，联想层也不响应 Esc**（Esc 完全由文章页全局处理，不碰查词卡片与其联想层）；不关闭画布；输入框内仍生效。**单卡片重新录入中让位给 `NotePanel`（只取消录入、不退出文章）** | `ArticlePage.onAnnotShortcut`（编辑态让位） / `NotePanel._escCloseHandler` |
 | Delete / Backspace                   | 删除当前查看的批注（编辑中的 textarea 内不拦截；集中卡片三栏列表弹出的只读卡片不生效）                                                                                                                                                                                                                        | `AnnotationCard.onKeyDown`                                            |
 | Ctrl+Enter / Ctrl+S                  | 编辑模式下保存更改（标题 input 绑 Ctrl+Enter；编辑态下 Ctrl+S 由 `ArticlePage.onAnnotShortcut` 全局捕获，同样会保存）                                                                                                                                                                                         | `ArticlePage.onAnnotShortcut` / `ArticleEditor`                       |
 | C / Z（悬停某段时）                  | C：启动 / 停止该段循环朗读（该段有选中内容则循环选中内容，否则循环整段）；Z：启动 / 停止该段逐句朗读。等价于点段首「段循环 / 逐句循环」按钮（`onLoopParagraph` / `onSentenceLoop`），要求无修饰键且焦点不在输入框内；由 `hoveredPara` 决定目标段                                                            | `ArticleReader.onReadingKeydown`                                      |
@@ -639,7 +639,7 @@ ArticleToolbar.vue
 | Tab / Shift+Tab                      | 原文界面（笔记侧栏可见 `visible`、非 `reviewMode`、集中卡片未打开）快速打开收藏集中卡片；打开后在「批注 / 重点 / 收藏」三视图间循环切换；输入框 / contenteditable 内不拦截，保留原生焦点移动                                                                                                                  | `NotePanel.bindTabSwitch`                                             |
 | Enter / Shift+Enter                  | 笔记输入区内：解析保存 / 换行                                                                                                                                                                                                                                                                                 | `NotePanel.onEnterKey`                                                |
 | Enter / Shift+Enter                  | 单卡片重新录入区内：保存该卡片 / 换行                                                                                                                                                                                                                                                                         | `NotePanel.onEditEnterKey`                                            |
-| Esc                                  | 单卡片重新录入时取消编辑（优先于关闭集中卡片，含三栏批注集中 / 重点集中两个视图）                                                                                                                                                                                                                             | `NotePanel._escCloseHandler`                                          |
+| Esc                                  | 单卡片重新录入时取消编辑（优先于关闭集中卡片，含三栏批注集中 / 重点集中两个视图）；文章页全局 Esc 在该编辑态让位，只取消录入、**不退出文章**                                                                                                                                                                                                     | `NotePanel._escCloseHandler`（`ArticlePage.onAnnotShortcut` 让位）      |
 | 右键（笔记卡片**英文区**）           | 进入该卡片「修改」重新录入（沿用卡片级右键逻辑）                                                                                                                                                                                                                                                              | `NotePanel.onCardRightClick`                                          |
 | 右键（笔记卡片**中文区**）           | 切换该卡片「收藏」态（星标显示在卡片左上角，点击星标亦可取消；收藏为内容拷贝，按 `articleId` 存服务端 `note_favorites`；切换不再弹消息，仅以卡片左上角星标的出现 / 消失作为反馈     | `NotePanel.onCardFavorite`                                            |
 | ↑ / ↓（重点集中视图）                | 在左侧重点词汇列表里逐项切换选中项，右侧边栏笔记卡片同步切换并滚入视野；到头 / 尾停住；输入框内不拦截                                                                                                                                                                                                    | `NotePanel._noteAnnotKeyHandler` → `moveMarkedSelection(delta)`        |
@@ -660,6 +660,7 @@ ArticleToolbar.vue
    且笔记英文行的 e / w 交由 `NotePanel` 自己监听处理的前提。
 
 > 输入类元素（`INPUT` / `TEXTAREA` / contenteditable）内的按键一般不会被文章快捷键拦截，但 Esc 与 Ctrl+Shift+Z 是例外（见上）。
+> 例外中的例外：单卡片重新录入区（`.card-edit`，仅在 `editingIndex >= 0` 时渲染）内 Esc 由 `NotePanel._escCloseHandler` 消费，文章页在 Esc 分支开头即让位，只取消录入、不退出文章。
 > 「方向键 / PgUp / PgDn / Home / End 翻页」为多页阅读视图时期的旧快捷键，随滚动式阅读已移除。
 > `ArticlePage.vue` 中「b 键由 ArticleReader 处理并 emit('toggleNote')」是**历史残留注释**：`ArticleReader` 已无键盘逻辑、也无该 emit，**b 键当前无任何绑定**。
 
@@ -731,16 +732,14 @@ ArticleToolbar.vue
 
 - **面板宽度**：46vw，固定在视口右侧（CSS 类名 `.side-panel`，`right: 0`）
 - **面板内容**（由 `panelMode` 决定，默认 `'note'`）：
-  - **AI**（`panelMode === 'link'`）：嵌入多个 AI 站点 iframe，站点定义见 `App.vue` 的 `SIDE_SITE_DEFS`
+  - **AI**（`panelMode === 'link'`）：两个站点，定义见 `App.vue` 的 `SIDE_SITE_DEFS`
 
-    | 站点     | URL                                   |   可嵌入    |
-    | -------- | ------------------------------------- | :---------: |
-    | 元宝     | `yuanbao.tencent.com/chat/naQivTmsDa` |     ✅      |
-    | 豆包     | `doubao.com/chat/`                    |     ✅      |
-    | 千问     | `qianwen.com/chat/`                   | ❌ 外部打开 |
-    | DeepSeek | `chat.deepseek.com/`                  | ❌ 外部打开 |
+    | 站点 | URL                                   |
+    | ---- | ------------------------------------- |
+    | 元宝 | `yuanbao.tencent.com/chat/naQivTmsDa` |
+    | 豆包 | `doubao.com/chat/`                    |
 
-    所有可嵌入站点的 iframe **常驻 DOM**，切换仅 `v-show` 显隐，不重建（避免重新登录）；站点切换用 Element Plus `el-button-group`，当前站点 `type=primary` 高亮；不可嵌入站点显示占位提示 + 「外部打开」按钮。当前站点记忆在 `localStorage.sidePanelState`
+    两个 iframe **常驻 DOM**，切换仅 `v-show` 显隐，不重建（避免重新登录）；站点切换用 Element Plus `el-button-group`，当前站点 `type=primary` 高亮。千问 / DeepSeek 已移除，无外部打开入口与占位分支。当前站点记忆在 `localStorage.sidePanelState`
 
   - **笔记（默认）**（`panelMode === 'note'`，`NotePanel.vue`）：见下方「笔记面板」章节
 
@@ -858,7 +857,7 @@ ArticleToolbar.vue
 **数据流**：
 
 ```
-粘贴结构化笔记 → textarea（Enter 解析保存 / Shift+Enter 换行）
+粘贴结构化笔记 → textarea（Enter 解析保存 / Shift+Enter 换行；支持编号格式与无编号空行分隔英中对照）
    │
    ├── 导入前逐句校验：本次输入每张卡片的英文行经 annotationBridge.findTextInParagraphs
    │     在当前文章正文中定位（忽略大小写与弯 / 直引号差异，与逐句朗读同一规则）；
@@ -916,7 +915,7 @@ ArticleToolbar.vue
 **单卡片重新录入（右键进入）**：
 
 ```
-卡片内右键 → startEdit(i)：回填该卡片原文（编号. 英文 / 中文 /（词汇1\词汇2…））
+卡片内右键 → startEdit(i)：回填该卡片原文（英文 / 中文 /（词汇1\词汇2…），由 serializeNote 统一带编号）
    │
    ├── validateCardInput()：录入格式自检（不通过则提示并撤销，绝不落库）
    │     · 只允许 1 个编号块（出现多个 = 英文中误含「数字. 」等，拒绝）
@@ -956,7 +955,7 @@ ArticleToolbar.vue
 **逐段朗读（Edge TTS 服务端合成缓存 + 音频播放 + 词级高亮）**（完整详解见 [READ_ALOUD.md](./READ_ALOUD.md)）：旧实现用浏览器 Web Speech API（`speechSynthesis`），音频是浏览器黑盒无法缓存、每次播放 / 跳转都在线合成很慢，且 `charIndex` 词边界不准（数字与相邻词分组反复出问题）。改为服务端 `edge-tts` 合成整段 mp3 + WordBoundary 时间戳，前端一次下载、本地 `<audio>` 播放，高亮与音频完全同步、重复播放 / 跳转命中缓存无在线延迟。**三种音色**：默认 Andrew（`en-US-AndrewNeural`，即微软「Microsoft Andrew Online (Natural)」）、Emma（`en-US-EmmaMultilingualNeural`）、Ryan（`en-GB-RyanNeural`）；在左侧「音频准备情况」面板点音色行切换（原工具条循环按钮已移除），`currentVoice`（模块级 ref + localStorage）为单一数据源，缓存 key 含音色互不串味。
 
 - **后端合成核心**（`server/index.js` + `server/tts_synth.py`）：`spawn` Python 脚本（`PYTHON_HOME/Scripts/python.exe`，非 pythonw 因要读 stdout；spawn 带 `windowsHide: true` 即 `CREATE_NO_WINDOW`，避免无控制台的后端拉起 console 版 Python 时弹 cmd 黑框；spawn 环境注入 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`，脚本内再 reconfigure stdio，stdout JSON 用 `ensure_ascii=True` 纯 ASCII 输出、`_safe_text()` 清洗孤立代理项，避免 Windows 下中文错误提示乱码；stdin 写一行 JSON 参数、stdout 读一行 JSON）。脚本改为**单进程批量合成**：入参 `{items:[{id,text}],voice,rate}`，用 `asyncio.gather` 并发跑多段 `edge_tts.Communicate(text, voice, rate, boundary='WordBoundary')`，输出 `{results:{id:{audio(base64 mp3), words:[{text,offset,duration}]}}}`（offset/duration 为 100ns tick，÷10000 得 ms），单段经 `synth_one()` 自动重试 3 次（每次 `asyncio.wait_for` 限时 20s、退避 1s / 2s），3 次全失败才仅该项带 `error`、不拖垮整批；Node 侧整批超时按 3×20s+退避+30s 余量设 93s。兼容旧单段入参 `{text}`（视作 id=0）。**关键提速**：旧方案每段 spawn 一个进程、重复付进程启动 + import 开销，4 段约 7.3s；改为单进程内并发后 4 段约 2.9s（实测）。
-  - **三级缓存 + 去重**：① 服务端内存 `readTtsCache`（Map，上限 200 段）；② **服务端磁盘 `server/.tts-cache/<sha256>.json`**（存 audio+词边界、临时文件 + `renameSync` 原子写、无容量淘汰、目录已入 `.gitignore`）——使**刷新页面 / 重启后端都不丢音频**，实测重启后单段命中 58ms；③ 前端 blob 缓存（见下）。key = sha256(text+NUL+voice+NUL+rate)，`pendingReadTts` 按 key 请求去重。命中顺序：内存 → 磁盘（回填内存）→ 合成（写回两级）。`getReadTts(text,voice,rate)` 统一单段的查缓存/去重/合成。**无用缓存清理**：`cleanupUnusedTtsCache()` 在服务端启动、`PUT /api/articles/:id` 正文真的变化、文章 / 文件夹永久删除后异步执行——`collectLiveTtsKeys()` 用 `SELECT content FROM articles`（含回收站文章）按前端同样规则切段（`\n` 分隔、丢纯空白行、`normalizeQuotes`）再乘三音色 × `+0%` 算 sha256 集合，目录内不在集合中的 `.json`（及 1 分钟前的 `.tmp` 残留）直接删除，同时剔除内存中的无用 key；并发调用合并为一次补跑，失败仅记日志。删除类操作（文章硬删 / 文件夹永久删）改走 `cleanupTtsCacheAfterDelete()`：立即清 + 25s 延迟补清一次，覆盖「前端取消在途请求但后端合成仍完成写盘、晚于首轮清理」的竞态（定时器 unref；错过窗口下次启动 / 编辑 / 删除也会再清）。
+  - **三级缓存 + 去重**：① 服务端内存 `readTtsCache`（Map，上限 200 段；命中时删后重插挪到队尾，是真的 LRU 而非 FIFO）；② **服务端磁盘 `server/.tts-cache/<sha256>.json`**（存 audio+词边界、临时文件 + `renameSync` 原子写、无容量淘汰、目录已入 `.gitignore`）——使**刷新页面 / 重启后端都不丢音频**，实测重启后单段命中 58ms；③ 前端 blob 缓存（见下）。key = sha256(text+NUL+voice+NUL+rate)，`pendingReadTts` 按 key 请求去重。命中顺序：内存 → 磁盘（回填内存）→ 合成（写回两级）。`getReadTts(text,voice,rate)` 统一单段的查缓存/去重/合成。**无用缓存清理**：`cleanupUnusedTtsCache()` 在服务端启动、`PUT /api/articles/:id` 正文真的变化、文章 / 文件夹永久删除后异步执行——`collectLiveTtsKeys()` 用 `SELECT content FROM articles`（含回收站文章）按前端同样规则切段（`\n` 分隔、丢纯空白行、`normalizeQuotes`）再乘三音色 × `+0%` 算 sha256 集合，目录内不在集合中的 `.json`（及 1 分钟前的 `.tmp` 残留）直接删除，同时剔除内存中的无用 key；并发调用合并为一次补跑，失败仅记日志。删除类操作（文章硬删 / 文件夹永久删）改走 `cleanupTtsCacheAfterDelete()`：立即清 + 25s 延迟补清，覆盖「前端取消在途请求但后端合成仍完成写盘、晚于首轮清理」的竞态；批量删除时多个补清请求合并为单个定时器，避免重复全表扫描（定时器 unref；错过窗口下次启动 / 编辑 / 删除也会再清）。
   - **`POST /api/tts/read`**：body `{text, voice, rate}`，校验文本非空且 ≤3000 字，调 `getReadTts`，响应带 `X-Cache: HIT/DISK/DEDUP/MISS`。
   - **`POST /api/tts/read/batch`**（并发预取）：body `{items:[{id,text}], voice, rate}`，最多 20 项。先逐项查内存/磁盘分出命中项（标 HIT/DISK）与进行中去重项（标 DEDUP）；仅把真正未命中的段合并为**一次 spawn**交 Python 进程内并发合成（标 MISS），每段用独立 deferred 占位、只 resolve 自己那段的 payload（避免 `getReadTts` 命中去重时拿到整批 map），落盘 + 回填内存。返回 `{results:{id:{audio,words,cache}}}`（单项失败仅该项带 `error`）。缓存命中段瞬时返回、未缓存段共享一次进程启动开销，消除段落间在线等待。
   - **`POST /api/tts/read/status`**（准备情况查询，只读）：body `{texts:[...], voices?, rate?}`，按当前文章段落文本 × 三音色查内存 Map / 磁盘 `.json` 存在性 / `pendingReadTts` 进行中，返回 `{total, voices:[{id,name,memory,disk,pending,miss,ready,total,audioBytes}], paragraphs:[{index,preview,status}]}`（状态值 `memory`/`disk`/`pending`/`miss`；`audioBytes` 为当前文章该音色磁盘缓存 `.json` 字节数之和，面板图例按 B / KB / MB 显示）。**只查询、不合成、不回填**，key 与 `/read`、`/batch` 一致故统计即真实就绪情况；由左侧工具条「音频准备情况」按钮打开的 `AudioStatusPanel.vue` 调用；面板打开时先检测一次，当前音色未就绪才以 1 秒间隔自调度下一次，当前音色就绪即停止（默认只准备 Andrew，Emma / Ryan 未准备属预期状态，不参与判定）（关闭 / 卸载清定时器，`reqId` 保证只应用最新结果，`loading` 仅首次查询为真以免按钮闪烁）；轮询发现**当前音色** `miss` 且无 `pending` 且父组件未在预热时 `emit('auto-retry')` → `ArticleReader.autoRetryWarmup()` 只重跑当前音色预热（有 `pending` 只等待不重复下载，`warming` prop 反映真实预热状态并控制「立即准备当前音色」按钮禁用态），也可一键触发 `warmupAll([currentVoiceId])` 并在完成后自动刷新。
@@ -1058,10 +1057,12 @@ WordCard.vue / ManualWordCard.vue
     ├── autoPlayAudio() → 预下载英/美式发音（通过 /api/tts 代理，Blob 缓存）
     │     ├── fetch /api/tts?word=...&accent=uk → Blob → URL.createObjectURL
     │     ├── fetch /api/tts?word=...&accent=us → Blob → URL.createObjectURL
-    │     └── 自动播放英式发音（new Audio().play()）
+    │     └── 自动播放英式发音（new Audio().play()；仅当前词仍是本次请求词时才播）
     └── 音标区 @mouseenter → playAudio('uk'|'us')
           ├── 从 audioCache 取出 Blob URL → new Audio().play()
           └── 支持点击/悬停两种交互方式
+
+两套发音预下载（`useWordTts.preloadAudio` / `useAnnotations.preloadAnnotAudio`）均带代次 token：快速连续划词或悬停时，旧请求的 blob 回包直接丢弃，不覆盖新词 URL、不泄漏 objectURL；组件卸载后回包不再重建缓存。
 
 查询开关：T 键（全局，工具栏「查词」下拉的「自动查词」项等价），关闭时隐藏卡片且不触发查询。关闭后按 E/W 创建批注时，会按选区词**单独发起一次** `lookupWord()`（开关状态不变），结果经 `buildNoteFromLookup()` / `pendingNoteFill` 回填批注注释。另有 `GET /api/suggest` 供手动查词卡片联想词。
 ```

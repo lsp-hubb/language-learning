@@ -1239,10 +1239,18 @@ export default {
       const next = (this.currentMatch + 1) % this.matchIndices.length
       this.scrollToMatch(next)
     },
-    // 解析结构化文本：编号段落 → 英文 / 中文 / 词汇
+    // 生文本分块：兼容两种输入格式
+    // ① 编号格式：「1. 英文 / 中文 /（词汇）」，按换行后的编号切块（serializeNotes 的输出格式）
+    // ② 无编号格式：空行分隔的「英文行 + 中文行 [+（词汇）]」，常见于从文章直接复制的英中对照
+    splitRawBlocks(text) {
+      const src = String(text || '')
+      if (/\n\d+\.\s?/.test(src)) return src.split(/\n(?=\d+\.\s?)/).filter((b) => b.trim())
+      return src.split(/\n\s*\n/).filter((b) => b.trim())
+    },
+    // 解析结构化文本：编号段落或无编号英中对照 → 英文 / 中文 / 词汇
     parseRaw(text) {
       const notes = []
-      const blocks = text.split(/\n(?=\d+\.\s?)/).filter((b) => b.trim())
+      const blocks = this.splitRawBlocks(text)
       blocks.forEach((block) => {
         const lines = block
           .trim()
@@ -1294,7 +1302,7 @@ export default {
     checkImportAgainstArticle(parsed) {
       const fail = (reason) => ({ ok: false, reason, message: `导入失败：${reason}` })
       if (!parsed.length) {
-        return fail('未解析出可导入的句子，请检查格式（首行应为「编号. 英文」）')
+        return fail('未解析出可导入的句子，请检查格式（「编号. 英文」/ 中文，或空行分隔的英文行 + 中文行）')
       }
       const b = this.bridge()
       if (!b || typeof b.findTextInParagraphs !== 'function') {
@@ -1499,10 +1507,10 @@ export default {
     // 录入内容的格式检测：返回错误说明（空字符串表示通过）。
     // 单卡片录入的格式错误会随整篇序列化扩散到后续所有卡片，故保存前必须先拦住。
     validateCardInput(text) {
-      const blocks = text.split(/\n(?=\d+\.\s?)/).filter((b) => b.trim())
-      if (!blocks.length) return '未能识别卡片内容：第 1 行应为「编号. 英文」'
+      const blocks = this.splitRawBlocks(text)
+      if (!blocks.length) return '未能识别卡片内容：第 1 行应为英文（可带「编号. 」前缀）'
       if (blocks.length > 1) {
-        return `检测到 ${blocks.length} 个编号块，一次只能录入一张卡片（英文中若含「数字. 」请改写）`
+        return `检测到 ${blocks.length} 个卡片块，一次只能录入一张卡片（英文中若含「数字. 」请改写）`
       }
       const lines = blocks[0]
         .trim()
@@ -1534,7 +1542,7 @@ export default {
       }
       const parsed = this.parseRaw(text)
       if (!parsed.length) {
-        this.saveError = '未能解析出卡片内容，请检查格式：首行应为「编号. 英文」'
+        this.saveError = '未能解析出卡片内容，请检查格式：第 1 行英文、第 2 行中文（英文可带「编号. 」前缀）'
         return
       }
       const backup = this.notes.slice()

@@ -6,6 +6,8 @@ import { onUnmounted } from 'vue'
 export function useWordTts() {
   const audioCache = {}
   let lastCachedWord = ''
+  // 预加载代次：快速连续划词时，旧请求的回包不得写入新词的缓存（否则覆盖 URL 且不 revoke）
+  let preloadToken = 0
   let autoPlayAbort = null
 
   function ttsUrl(word, accent) {
@@ -19,12 +21,14 @@ export function useWordTts() {
       URL.revokeObjectURL(audioCache[key])
       delete audioCache[key]
     }
+    const token = ++preloadToken
     lastCachedWord = word
     await Promise.all(['uk', 'us'].map(async (accent) => {
       try {
         const resp = await fetch(ttsUrl(word, accent))
-        if (!resp.ok) return
+        if (!resp.ok || token !== preloadToken || word !== lastCachedWord) return
         const blob = await resp.blob()
+        if (token !== preloadToken || word !== lastCachedWord) return
         audioCache[accent] = URL.createObjectURL(blob)
       } catch {
         // 发音失败不影响查词主流程
@@ -43,10 +47,13 @@ export function useWordTts() {
   async function autoPlayAudio(word) {
     if (!word) return
     await preloadAudio(word)
+    if (word !== lastCachedWord) return
     playAudio('uk')
   }
 
   onUnmounted(() => {
+    preloadToken++
+    lastCachedWord = ''
     if (autoPlayAbort) autoPlayAbort = null
     for (const key of Object.keys(audioCache)) {
       URL.revokeObjectURL(audioCache[key])

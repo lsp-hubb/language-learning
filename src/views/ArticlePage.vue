@@ -565,6 +565,9 @@ function onAnnotShortcut(e) {
     return
   }
   if (e.key === 'Escape') {
+    // 笔记卡片重新录入中（.card-edit 仅在 editingIndex >= 0 时存在）：Esc 由 NotePanel
+    // 的 window 级处理器取消本次录入；该处理器晚于本处触发，故这里必须让位，避免退出文章。
+    if (document.querySelector('.card-edit')) return
     // 一次 Esc 只做一件事：有卡片 / 工具栏 / 集中面板等浮层时先关浮层，
     // 无浮层才返回上一级（文章页 → 首页所属文件夹），避免一次退多级。
     // 手动查词卡片不在此列：它默认常驻，Esc 只关它的联想层（由 ManualWordCard 自己处理），

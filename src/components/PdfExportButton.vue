@@ -188,7 +188,7 @@ async function handleExport() {
       revokeTimers.delete(timer)
       objectUrls.delete(url)
       URL.revokeObjectURL(url)
-    }, 40000)
+    }, 2000)
     revokeTimers.add(timer)
 
     loadingMsg.close()

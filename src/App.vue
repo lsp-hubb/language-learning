@@ -121,12 +121,10 @@ if (typeof document !== 'undefined') {
 }
 
 // ===== 侧边栏 AI 站点定义 =====
-// canEmbed: true → 用常驻 iframe 内嵌；false → 显示占位提示 + 外部打开
+// 两个站点均内嵌：iframe 常驻 DOM，切换只显隐不重建
 const SIDE_SITE_DEFS = {
-  yuanbao:  { name: '元宝',     url: 'https://yuanbao.tencent.com/chat/naQivTmsDa', canEmbed: true },
-  doubao:   { name: '豆包',     url: 'https://www.doubao.com/chat/',               canEmbed: true },
-  qianwen:  { name: '千问',     url: 'https://qianwen.com/chat/',                  canEmbed: false },
-  deepseek: { name: 'DeepSeek', url: 'https://chat.deepseek.com/',                 canEmbed: false },
+  yuanbao: { name: '元宝', url: 'https://yuanbao.tencent.com/chat/naQivTmsDa' },
+  doubao:  { name: '豆包', url: 'https://www.doubao.com/chat/' },
 }
 const SIDE_STATE_KEY = 'sidePanelState'
 
@@ -146,11 +144,6 @@ watch(sideSite, (v) => {
   try { localStorage.setItem(SIDE_STATE_KEY, JSON.stringify({ site: v })) } catch (_) {}
 })
 
-function openSideInNewWindow() {
-  const s = SIDE_SITE_DEFS[sideSite.value]
-  if (s?.url) window.open(s.url, '_blank', 'noopener,noreferrer')
-}
-
 function onVerified() {
   if (window.location.pathname === '/' || window.location.pathname === '') {
     const last = localStorage.getItem('lastPage')
@@ -168,7 +161,7 @@ function onVerified() {
   <div v-if="ready">
     <router-view />
     <div v-if="isArticlePage" class="side-panel" :class="{ visible: showSidePanel }">
-      <!-- AI 外链面板：所有可嵌入站点的 iframe 常驻 DOM，切换只显隐不重建 -->
+      <!-- AI 面板：两个站点的 iframe 常驻 DOM，切换只显隐不重建 -->
       <!-- 显示哪个面板由工具栏「AI」「笔记」开关控制（panelMode），面板内无标签栏 -->
       <div v-show="panelMode === 'link'" class="panel-outer">
         <div class="panel-toolbar">
@@ -182,29 +175,16 @@ function onVerified() {
               @click="sideSite = key"
             >{{ s.name }}</el-button>
           </el-button-group>
-          <el-button
-            v-if="!SIDE_SITE_DEFS[sideSite].canEmbed"
-            size="small"
-            type="success"
-            @click="openSideInNewWindow"
-          >外部打开</el-button>
         </div>
         <iframe
           v-for="(s, key) in SIDE_SITE_DEFS"
-          v-show="sideSite === key && s.canEmbed"
+          v-show="sideSite === key"
           :key="'frame-' + key"
           class="panel-iframe"
           :src="s.url"
           :title="s.name"
           allow="clipboard-read; clipboard-write"
         ></iframe>
-        <!-- 不可嵌入站点：占位提示 + 外部打开 -->
-        <div v-if="!SIDE_SITE_DEFS[sideSite].canEmbed" class="panel-placeholder">
-          <p class="ph-text">{{ SIDE_SITE_DEFS[sideSite].name }} 拒绝被嵌入 iframe，请点击「外部打开」或下方按钮在新标签页使用。</p>
-          <el-button type="primary" size="small" @click="openSideInNewWindow">
-            在浏览器中打开 {{ SIDE_SITE_DEFS[sideSite].name }}
-          </el-button>
-        </div>
       </div>
 
       <!-- 笔记面板：常驻，仅显隐，避免切换时重新加载 -->
@@ -229,8 +209,6 @@ function onVerified() {
 .panel-toolbar { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #ebeef5; }
 .panel-toolbar .el-button.is-current-site { font-weight: 700; }
 .panel-iframe { flex: 1; width: 100%; border: none; border-radius: 0 0 0 12px; }
-.panel-placeholder { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; background: #f5f7fa; }
-.ph-text { font-size: 13px; color: #606266; margin: 0 0 8px; line-height: 1.6; }
 
 /* 笔记区域 */
 .panel-note { flex: 1; width: 100%; min-height: 0; overflow: hidden; }

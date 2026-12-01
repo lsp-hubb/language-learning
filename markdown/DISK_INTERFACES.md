@@ -41,7 +41,7 @@
 
 - 端口常量：`scripts/start-all.py:39-42`（`BACKEND_PORT=3000 / FRONTEND_PORT=5173 / MYSQL_PORT=3306 / PDF_PORT=5057`）。
 - 端口占用判定统一为：`netstat -ano` 中匹配 `:<port> ` + `LISTENING`，取行末 PID。证据：`scripts/start-all.py:101-103`、`scripts/stop-all.py:69-81`、`scripts/restart-backend.py:83-99`、`scripts/restart-pdf.py:92-108`。
-- 后端监听：`server/index.js:37` `const PORT = process.env.SERVER_PORT || 3000`；`:1323` `app.listen(PORT)`。
+- 后端监听：`server/index.js:38` `const PORT = process.env.SERVER_PORT || 3000`；`:1370` `app.listen(PORT)`。
 - 前端代理：`vite.config.js:203-208` `/api → http://localhost:3000`（`changeOrigin:true`）。
 - 5057 绑定：`server/pdf_service.py:91` `PORT = 5057`；`:264` `uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")`。
 - 局域网地址：由 Vite 启动横幅输出（如 `Network: http://192.168.1.23:5173`）；`README.md:218` 给出 `ipconfig | findstr /i "IPv4"` 手动查法。防火墙放行：`README.md:221-227` 的 `netsh advfirewall firewall add rule name="Vite5173" ... localport=5173`。
@@ -56,7 +56,7 @@
 
 | 项               | 值                                                                                                                                                                                                    |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 源文件           | `server/ttsCache.js:9-18`（常量）、`server/index.js:1090`（`synthTtsBatch()`）                                                                                                                        |
+| 源文件           | `server/ttsCache.js:9-18`（常量）、`server/index.js:1109`（`synthTtsBatch()`）                                                                                                                        |
 | Python 脚本      | `:999` `READ_TTS_SCRIPT = <server 目录>\tts_synth.py`（与后端同目录，随项目走）                                                                                                                       |
 | 可执行文件       | `:1092` `<PYTHON_HOME>\Scripts\python.exe`（存在性校验）、`:1100` spawn（**python.exe，因为要读 stdout**）                                                                                            |
 | 启动方式         | `:1100-1107` `spawn(..., { stdio:['pipe','pipe','pipe'], windowsHide: true, env:{...process.env, PYTHONUTF8:'1', PYTHONIOENCODING:'utf-8'} })`                                                        |
@@ -119,10 +119,10 @@
 | key 生成       | `ttsCache.js:16-18` `readTtsKey()`                                                                                                                                             | `sha256(\`${text}\0${voice}\0${rate}\`)`，与文章 / 文件夹 ID 无关                                                                                                                                                                                                                                                                                                      |
 | 音色集合       | `ttsCache.js:10-11`                                                                                                                                                            | `READ_TTS_VOICES` 三音色 × `READ_TTS_RATE='+0%'`（决定 key universe）                                                                                                                                                                                                                                                                                                  |
 | 原子写         | `ttsCache.js:49-61` `writeTtsDiskFile()`（返回是否成功）                                                                                                                       | 先写 `<key>.json.<pid>.tmp`，再 `renameSync(tmp, file)`，避免半截文件；导入边车时统计写失败数                                                                                                                                                                                                                                                                          |
-| 无用缓存清理   | `server/index.js:1036` `cleanupUnusedTtsCache()`（起止约 `:1036-1079`）、`:1081` `cleanupTtsCacheAfterDelete()`                                                                | `collectLiveTtsKeys()` 读 `SELECT content FROM articles`（含回收站）按前端规则切段 × 三音色算 key 集合；`readdirSync` 目录，不在集合中的 `.json` 与 1 分钟前的 `.tmp` 用 `unlinkSync` 删除；并发调用合并补跑。删除类额外走 `cleanupTtsCacheAfterDelete()`：立即清 + 25s 延迟补清一次（覆盖「前端取消在途请求后，后端合成仍完成写盘」晚于首轮清理的竞态，定时器 unref） |
+| 无用缓存清理   | `server/index.js:1045` `cleanupUnusedTtsCache()`（起止约 `:1045-1085`）、`:1092` `cleanupTtsCacheAfterDelete()`                                                                | `collectLiveTtsKeys()` 读 `SELECT content FROM articles`（含回收站）按前端规则切段 × 三音色算 key 集合；`readdirSync` 目录，不在集合中的 `.json` 与 1 分钟前的 `.tmp` 用 `unlinkSync` 删除；并发调用合并补跑。删除类额外走 `cleanupTtsCacheAfterDelete()`：立即清 + 25s 延迟补清（多次删除合并为单个定时器，覆盖「前端取消在途请求后，后端合成仍完成写盘」晚于首轮清理的竞态，定时器 unref） |
 | 随包迁移（P3） | `server/index.js` `app.use('/api/folders/export-audio', audioExportRouter)`、`server/folderBundle.js` 的 `buildAudioSidecar/validateAudioSidecar/writeAudioSidecar`            | 主包 v2 内嵌 `audioManifest`，勾选才生成 `.llaudio.json` 边车；导入在 DB 事务提交后落盘；详见 `markdown/FOLDER_IMPORT_EXPORT.md §13`                                                                                                                                                                                                                                   |
 | 独立音频导入   | `server/index.js` `app.use('/api/tts/import-sidecar', audioSidecarImportRouter)`（自带 100mb 解析，挂在全局 2mb 前）、`server/folderBundle.js` `validateAudioSidecarForImport` | 文本先导入、音频后补的可选步骤：body 仅 `audioSidecar`，用 `collectLiveTtsKeys()` 当前库 live keys 作白名单（无主包对象），校验通过后原子写盘；超 100MB 返回 413                                                                                                                                                                                                       |
-| 触发时机       | `server/index.js:1327`（启动）、`:397`（正文变更）、`:507`（文章硬删，延迟补清）、`:297`（文件夹永久删，延迟补清）                                                             | 服务启动、`PUT /api/articles/:id` 正文真变、文章 / 文件夹永久删除后异步执行；删除类含 25s 延迟补清；软删 / 恢复不触发                                                                                                                                                                                                                                                  |
+| 触发时机       | `server/index.js:1374`（启动）、`:398`（正文变更）、`:508`（文章硬删，延迟补清）、`:298`（文件夹永久删，延迟补清）                                                             | 服务启动、`PUT /api/articles/:id` 正文真变、文章 / 文件夹永久删除后异步执行；删除类含 25s 延迟补清；软删 / 恢复不触发                                                                                                                                                                                                                                                  |
 | 命中顺序       | `ARCHITECTURE.md:942`                                                                                                                                                          | 内存 → 磁盘（回填内存）→ 合成（写回两级）；响应头 `X-Cache: HIT/DISK/DEDUP/MISS`                                                                                                                                                                                                                                                                                       |
 | Git 忽略       | `.gitignore:58-59`                                                                                                                                                             | `.tts-cache/`                                                                                                                                                                                                                                                                                                                                                          |
 
@@ -247,14 +247,14 @@
 
 | 产物                         | 证据                                            | 流程                                                                                                                                                                                            |
 | ---------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PDF                          | `src/components/PdfExportButton.vue:14,162-183` | `PDF_SERVICE='http://127.0.0.1:5057'` 直连 → `fetch` → `URL.createObjectURL(await res.blob())` → 动态 `<a download>` + `a.click()` → 40s 后 `revokeObjectURL`；文件名取自 `Content-Disposition` |
+| PDF                          | `src/components/PdfExportButton.vue:14,177,187` | `PDF_SERVICE='http://127.0.0.1:5057'` 直连 → `fetch` → `URL.createObjectURL(await res.blob())` → 动态 `<a download>` + `a.click()` → 2s 后 `revokeObjectURL`；文件名取自 `Content-Disposition` |
 | 文件夹包（`.llfolder.json`） | `src/utils/folderBundle.js:70-79`               | `new Blob([text], {type:'application/json;charset=utf-8'})` → `createObjectURL` → `a.download='…llfolder.json'` + `a.click()` → 1s 后 revoke                                                    |
 
 ### 6.2 文件上传 / 100 MB 限制
 
 - `src/components/FolderImportDialog.vue:13` `limitMB = MAX_BUNDLE_BYTES / 1024 / 1024`；`<input type="file" accept=".json,.llfolder.json,application/json">`（`:140-146`）与拖拽 `onDrop`（`:65-95`）。
 - `src/utils/folderBundle.js` 顶部 `MAX_BUNDLE_BYTES = 100*1024*1024`（v2 增 `SUPPORTED_BUNDLE_VERSIONS=[1,2]`、边车常量）；`readBundleFile()` 检查 `file.size` → `file.text()` + `JSON.parse` → format/version 校验；P3 增 `exportAudioSidecar()` / `readAudioSidecarFile()`。
-- 后端：`server/index.js:66` 音频边车导出路由、`:41` `/api/folders/import`、`:93` `/api/tts/import-sidecar` 均注册在全局 `express.json({limit:'2mb'})` **之前**（各自带 100mb 解析）；`server/folderBundle.js` 的 `createImportRouter()` 含校验 / 导入路由与 `createImportRouter` 内的边车落盘（DB 提交后）。
+- 后端：`server/index.js:67` 音频边车导出路由、`:42` `/api/folders/import`、`:94` `/api/tts/import-sidecar` 均注册在全局 `express.json({limit:'2mb'})` **之前**（各自带 100mb 解析）；`server/folderBundle.js` 的 `createImportRouter()` 含校验 / 导入路由与 `createImportRouter` 内的边车落盘（DB 提交后）。
 - 前端超时：`src/api/index.js:87-101` `validateFolderBundle` / `importFolder` 放宽到 120000 ms。
 
 ### 6.3 页面关闭兜底投递：`sendCanvasStrokesBeacon()`
@@ -263,14 +263,14 @@
 
 ### 6.4 音频 Blob 内存缓存
 
-`src/composables/useReadAloud.js:50,61,63`、`useWordTts.js:27-28,52`、`useAnnotations.js:75-76,498`：`URL.createObjectURL(blob)` / `revokeObjectURL`，均为**内存**缓存，不写盘（持久化靠服务端 `.tts-cache`）。
+`src/composables/useReadAloud.js:50,61,63`、`useWordTts.js:21,32,59`、`useAnnotations.js:68,80,506`：`URL.createObjectURL(blob)` / `revokeObjectURL`，均为**内存**缓存，不写盘（持久化靠服务端 `.tts-cache`）。`useWordTts` / `useAnnotations` 另有预加载代次守卫：快速切换单词时旧请求回包直接丢弃，不覆盖新词 URL，也不在卸载后重建缓存。
 
 ### 6.5 `localStorage` 键全量（9 个）
 
 | 键                         | 位置                                                                                     | 用途                                                  |
 | -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `sidePanelState`           | `src/App.vue:112,116,127`                                                                | 右侧 AI 面板当前站点 `{site}`                         |
-| `lastPage`                 | `src/App.vue:137`、`src/views/ArticlePage.vue:526`、`src/stores/fileExplorer.js:145-146` | 最后浏览页面 `article:<id>` / `folder:<id>`，重启恢复 |
+| `sidePanelState`           | `src/App.vue:129,133,144`                                                                | 右侧 AI 面板当前站点 `{site}`（元宝 / 豆包；旧值自动回退元宝） |
+| `lastPage`                 | `src/App.vue:149`、`src/views/ArticlePage.vue:526`、`src/stores/fileExplorer.js:145-146` | 最后浏览页面 `article:<id>` / `folder:<id>`，重启恢复 |
 | `lastFolderId`             | `src/stores/fileExplorer.js:145-146,153`                                                 | 最后浏览文件夹 ID                                     |
 | `fontSize`                 | `src/views/ArticlePage.vue:309,312`                                                      | 阅读字号 12–32（默认 16）                             |
 | `readerScroll:<articleId>` | `src/views/ArticlePage.vue:345,348,355`                                                  | 正文滚动位置（200ms 防抖）                            |
@@ -290,15 +290,15 @@
 | 变量                                                          | 读取位置                                                   | 默认值 / 用途                                                         |
 | ------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------- |
 | `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `server/db.js:5-9`                                         | `localhost` / `3306`（无效回退）/ `root` / `''` / `language_learning` |
-| `SERVER_PORT`                                                 | `server/index.js:37`                                       | `3000`                                                                |
-| `PYTHON_HOME`                                                 | `server/index.js:990`                                      | `D:\PythonFiles\.venv`（朗读 TTS 子进程用）                           |
+| `SERVER_PORT`                                                 | `server/index.js:38`                                       | `3000`                                                                |
+| `PYTHON_HOME`                                                 | `server/index.js:991`                                      | `D:\PythonFiles\.venv`（朗读 TTS 子进程用）                           |
 | `VITE_API_BASE_URL`                                           | `src/api/index.js:1-2`                                     | `/api`                                                                |
 | `VITE_FOCUS_EDITOR`                                           | `vite.config.js:118`                                       | 未设（默认关闭编辑器置前）                                            |
 | `LOCALAPPDATA`                                                | `vite.config.js:24`                                        | 定位 VS Code / CodeBuddy 用户级安装                                   |
 | `TXT_DIR` / `FOLDER_ID`                                       | `scripts/reimport_all.cjs:8,10`                            | `D:\PythonFiles\temp\2021.10分散` / 空                                |
 | `ProgramFiles`                                                | `scripts/start-all.py:55`、`scripts/restart-backend.py:56` | `C:\Program Files`                                                    |
 | `PYTHONUTF8`                                                  | `scripts/bat/*.bat:46/50`                                  | `1`（启动 PDF 服务前设置）                                            |
-| `PYTHONIOENCODING`                                            | `server/index.js:1107`（注入子进程）                       | `utf-8`                                                               |
+| `PYTHONIOENCODING`                                            | `server/index.js:1126`（注入子进程）                       | `utf-8`                                                               |
 
 ### 7.2 配置文件
 
@@ -320,7 +320,7 @@
 
 1. **`.env`**：新建并填 `DB_PASSWORD` 等，见 `docs/MySQL连接配置说明.md`。
 2. **MySQL datadir**：把 `mysql-data/` 整目录随项目复制，并确认 `my.ini` 的 `datadir` 指向新路径、`NT AUTHORITY\NetworkService` 有写权限，见 `docs/migrate-to-new-pc.md:264-273`。
-3. **`server/index.js:990`**：`PYTHON_HOME` 常量（或用同名环境变量覆盖）。
+3. **`server/index.js:991`**：`PYTHON_HOME` 常量（或用同名环境变量覆盖）。
 4. **`scripts/bat/start-all.bat` / `stop-all.bat`**：`PROJECT_DIR`、`VENV_PY` 两行写死路径。
 5. **`scripts/reimport_all.cjs:8,10`**：`TXT_DIR` / `FOLDER_ID`（仅用一次性导入时）。
 6. **编辑器 / pythonw 探测**：`vite.config.js:26-31` 的 VS Code / CodeBuddy 候选路径、`:99-104` 的 `.venv` 候选路径（一般靠 `where` 兜底，不必改）。
@@ -343,7 +343,7 @@
 | 3   | `restart-pdf.py` 错误信息提到 `logs/pdf-service.log` | `launch_hidden()` 输出 DEVNULL，该日志**不会**生成                  |
 | 4   | `README.md:118` 提到根目录 `start.bat`               | 当前不存在；实际入口是 `scripts/bat/start-all.bat` / `stop-all.bat` |
 | 5   | `.gitignore` 忽略 `__pycache__` / `*.pyc`            | 当前磁盘未发现任何 `.pyc` 文件                                      |
-| 6   | `ARCHITECTURE.md` 等记录 Python 路径                 | 与 `server/index.js:990` 实际默认值一致（`D:\PythonFiles\.venv`）   |
+| 6   | `ARCHITECTURE.md` 等记录 Python 路径                 | 与 `server/index.js:991` 实际默认值一致（`D:\PythonFiles\.venv`）   |
 
 ---
 
@@ -387,14 +387,14 @@
 | 有道查词   | `server/index.js:766` `https://dict.youdao.com/result?...`；`:622-666` `fetchYoudaoHtml()` 8s 超时 + 3 次重试 + 伪装 Chrome UA | 等满 8s 重试 3 次才报错，明显卡顿      |
 | 单词发音   | `server/index.js:901` `https://dict.youdao.com/dictvoice?...`；`:921` `warmupTts()` 后台预热失败**完全静默**                   | 无声，且无提示                         |
 | 逐段朗读   | `server/tts_synth.py:20,38-40,65-70` edge-tts 走微软在线 WebSocket（端点在库内固定）+ 3 次重试/20s 超时                        | 每段带 `error`，前端报「TTS 进程退出」 |
-| 侧边栏 AI  | `src/App.vue:107-110` 元宝/豆包/千问/DeepSeek 四个 `https://...`                                                               | iframe 空白或需外部打开                |
+| 侧边栏 AI  | `src/App.vue:126-127` 元宝/豆包两个 `https://...`                                                                            | iframe 空白（无外部打开入口）          |
 | 非网络项   | `src/components/RedLineOverlay.vue:747` SVG 覆盖层 `xmlns` 里的 `http://www.w3.org/2000/svg` 只是命名空间，不请求网络（已无 data URI 光标） | 无需处理                       |
 
 > 这些 URL 全为硬编码，但属**外部 SaaS**，不是“新机接口”，一般无需随迁移修改；只需保证新机 DNS/代理/防火墙放通 443 与 WebSocket。
 
 ### 10.5 编码 / 区域设置
 
-- `server/index.js:1107` 只给 TTS 子进程注入 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`；PDF 服务等其它 Python 进程未覆盖，GBK locale 新机上中文参数/错误回传可能乱码。
+- `server/index.js:1126` 只给 TTS 子进程注入 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`；PDF 服务等其它 Python 进程未覆盖，GBK locale 新机上中文参数/错误回传可能乱码。
 - `server/tts_synth.py:27-34,91-95` 已做 UTF-8 + `ensure_ascii=True` + `reconfigure` 防护，但依赖父进程注入。
 - `scripts/bat/start-all.bat:42,46` `chcp 65001` + `set PYTHONUTF8=1`；`:44-45` 注释说明日志重定向按控制台代码页（中文 Windows 为 GBK）输出。`stop-all.bat:9-10` 明确「bat 故意纯英文，中文注释在某些代码页会破坏 cmd 解析」。
 - `server/pdf_export.py:585`、`notes_pdf_export.py:653` 从 stdin 读时未指定编码，GBK 控制台下中文文章内容可能解码错误。
@@ -423,7 +423,7 @@
 
 | 端口 | 重复位置                                                                                                                                          |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 3000 | `vite.config.js:205`（proxy）、`scripts/start-all.py:39`、`scripts/stop-all.py:61`、`scripts/restart-backend.py:42`、`server/index.js:37`         |
+| 3000 | `vite.config.js:205`（proxy）、`scripts/start-all.py:39`、`scripts/stop-all.py:61`、`scripts/restart-backend.py:42`、`server/index.js:38`         |
 | 5057 | `src/components/PdfExportButton.vue:14`（前端）、`server/pdf_service.py:91,264`、`scripts/start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
 | 5173 | `vite.config.js:202`、`playwright.config.js:37,107`、`scripts/start-all.py:40,357`、`scripts/stop-all.py:60`                                      |
 | 3306 | `server/db.js:6`、`scripts/start-all.py:41`、`scripts/stop-all.py:122`、`reimport_all.cjs:25`                                                     |
@@ -480,7 +480,7 @@
 
 | 想做的事                           | 涉及接口 ID                             | 主改位置                                                                                                       |
 | ---------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| 换 Python 解释器 / 虚拟环境        | `PATH-01` `PATH-04` `PATH-10` `ENV-03`  | `server/index.js:990`、两个 `.bat`、`scripts/start-all.py:328`                                                 |
+| 换 Python 解释器 / 虚拟环境        | `PATH-01` `PATH-04` `PATH-10` `ENV-03`  | `server/index.js:991`、两个 `.bat`、`scripts/start-all.py:328`                                                 |
 | 换数据库连接（密码 / 端口 / 库名） | `ENV-01` `PORT-01`                      | 项目根 `.env`（新建）、`server/db.js:5-9`                                                                      |
 | 改后端端口                         | `PORT-02` `ENV-02`                      | `.env` 的 `SERVER_PORT` + `vite.config.js:205` 代理 target                                                     |
 | 改前端端口                         | `PORT-03`                               | `vite.config.js:202`、`start-all.py:40,357`、`stop-all.py:60`、`playwright.config.js:37,107`                   |
@@ -489,7 +489,7 @@
 | 换编辑器（VS Code→Cursor 等）      | `EXE-01` `EXE-02` `EXE-03`              | `vite.config.js:26-31`、`focus_editor.py:207`                                                                  |
 | 装依赖 / 补 pip 包                 | `DEP-01` `DEP-02` `DEP-03` `DEP-04`     | 新机 `python -m venv` + `pip install`、`npm install`、`npx playwright install`                                 |
 | 解决 PDF 中文方框                  | `PATH-12` `FILE-06`                     | `pdf_export.py:56`/`notes_pdf_export.py:94` 字体 + 阅读器                                                      |
-| 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1107`                                                             |
+| 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1126`                                                             |
 | 无外网时哪些功能失效               | `NET-01`~`NET-05`                       | 有道 / edge-tts / AI 站点 URL（通常不动，只需放通网络）                                                        |
 | 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-10`               | 需架构改造，见 §11 可行性评估                                                                                  |
 
@@ -499,7 +499,7 @@
 
 | 字段     | 内容                                                                                              |
 | -------- | ------------------------------------------------------------------------------------------------- |
-| 位置     | `server/index.js:990` `const PYTHON_HOME = process.env.PYTHON_HOME \|\| 'D:\\PythonFiles\\.venv'` |
+| 位置     | `server/index.js:991` `const PYTHON_HOME = process.env.PYTHON_HOME \|\| 'D:\\PythonFiles\\.venv'` |
 | 作用     | 后端 Edge TTS 合成子进程的解释器根目录                                                            |
 | 当前值   | `D:\PythonFiles\.venv`（项目父目录，**不在项目文件夹内**）                                        |
 | 覆盖方式 | ✅ 环境变量 `PYTHON_HOME`（改 `.env` 即可，无需改源码）                                           |
@@ -510,7 +510,7 @@
 
 | 字段     | 内容                                                                                                    |
 | -------- | ------------------------------------------------------------------------------------------------------- |
-| 位置     | `server/index.js:1092`（存在性校验）、`:1100`（spawn）`path.join(PYTHON_HOME, 'Scripts', 'python.exe')` |
+| 位置     | `server/index.js:1111`（存在性校验）、`:1119`（spawn）`path.join(PYTHON_HOME, 'Scripts', 'python.exe')` |
 | 作用     | Edge TTS 朗读合成子进程的解释器，需读 stdout，**必须用 python.exe 不用 pythonw**                        |
 | 当前值   | `D:\PythonFiles\.venv\Scripts\python.exe`                                                               |
 | 覆盖方式 | 间接：随 `PATH-01` 变化                                                                                 |
@@ -521,7 +521,7 @@
 
 | 字段     | 内容                                                                |
 | -------- | ------------------------------------------------------------------- |
-| 位置     | `server/index.js:999` `READ_TTS_SCRIPT = <server目录>\tts_synth.py` |
+| 位置     | `server/index.js:1000` `READ_TTS_SCRIPT = <server目录>\tts_synth.py` |
 | 作用     | 单进程批量合成音频 + 词边界的 Python 脚本                           |
 | 当前值   | `server/tts_synth.py`（随项目走，不需迁移改动）                     |
 | 覆盖方式 | 无（随项目路径推导）                                                |
@@ -633,7 +633,7 @@
 
 | 字段     | 内容                                                                                                                                     |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | `server/index.js:37`（`SERVER_PORT`）、`vite.config.js:205`（代理 target）、`start-all.py:39`、`stop-all.py:61`、`restart-backend.py:42` |
+| 位置     | `server/index.js:38`（`SERVER_PORT`）、`vite.config.js:205`（代理 target）、`start-all.py:39`、`stop-all.py:61`、`restart-backend.py:42` |
 | 作用     | Express 监听 + Vite `/api` 代理目标 + 健康检查地址                                                                                       |
 | 当前值   | `3000`                                                                                                                                   |
 | 覆盖方式 | 部分：`SERVER_PORT` 可改后端；**代理 target 与脚本写死**                                                                                 |
@@ -690,7 +690,7 @@
 
 | 字段     | 内容                                                           |
 | -------- | -------------------------------------------------------------- |
-| 位置     | `server/index.js:37` `process.env.SERVER_PORT \|\| 3000`       |
+| 位置     | `server/index.js:38` `process.env.SERVER_PORT \|\| 3000`       |
 | 作用     | 覆盖后端监听端口（见 `PORT-02`）                               |
 | 当前值   | 未设（用 3000）                                                |
 | 覆盖方式 | ✅ env                                                         |
@@ -701,7 +701,7 @@
 
 | 字段     | 内容                                     |
 | -------- | ---------------------------------------- |
-| 位置     | `server/index.js:990`（`PYTHON_HOME`）   |
+| 位置     | `server/index.js:991`（`PYTHON_HOME`）   |
 | 作用     | 覆盖 `PATH-01`                           |
 | 当前值   | 未设（用硬编码默认值）                   |
 | 覆盖方式 | ✅ env                                   |
@@ -767,7 +767,7 @@
 
 | 字段     | 内容                                                                              |
 | -------- | --------------------------------------------------------------------------------- |
-| 位置     | 两个 `.bat:46/50` 设 `PYTHONUTF8=1`；`server/index.js:1107` 向 TTS 子进程注入两者 |
+| 位置     | 两个 `.bat:46/50` 设 `PYTHONUTF8=1`；`server/index.js:1126` 向 TTS 子进程注入两者 |
 | 作用     | 保证 Python 子进程 stdout/stderr 用 UTF-8，避免中文乱码                           |
 | 当前值   | `1` / `utf-8`（仅 TTS 子进程由 Node 注入）                                        |
 | 覆盖方式 | ✅ env（但 PDF 服务等其它 Python 进程未被 Node 注入，靠 bat 或系统环境）          |
@@ -1017,9 +1017,9 @@
 
 | 字段     | 内容                                                                         |
 | -------- | ---------------------------------------------------------------------------- |
-| 位置     | `PdfExportButton.vue:162-183`、`src/utils/folderBundle.js:70-79`             |
+| 位置     | `PdfExportButton.vue:177,187`、`src/utils/folderBundle.js:70-79`             |
 | 作用     | PDF / 文件夹包导出：`Blob` → `createObjectURL` → 动态 `<a download>.click()` |
-| 当前值   | PDF 40s 后 revoke；文件夹包 1s 后 revoke                                     |
+| 当前值   | PDF 2s 后 revoke；文件夹包 1s 后 revoke                                      |
 | 覆盖方式 | 无（纯前端）                                                                 |
 | 移植动作 | 无需改                                                                       |
 | 失败症状 | 下载无反应时检查浏览器下载权限 / Content-Disposition                         |
@@ -1131,9 +1131,9 @@
 
 | 字段     | 内容                                                                |
 | -------- | ------------------------------------------------------------------- |
-| 位置     | `src/App.vue:107-110` 四个 AI URL；`.git/config:8-10` SSH origin    |
+| 位置     | `src/App.vue:126-127` 两个 AI URL；`.git/config:8-10` SSH origin    |
 | 作用     | 侧边栏 AI iframe + 版本推送                                         |
-| 当前值   | 元宝 / 豆包 / 千问 / DeepSeek；`git@github.com:...`                 |
+| 当前值   | 元宝 / 豆包；`git@github.com:...`                                   |
 | 覆盖方式 | ❌ 硬编码                                                           |
 | 移植动作 | AI 站点一般不动；Git 按新机网络选 SSH（22）/ HTTPS（443），见 §10.6 |
 | 失败症状 | iframe 空白；`git pull/push` 认证失败或超时                         |
