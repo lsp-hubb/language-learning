@@ -82,7 +82,14 @@ async function selectVoice(id) {
   const ctx = activePlayback
   if (!ctx || ctx.epoch !== readEpoch) {
     voiceMsg?.close()
-    voiceMsg = notifySuccess(`朗读音色已切换为 ${next.name}（${next.desc}），下次朗读生效`, { duration: 2800 })
+    const isDefault = id === READ_VOICES[0].id
+    voiceMsg = notifySuccess(
+      `朗读音色已切换为 ${next.name}（${next.desc}），${isDefault ? '下次朗读生效' : '正在准备该音色'}`,
+      { duration: 2800 },
+    )
+    // 切换后重启预热：token++ 会中断此前在跑的其它音色，避免切回 Andrew 时后台仍在准备已放弃的 Emma/Ryan。
+    // 缓存命中时 prefetch 很快返回；异常显式捕获，避免 fire-and-forget 变成 unhandled rejection。
+    void warmupAll([id]).catch((err) => notifyError('音色准备失败：' + (err?.message || '未知错误')))
     return
   }
   const token = ++voiceSwitchToken
@@ -120,9 +127,10 @@ function toggleAudioStatus() {
 function closeAudioStatus() {
   audioStatusVisible.value = false
 }
-// 面板里点「立即准备」：触发全文预热。刷新由 warmupAll 完成分支统一负责，避免重复请求。
-async function onAudioRewarm() {
-  await warmupAll()
+// 面板里点「立即准备」：只准备传入的当前音色；不传则退回默认 Andrew。
+// 刷新由 warmupAll 完成分支统一负责，避免重复请求。
+async function onAudioRewarm(voiceId) {
+  await warmupAll(voiceId ? [voiceId] : null)
 }
 
 function onParaEnter(i) {
@@ -424,12 +432,12 @@ function showWarmupStartMsg() {
 
 // 统一预热入口：记录进行中标记；新预热（切文章 / 手动）仍可自增 token 中断旧循环，
 // 但自动重试会检查该标记，不会在在途批次上从头重启。
-async function warmupAll() {
+async function warmupAll(voiceIds = null) {
   const token = ++warmupToken
   warmupActive.value = true
   warmupActiveToken = token
   try {
-    await doWarmupAll(token)
+    await doWarmupAll(token, voiceIds)
   } finally {
     if (warmupActiveToken === token) {
       warmupActive.value = false
@@ -438,8 +446,14 @@ async function warmupAll() {
   }
 }
 
-async function doWarmupAll(token) {
+async function doWarmupAll(token, voiceIds = null) {
   cancelWarmupStartMsg() // 先清掉上一次可能还在等待的「正在准备」提示
+  // 默认准备 Andrew（点播秒开）+ 当前持久化音色（上次选的可选音色下次进文章也提前就绪）。
+  // 传入 voiceIds 时只准备指定音色；ID 无效时回退默认 Andrew，避免空 targets 弹空汇总。
+  let targets = voiceIds
+    ? READ_VOICES.filter((v) => voiceIds.includes(v.id))
+    : READ_VOICES.filter((v) => v.id === READ_VOICES[0].id || v.id === currentVoice.value)
+  if (!targets.length) targets = [READ_VOICES[0]]
   const total = props.paragraphSegments.length
   const BATCH = 20
   // 先收集所有段文本（每个音色复用），避免重复遍历
@@ -459,9 +473,8 @@ async function doWarmupAll(token) {
   // 开始提示：延迟 600ms 弹一条自动关闭的短消息（详情去面板看，不常驻进度）。
   warmupStartTimer = setTimeout(showWarmupStartMsg, 600)
 
-  // 音色串行预热：默认音色（Andrew）优先，完成后再 Emma → Ryan。
-  // 必须串行而非并发：避免一次性对 Edge 服务发起三倍请求拖慢默认音色；默认音色先就绪才能点播秒开。
-  for (const voice of READ_VOICES) {
+  // 音色串行预热：默认只 Andrew；可选音色按需加入，仍串行避免打断当前朗读的音频获取。
+  for (const voice of targets) {
     if (token !== warmupToken) { cancelWarmupStartMsg(); return }
     for (let start = 0; start < planned; start += BATCH) {
       if (token !== warmupToken) { cancelWarmupStartMsg(); return }
@@ -492,7 +505,8 @@ async function doWarmupAll(token) {
   if (failed) {
     notifyWarning(`朗读音频准备完成${detail} · 详情见面板，面板开启时会自动重试失败段`, { duration: 3200 })
   } else {
-    notifySuccess(`朗读音频已就绪 · 3 种音色${detail} · 详情见面板`, { duration: 2800 })
+    const voiceLabel = targets.map((v) => v.name).join(' / ')
+    notifySuccess(`朗读音频已就绪 · ${voiceLabel}${detail} · 详情见面板`, { duration: 2800 })
   }
   // 后台预热是进入文章即启动的，用户此时打开面板看到的是那一刻的静态快照；
   // 预热完成后若面板仍开着，自动刷新一次，让统计跟上真实缓存状态。
@@ -502,7 +516,8 @@ async function doWarmupAll(token) {
 // 面板轮询发现未准备段时调用：预热进行中直接跳过，避免反复从头重启在途批次。
 async function autoRetryWarmup() {
   if (warmupActive.value) return
-  await warmupAll()
+  // 只重试当前音色：默认 Andrew，或用户已切换过去的可选音色
+  await warmupAll([currentVoice.value])
 }
 
 // 朗读第 i 段的底层实现。start = 段内起始偏移；onDone = 本段读完的回调（全文模式串下一段）。

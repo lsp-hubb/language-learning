@@ -3,9 +3,10 @@ import { ref, watch, onUnmounted } from 'vue'
 import { fetchReadTtsStatus } from '@/api'
 
 // 音频准备情况查看器：只读查询当前文章各段在「三音色 × 三级缓存」中的就绪状态。
-// 打开面板时检测一次；未全部就绪才按 1 秒间隔继续检测，全部就绪（无 miss / pending）后停止。
-// 面板自身不合成：发现 miss 且无 pending、且父组件未在预热时 emit('auto-retry')，
-// 由父组件重跑预热；「立即准备」也是父组件触发并回调 refresh。
+// Andrew 默认准备，Emma / Ryan 为可选；就绪判定只看当前音色，避免可选音色未准备时反复自动重试。
+// 打开面板时检测一次；当前音色未就绪才按 1 秒间隔继续检测，就绪后停止。
+// 面板自身不合成：发现当前音色 miss 且无 pending、且父组件未在预热时 emit('auto-retry')，
+// 由父组件重跑当前音色预热；「立即准备」也是父组件触发并回调 refresh。
 const props = defineProps({
   visible: { type: Boolean, default: false },
   texts: { type: Array, default: () => [] },
@@ -35,12 +36,20 @@ function scheduleNext() {
   checkTimer = setTimeout(refresh, CHECK_INTERVAL_MS)
 }
 
-// 返回 true 表示全部就绪，调用方应停止轮询；有 pending 时只等待，不重复触发下载。
+// 返回 true 表示当前音色已就绪，调用方应停止轮询；有 pending 时只等待，不重复触发下载。
+// 默认只准备 Andrew，Emma / Ryan 未准备属预期状态：只看当前音色，避免可选音色一直
+// 触发「未准备 → 自动重试」循环。用户切换过去后，该音色成为当前音色才参与判定。
 function handleStatus(res) {
   const voices = Array.isArray(res?.voices) ? res.voices : []
-  if (voices.every((v) => v.miss === 0 && v.pending === 0)) return true
-  const hasPending = voices.some((v) => v.pending > 0)
-  const hasMiss = voices.some((v) => v.miss > 0)
+  const matched = props.currentVoiceId
+    ? voices.filter((v) => v.id === props.currentVoiceId)
+    : voices
+  // 音色 ID 不匹配时回退到全部，避免误判「已就绪」而停止轮询
+  const watched = matched.length ? matched : voices
+  if (!watched.length) return true
+  if (watched.every((v) => v.miss === 0 && v.pending === 0)) return true
+  const hasPending = watched.some((v) => v.pending > 0)
+  const hasMiss = watched.some((v) => v.miss > 0)
   if (hasMiss && !hasPending && !props.warming) emit('auto-retry')
   return false
 }
@@ -92,6 +101,10 @@ watch(() => props.visible, (v) => {
     document.removeEventListener('click', onDocClick)
   }
 })
+// 切换音色后轮询目标随之变化：立即重查并重排定时器，避免沿用旧音色的「已就绪」结论
+watch(() => props.currentVoiceId, () => {
+  if (props.visible) refresh()
+})
 onUnmounted(() => {
   disposed = true
   reqId++ // 作废在途请求，回包后不再写状态 / 不再排下一次轮询
@@ -124,7 +137,7 @@ function formatSize(bytes) {
       <button class="as-icon-btn" title="关闭" @click="emit('close')">✕</button>
     </div>
 
-    <div class="as-meta">共 {{ data?.total ?? texts.length }} 段 · 三音色缓存就绪统计</div>
+    <div class="as-meta">共 {{ data?.total ?? texts.length }} 段 · Andrew 与当前音色默认准备，其余可选</div>
 
     <div v-if="error" class="as-error">{{ error }}<button class="as-retry" @click="refresh">重试</button></div>
     <div v-else-if="loading && !data" class="as-loading">正在查询缓存状态…</div>
@@ -135,12 +148,13 @@ function formatSize(bytes) {
         :key="v.id"
         class="as-voice as-voice-pick"
         :class="{ current: v.id === currentVoiceId }"
-        :title="v.id === currentVoiceId ? '当前朗读音色' : `点击切换为 ${v.name}`"
+        :title="v.id === currentVoiceId ? '当前朗读音色' : `点击切换为 ${v.name} 并按需准备音频`"
         @click="emit('select-voice', v.id)"
       >
         <div class="as-voice-head">
           <b>{{ v.name }}</b>
           <span v-if="v.id === currentVoiceId" class="as-current-tag">当前</span>
+          <span v-else class="as-optional-tag">可选</span>
           <span class="as-count">{{ v.ready }}/{{ v.total }} 已就绪</span>
         </div>
         <div class="as-bar">
@@ -180,8 +194,8 @@ function formatSize(bytes) {
         <div v-if="!data?.paragraphs?.length" class="as-empty">本文章没有可朗读的段落</div>
       </div>
 
-      <button class="as-warm" :disabled="warming" @click="emit('rewarm')">立即准备全部音色</button>
-      <div class="as-hint">仅查询状态不会合成音频；点「立即准备」触发预热，未全部就绪时每秒自动检测，全部就绪后停止。</div>
+      <button class="as-warm" :disabled="warming" @click="emit('rewarm', currentVoiceId)">立即准备当前音色</button>
+      <div class="as-hint">Andrew 与当前音色默认准备；其余可选音色点选后才按需下载。仅查询状态不会合成音频，当前音色就绪后停止检测。</div>
     </template>
   </div>
 </template>
@@ -269,6 +283,14 @@ function formatSize(bytes) {
   border-radius: 8px;
   background: #8b3a2a;
   color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+}
+.as-optional-tag {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #e6dccb;
+  color: #8a7355;
   font-size: 10px;
   line-height: 16px;
 }
