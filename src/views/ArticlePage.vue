@@ -1,7 +1,7 @@
 <script setup>
 import { useRoute, useRouter } from 'vue-router'
 import { useFileExplorerStore, compareArticlesByTitle } from '@/stores/fileExplorer'
-import { ref, computed, inject, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, inject, provide, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { fetchArticle, fetchArticles, lookupWord, updateAnnotation } from '@/api'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
 import { normalizeLookupText } from '@/utils/wordQuery'
@@ -141,6 +141,28 @@ const {
   cleanupAnnotTimers,
 } = useAnnotations(route, wordResult, closeWordCard, onTextSelection)
 const { drawMode, drawColor } = useRedLine()
+
+// ===== 统一删除仲裁：Delete / Backspace 按 红线 → 高亮 → 下划线 逐个删除 =====
+// 红线的 hoveredGroupId 位于 RedLineOverlay 内部，经 inject 注册删除回调；
+// 批注由本页按类型优先级选取（高亮优先于下划线），与 AnnotationCard 的卡片显示解耦。
+const deleteArbiter = { redline: null }
+provide('deleteArbiter', deleteArbiter)
+function deleteNextAnnotation() {
+  if (!annotCardVisible.value || !activeAnnotation.value) return false
+  const cur = activeAnnotation.value
+  const overlapping = annotations.value.filter(
+    (a) =>
+      a.paragraphIndex === cur.paragraphIndex &&
+      a.startOffset < cur.endOffset &&
+      a.endOffset > cur.startOffset,
+  )
+  const priority = { highlight: 3, underline: 2 }
+  overlapping.sort((a, b) => (priority[b.type] || 0) - (priority[a.type] || 0))
+  const target = overlapping[0]
+  if (!target) return false
+  deleteAnnotation(target.id)
+  return true
+}
 
 // ===== 批注工具栏开关 =====
 const annotToolbarEnabled = ref(false)
@@ -586,6 +608,13 @@ function onAnnotShortcut(e) {
   }
   const tag = document.activeElement?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  // Delete / Backspace：统一删除仲裁，按 红线 → 高亮 → 下划线 每次删一个
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    e.preventDefault()
+    if (deleteArbiter.redline?.()) return
+    if (deleteNextAnnotation()) return
+    return
+  }
   const isL =
     !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyL' || e.key === 'l' || e.key === 'L')
   // l 键：切换 AI 助手面板（与点击工具栏 AI 按钮等价）
@@ -595,9 +624,9 @@ function onAnnotShortcut(e) {
     return
   }
   // b 键由 ArticleReader 内部处理并 emit('toggleNote')
-  // r 键：切换笔记面板
+  // k 键：切换笔记面板（r 已改为加红线）
   const isNoteKey =
-    !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyR' || e.key === 'r' || e.key === 'R')
+    !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyK' || e.key === 'k' || e.key === 'K')
   if (isNoteKey) {
     e.preventDefault()
     togglePanel('note')

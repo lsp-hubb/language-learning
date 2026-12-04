@@ -1,5 +1,7 @@
 <script setup>
-defineProps({
+import { ref, watch, nextTick } from 'vue'
+
+const props = defineProps({
   visible: { type: Boolean, default: false },
   articles: { type: Array, default: () => [] },
   currentArticleId: { type: String, default: '' },
@@ -7,6 +9,20 @@ defineProps({
 })
 
 const emit = defineEmits(['close', 'select'])
+const bodyRef = ref(null)
+
+// 打开面板 / 切换当前文章时，把当前文章那一项滚到列表垂直中央，便于快速定位
+function centerActiveItem() {
+  const body = bodyRef.value
+  const active = body?.querySelector('.bookmark-item.active')
+  if (!body || !active) return
+  const bodyRect = body.getBoundingClientRect()
+  const itemRect = active.getBoundingClientRect()
+  body.scrollTop += itemRect.top - bodyRect.top - (bodyRect.height - itemRect.height) / 2
+}
+watch([() => props.visible, () => props.currentArticleId, () => props.articles], ([visible]) => {
+  if (visible) nextTick(centerActiveItem)
+})
 
 function onSelect(id) {
   emit('select', id)
@@ -25,7 +41,7 @@ function onSelect(id) {
           </div>
           <button class="bookmarks-close" @click="emit('close')">✕</button>
         </div>
-        <div class="bookmarks-body">
+        <div ref="bodyRef" class="bookmarks-body">
           <div
             v-for="art in articles"
             :key="art.id"

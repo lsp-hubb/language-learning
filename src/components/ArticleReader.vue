@@ -116,8 +116,13 @@ async function selectVoice(id) {
   }
 }
 
-// 左侧工具条：点半圆钮手动展开 / 收起，不再 hover 自动弹出
+// 左侧工具条：悬停半圆钮 / 按钮组即展开，点击工具条以外区域收起
 const leftToolsOpen = ref(false)
+function onLeftToolsOutsideClick(e) {
+  if (!leftToolsOpen.value) return
+  if (e.target?.closest?.('.reader-left-tools')) return
+  leftToolsOpen.value = false
+}
 
 // 音频准备情况查看器：左侧工具条按钮开 / 关面板（按钮高亮表示面板处于打开态）
 const audioStatusVisible = ref(false)
@@ -939,6 +944,8 @@ onMounted(() => {
   // 正文按下即冻结朗读高亮（赶在选区形成前），松手后再恢复；同时用于选中 → 笔记高亮联动
   document.addEventListener('mousedown', onReaderMouseDown)
   document.addEventListener('mouseup', onReaderMouseUp)
+  // 左侧工具条：点击工具条以外区域收起
+  document.addEventListener('mousedown', onLeftToolsOutsideClick)
   // 朗读状态下空格暂停 / 继续
   document.addEventListener('keydown', onReadingKeydown)
 })
@@ -970,6 +977,7 @@ watch(() => props.audioForceTick, (v) => {
 onUnmounted(() => {
   document.removeEventListener('mousedown', onReaderMouseDown)
   document.removeEventListener('mouseup', onReaderMouseUp)
+  document.removeEventListener('mousedown', onLeftToolsOutsideClick)
   document.removeEventListener('keydown', onReadingKeydown)
   abortWarmup()
   stopReading()
@@ -999,12 +1007,15 @@ function onWheel() {
   <div class="reader">
     <div class="reader-top-bar"></div>
     <div class="reader-content" @wheel="onWheel">
-      <div class="reader-left-tools" :class="{ open: leftToolsOpen }">
+      <div
+        class="reader-left-tools"
+        :class="{ open: leftToolsOpen }"
+        @mouseenter="leftToolsOpen = true"
+      >
         <div
           class="lt-handle"
-          :title="leftToolsOpen ? '收起左侧工具' : '展开左侧工具'"
+          :title="leftToolsOpen ? '左侧工具已展开（点击其他位置收起）' : '悬停展开左侧工具'"
           :aria-expanded="leftToolsOpen"
-          @click="leftToolsOpen = !leftToolsOpen"
         >{{ leftToolsOpen ? '◀' : '▶' }}</div>
         <div class="lt-buttons">
           <button class="lt-btn" title="书签" @click="emit('toggleBookmarks')">
@@ -1021,6 +1032,12 @@ function onWheel() {
               <path d="M10 20V4" />
               <path d="M16 20v-7" />
               <path d="M22 20H2" />
+            </svg>
+          </button>
+          <button v-if="drawMode" class="lt-cbtn" title="清空全部红线标记" @click="onNewCanvas">
+            <svg viewBox="0 0 1024 1024" width="18" height="18" fill="currentColor">
+              <path d="M66.56 66.56v890.88h890.88V66.56H66.56z m827.24352 827.24352H130.18624V130.19648h763.6224v763.60704z" />
+              <path d="M480.23552 480.25088H311.13728c-17.5616 0-32.01024 14.208-32.01024 31.74912 0 17.65888 14.33088 31.75936 32.01024 31.75936h169.09824v169.09824c0 17.5616 14.22336 32.01024 31.75936 32.01024 17.664 0 31.75936-14.33088 31.75936-32.01024v-169.09824h169.10848c17.5616 0 32-14.21824 32-31.75936 0-17.65888-14.32064-31.74912-32-31.74912h-169.10848V311.1424c0-17.56672-14.21312-32.02048-31.75936-32.02048-17.65376 0-31.75936 14.34112-31.75936 32.02048v169.10848z" />
             </svg>
           </button>
           <button
@@ -1048,15 +1065,6 @@ function onWheel() {
             </svg>
           </button>
         </div>
-      </div>
-      <!-- 红线标记控件：左下贴边，独立于左侧工具条 -->
-      <div v-if="drawMode" class="redline-tools">
-        <button class="lt-cbtn" title="清空全部红线标记" @click="onNewCanvas">
-          <svg viewBox="0 0 1024 1024" width="18" height="18" fill="currentColor">
-            <path d="M66.56 66.56v890.88h890.88V66.56H66.56z m827.24352 827.24352H130.18624V130.19648h763.6224v763.60704z" />
-            <path d="M480.23552 480.25088H311.13728c-17.5616 0-32.01024 14.208-32.01024 31.74912 0 17.65888 14.33088 31.75936 32.01024 31.75936h169.09824v169.09824c0 17.5616 14.22336 32.01024 31.75936 32.01024 17.664 0 31.75936-14.33088 31.75936-32.01024v-169.09824h169.10848c17.5616 0 32-14.21824 32-31.75936 0-17.65888-14.32064-31.74912-32-31.74912h-169.10848V311.1424c0-17.56672-14.21312-32.02048-31.75936-32.02048-17.65376 0-31.75936 14.34112-31.75936 32.02048v169.10848z" />
-          </svg>
-        </button>
       </div>
       <div class="reader-title-row">
         <button
@@ -1444,21 +1452,10 @@ function onWheel() {
   flex-direction: row;
   align-items: center;
 }
-/* 手动展开：仅由半圆钮点击切换，不再 hover 自动弹出 / 移开收起 */
+/* 悬停展开：鼠标进入 .reader-left-tools 即显示，点击工具条以外区域收起 */
 .reader-left-tools.open .lt-buttons {
   visibility: visible;
   opacity: 1;
-}
-/* 画布控件：开启后左下贴边，独立于左侧工具条。
-   z-index 必须高于 canvas 的 900，否则橡皮激活（pointer-events:auto）后整组按钮被画布拦截 */
-.redline-tools {
-  position: fixed;
-  left: 8px;
-  bottom: 8px;
-  z-index: 1000;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 /* 自动添加线开关：开=绿、关=红，清晰显示右键状态 */
 .lt-status {
@@ -1499,8 +1496,9 @@ function onWheel() {
   border-color: #ffa39e;
   color: #cf1322;
 }
-/* 小半圆钮：默认贴左缘，点击手动展开 / 收起按钮组（箭头与 title 同步状态） */
+/* 小半圆钮：贴左缘，悬停即展开按钮组（箭头与 title 同步状态） */
 .lt-handle {
+  position: relative;
   flex: 0 0 auto;
   width: 14px;
   height: 64px;
@@ -1516,6 +1514,15 @@ function onWheel() {
   color: #909399;
   cursor: pointer;
   user-select: none;
+}
+/* 纵向悬停判定范围扩大两倍（64px → 128px）：视觉高度不变，命中区上下各外扩 32px */
+.lt-handle::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -32px;
+  bottom: -32px;
 }
 /* 按钮组：绝对定位脱离流，不占宽；默认隐藏，半圆钮点击后展开 */
 .lt-buttons {
@@ -1562,7 +1569,7 @@ function onWheel() {
   color: #409eff;
   border-color: #409eff;
 }
-/* 画布控件按钮（橡皮/完成/新画布），与 .lt-btn 同尺寸 */
+/* 左侧工具条内的清空红线按钮，与 .lt-btn 同尺寸 */
 .lt-cbtn {
   width: 36px;
   height: 36px;

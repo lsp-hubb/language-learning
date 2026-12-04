@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, watch, nextTick } from 'vue'
 
 const props = defineProps({
   annotation: { type: Object, default: () => ({}) },
@@ -122,19 +122,9 @@ function onTextareaKeydown(e) {
   }
 }
 
-// 键盘事件：Delete 键删除批注
-function onKeyDown(e) {
-  if (!props.visible || props.readonly) return
-  if (e.key === 'Delete' || e.key === 'Backspace') {
-    // 编辑模式下且在 textarea 内不拦截（允许正常删除文字）
-    if (isEditing.value && document.activeElement === textareaRef.value) return
-    e.preventDefault()
-    emit('delete', props.annotation.id)
-  }
-}
-
-onMounted(() => document.addEventListener('keydown', onKeyDown))
-onUnmounted(() => document.removeEventListener('keydown', onKeyDown))
+// Delete / Backspace 删除批注已上移到 ArticlePage.onAnnotShortcut 统一仲裁：
+// 红线优先（inject 回调），其次按高亮 → 下划线逐条删；此处不再单独监听，避免一次按键删两条。
+// 编辑 textarea 时 ArticlePage 的输入框守卫会让 Delete 正常删字。
 </script>
 
 <template>

@@ -1052,7 +1052,7 @@
 
 | 字段     | 内容                                                                                                                                            |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | `src/composables/useWordTts.js:5,8,14,16`（模块级 `autoPronounce` 与读写）、`src/components/ArticleReader.vue:1026-1038`（左侧工具条喇叭按钮）       |
+| 位置     | `src/composables/useWordTts.js:5,8,14,16`（模块级 `autoPronounce` 与读写）、`src/components/ArticleReader.vue:1043-1055`（左侧工具条喇叭按钮）       |
 | 作用     | 自动查词与手动查词共用 `autoPlayAudio()` 入口，一个开关统一控制查词结果是否自动发音；不影响手动点音标播放                                       |
 | 当前值   | `localStorage.wordAutoPronounce`，缺省 `false`（首次无键按关闭处理，之后恢复上次状态）                                                         |
 | 覆盖方式 | 无（仅左侧工具条按钮；浏览器本地）                                                                                                              |

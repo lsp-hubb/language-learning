@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, inject } from 'vue'
 import { fetchCanvasStrokes, saveCanvasStrokes, sendCanvasStrokesBeacon } from '@/api'
 import { createStrokeWriter, mergeLoadedStrokes } from '@/utils/strokePersist'
 import { notifyError } from '@/utils/feedback'
@@ -16,6 +16,9 @@ const props = defineProps({
   contentReadyTick: { type: Number, default: 0 },
   panelOpen: { type: Boolean, default: false },
 })
+
+// 统一删除仲裁（ArticlePage provide）：Digital 1/2 已移除，删红线改用与批注一致的 Delete/Backspace
+const deleteArbiter = inject('deleteArbiter', null)
 
 const overlayEl = ref(null) // SVG 覆盖层，坐标量取与命中都以它为基准
 const overlayWidth = ref(0)
@@ -393,13 +396,21 @@ function _textLineGeom(t) {
   }
   const rects = Array.from(r.getClientRects()).filter((x) => x.width >= 0.5 && x.height >= 0.5)
   if (!rects.length) return null
-  const rect = rects[0]
+  // 高亮 / 批注会把同一视觉行切成多个 span，Range 会返回多个碎片矩形。
+  // 按行 top 归组，只取文本顺序首行（保持字号变化折行时的旧行为），
+  // 再把该行所有碎片合并成一条连续区间，避免红线画到高亮处就被切断。
+  const firstTop = rects[0].top
+  const lineRects = rects.filter((x) => Math.abs(x.top - firstTop) <= 3)
+  const x1 = Math.min(...lineRects.map((x) => x.left))
+  const x2 = Math.max(...lineRects.map((x) => x.right))
+  const bottom = Math.max(...lineRects.map((x) => x.bottom))
+  const lineH = Math.max(...lineRects.map((x) => x.height))
   const cr = c.getBoundingClientRect()
   return {
-    x1: rect.left - cr.left,
-    x2: rect.right - cr.left,
-    y: rect.bottom - cr.top + LINE_GAP,
-    h: rect.height,
+    x1: x1 - cr.left,
+    x2: x2 - cr.left,
+    y: bottom - cr.top + LINE_GAP,
+    h: lineH,
   }
 }
 // 笔迹显示坐标只按文本区间锚点重算；无 t 的旧格式笔迹已在加载时丢弃，这里直接跳过。
@@ -690,15 +701,10 @@ function onKeydown(e) {
   if (!props.drawMode) return
   const t = e.target
   if (t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA' || t?.isContentEditable) return
+  // 数字键 1 / 2 已移除：删除统一走 Delete / Backspace（由 ArticlePage 仲裁），
+  // 加线改为 r 键；无选区时 collectSelectionLines() 直接返回。
   const key = e.key.toLowerCase()
-  // `1` 直接删除当前悬停的红线组；无悬停则无操作
-  if (key === '1') {
-    if (hoveredGroupId.value) deleteGroup(hoveredGroupId.value)
-    e.preventDefault()
-    return
-  }
-  // `2` 对当前正文选区添加 / 取消线；无选区时 collectSelectionLines() 直接返回
-  if (key === '2') { applySelectionLines(); e.preventDefault() }
+  if (key === 'r') { applySelectionLines(); e.preventDefault() }
 }
 function onVisibilityHidden() {
   if (document.visibilityState === 'hidden') _beaconPendingStrokes()
@@ -708,10 +714,19 @@ onMounted(() => {
   document.addEventListener('mousemove', onMouseMove, { passive: true })
   window.addEventListener('pagehide', _beaconPendingStrokes)
   document.addEventListener('visibilitychange', onVisibilityHidden)
+  // 注册红线删除回调：悬停命中红线时返回 true 表示本轮 Delete 已消费
+  if (deleteArbiter) {
+    deleteArbiter.redline = () => {
+      if (!props.drawMode || !hoveredGroupId.value) return false
+      deleteGroup(hoveredGroupId.value)
+      return true
+    }
+  }
 })
 onUnmounted(() => {
   // 先标记卸载：切文章（v-if="article"）时旧实例仍在途的 flush / 加载回调必须立即退出
   _disposed = true
+  if (deleteArbiter) deleteArbiter.redline = null
   document.removeEventListener('keydown', onKeydown)
   document.removeEventListener('mousemove', onMouseMove)
   window.removeEventListener('pagehide', _beaconPendingStrokes)
