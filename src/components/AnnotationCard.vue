@@ -122,9 +122,9 @@ function onTextareaKeydown(e) {
   }
 }
 
-// Delete / Backspace 删除批注已上移到 ArticlePage.onAnnotShortcut 统一仲裁：
+// q 键删除批注已上移到 ArticlePage.onAnnotShortcut 统一仲裁：
 // 红线优先（inject 回调），其次按高亮 → 下划线逐条删；此处不再单独监听，避免一次按键删两条。
-// 编辑 textarea 时 ArticlePage 的输入框守卫会让 Delete 正常删字。
+// 编辑 textarea 时 ArticlePage 的输入框守卫会让 q 正常输入文字。
 </script>
 
 <template>

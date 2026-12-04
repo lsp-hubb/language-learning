@@ -11,7 +11,7 @@
 3. **单页阅读视图** — 滚动阅读，两端对齐排版，滚动条在容器右侧；工具栏 A−/A+ 调字号（12–32px）
 4. **智能单词查询** — 选中英文单词后，自动查询有道词典，弹出浮动词卡展示音标、释义；音标区鼠标悬停自动播放英式/美式发音；支持 T 键全局开关（默认关闭；工具栏「查词」下拉的「自动查词」项等价切换）。**查词后自动发音统一开关**：左侧工具条喇叭按钮（`ArticleReader.vue`，`useWordTts.autoPronounce`），自动查词卡片与手动查词卡片都调用 `autoPlayAudio()`，在该入口统一拦截，故一个开关同时控制两者；默认关闭、记住退出前状态下次恢复，持久化在 `localStorage.wordAutoPronounce`，关闭只影响自动发音，手动点音标仍可播放
 5. **PDF 风格批注** — 黄色高亮(E键) + 红色下划线(W键, `#e74c3c`)：屏幕上高亮为「经典荧光笔」渐变（`linear-gradient(120deg,#fff9b0,#fff176)`，参考 `标注方式大全.html` 的 `.mark-yellow`），数据色仍记 `#FFEB3B`（供 PDF 导出 Highlight 注释）；悬停 200ms 查看注释并自动播发音，点击编辑/自动填入查词结果，同类型不可重叠，按 Delete 键删除，数据保存在 MySQL。
-6. **红线标记（选中标注）** — **永久开启**（`useRedLine.drawMode` 恒为 `true`，无开关按钮、无 Ctrl+R、无关闭按钮），SVG 覆盖层不拦截鼠标，正文可正常选中与批注 hover；**不支持手画**：在正文选中文本后按 `r` 才按固定红色波浪线 + 红色背景（参考 `下划线.html` 的 `.wavy-bg`）在该行下方生成笔迹，选中本身无副作用、选区可跨段落；无样式切换控件，右键回归原手动注释；鼠标悬停红线后按 `Delete` / `Backspace` 即整组删除（与批注共用统一仲裁，红线优先，只删红线不动批注）；渲染改用 SVG 覆盖层（不再有 canvas 元素），笔迹按文章 ID 存入 MySQL，**每加一组 / 删一组 / 清空都立即入库**（串行写入、失败重试、页面关闭兜底），与批注一样无「未保存」窗口
+6. **红线标记（选中标注）** — **永久开启**（`useRedLine.drawMode` 恒为 `true`，无开关按钮、无 Ctrl+R、无关闭按钮），SVG 覆盖层不拦截鼠标，正文可正常选中与批注 hover；**不支持手画**：在正文选中文本后按 `r` 才按固定红色波浪线 + 红色背景（参考 `下划线.html` 的 `.wavy-bg`）在该行下方生成笔迹，选中本身无副作用、选区可跨段落；无样式切换控件，右键回归原手动注释；鼠标悬停红线后按 `q` 即整组删除（与批注共用统一仲裁，红线优先，只删红线不动批注）；渲染改用 SVG 覆盖层（不再有 canvas 元素），笔迹按文章 ID 存入 MySQL，**每加一组 / 删一组 / 清空都立即入库**（串行写入、失败重试、页面关闭兜底），与批注一样无「未保存」窗口
 7. **段落编号提示** — 鼠标悬停段落时左侧浮出「第 N 段」（CSS `counter` + `::before`）
 8. **收藏文章** — 文章卡片右上角 SVG 书签图标，切换收藏状态，数据持久化
 9. **右侧面板（AI / 笔记）** — 右侧悬浮面板（46vw），通过工具栏开关互斥切换显示内容（面板内无标签栏）：
@@ -524,13 +524,13 @@ App.vue
 - **工具**：无手画工具、无模式切换；「清空全部红线标记」按钮已并入左侧工具条按钮组（悬停展开）。无样式切换控件、色板
 - **下划线样式固定为红色波浪线 + 红色背景**（参考 `下划线.html` 的 `.wavy-bg` 组合效果）：细密波浪（振幅 `WAVY_AMP=2`、波长 `WAVY_WAVELEN=12`）用浅红 `#e06c75`；背景块是覆盖文字行盒的半透明红底 `rgba(224,108,117,0.15)`。SVG 覆盖层在正文之上且根元素 `pointer-events:none`，红底半透明让文字透出（文字仍可选中）；高度取笔迹 `h`（`Range.getClientRects()` 行高），左右各外扩 2px，波浪线仍落在行盒下方 `LINE_GAP` 处。笔迹固定带 `style:'redWavyBg'`；旧格式笔迹加载时直接丢弃，不再渲染
 - **渲染**：`renderedStrokes` computed 按 `_strokeGeom(s)`（内部 `_textLineGeom(t)` 用 Range 按文本区间重测）生成每条线的红底 `<rect>` 与波浪 `<path>`（cos 采样复刻原 canvas 曲线）；`renderTick` 在布局变化（字号 / 折行 / 侧栏 / 切文章 / ResizeObserver）后强制重测。`strokes` 数组是唯一数据源，不再有 canvas 位图与 dataURL 快照
-- **删除**：`RedLineOverlay.onMouseMove`（document 级被动监听）按鼠标坐标与 `renderedStrokes` 的红底矩形做几何命中，维护 `hoveredGroupId`（命中整块红底，不依赖 SVG 子元素 `pointer-events`，无视觉高亮）。**统一仲裁**：`ArticlePage` 提供 `deleteArbiter`，`RedLineOverlay` 在 `onMounted` 注册红线删除回调（悬停命中时返回 true 表示本轮已消费）；用户按 `Delete` / `Backspace` 时由 `ArticlePage.onAnnotShortcut` 先问红线回调（命中则整组删除、不碰批注），否则调用 `deleteNextAnnotation()` 按 **高亮 → 下划线** 优先级删一条批注，故重叠处连按可依次删掉红线、高亮、下划线。`AnnotationCard` 不再单独监听 Delete，避免一次按键删两条。数字键 `1` / `2` 的绑定已移除。删除红线后清空 `hoveredGroupId`、`_redrawAll()` 与 `_commitStrokes()` 入库。覆盖层根始终 `pointer-events:none`，几何命中完全不拦截 DOM 事件，正文选区与 `.annotated` hover 不受影响
+- **删除**：`RedLineOverlay.onMouseMove`（document 级被动监听）按鼠标坐标与 `renderedStrokes` 的红底矩形做几何命中，维护 `hoveredGroupId`（命中整块红底，不依赖 SVG 子元素 `pointer-events`，无视觉高亮）。**统一仲裁**：`ArticlePage` 提供 `deleteArbiter`，`RedLineOverlay` 在 `onMounted` 注册红线删除回调（悬停命中时返回 true 表示本轮已消费）；用户按 `q` 时由 `ArticlePage.onAnnotShortcut` 先问红线回调（命中则整组删除、不碰批注），否则调用 `deleteNextAnnotation()` 按 **高亮 → 下划线** 优先级删一条批注，故重叠处连按可依次删掉红线、高亮、下划线。`AnnotationCard` 不再单独监听删除键，避免一次按键删两条。数字键 `1` / `2` 的绑定已移除。删除红线后清空 `hoveredGroupId`、`_redrawAll()` 与 `_commitStrokes()` 入库。覆盖层根始终 `pointer-events:none`，几何命中完全不拦截 DOM 事件，正文选区与 `.annotated` hover 不受影响
 - **选中文本 + 按 r 加线**（`RedLineOverlay.collectSelectionLines` + `applySelectionLines`）：在正文选中文本本身**不产生任何副作用**（选区可跨段落，也不再被钳回起始段）；随后按 `r` 由 `RedLineOverlay.onKeydown` 调用 `applySelectionLines()`，把 `Range.getClientRects()` 的行矩形换算成覆盖层内容坐标，在文字下方 5px（`LINE_GAP`，原 3px + 文字底部增加 2px；波浪线因此落在文字行盒底部下方）生成带 `style` / `h` 的 `double` 笔迹并立即落库；无选区时无操作。与 W 下划线批注是两套独立数据，PDF 也不导出红线标记。生成 / 取消线后立即清除浏览器选区：`::selection` 粉色只覆盖字形区，与 SVG 红底（整行盒，左右各外扩 2px）几何不一致，叠加会视觉割裂；线已记文本锚点，选区仅作触发动作。
-  - **触发**：`document` 上的 `keydown` 监听（`RedLineOverlay.onKeydown`），`r` 加线；删除统一由 `ArticlePage.onAnnotShortcut` 的 `Delete` / `Backspace` 仲裁；输入框 / textarea / contenteditable 内不响应。此前「松手即加线」的 `mousedown` / `mouseup` / `selectionchange` 监听已移除，选区词边界扩展仍由 `ArticlePage.onMouseUpHandler` → `useAnnotations.onMouseUp` → `applyExpandedSelection()` 在 mouseup 阶段完成，按 `r` 时取到的就是用户看到的最终选区。
+  - **触发**：`document` 上的 `keydown` 监听（`RedLineOverlay.onKeydown`），`r` 加线；删除统一由 `ArticlePage.onAnnotShortcut` 的 `q` 键仲裁；输入框 / textarea / contenteditable 内不响应。此前「松手即加线」的 `mousedown` / `mouseup` / `selectionchange` 监听已移除，选区词边界扩展仍由 `ArticlePage.onMouseUpHandler` → `useAnnotations.onMouseUp` → `applyExpandedSelection()` 在 mouseup 阶段完成，按 `r` 时取到的就是用户看到的最终选区。
   - 正文被 `.annotated` / `<mark>` 切成多个 span，`getClientRects()` 会返回碎片：按所属 `.para-block`（即 `_blocks()` 的 `pIdx`）分组、按行 `top` 排序，3px 内合并为同一行；跨行 / 跨段生成多条水平线。
   - 每条线只带 `t = { pIdx, start, end }`（段落纯文本字符区间，与批注的 `startOffset/endOffset` 同款），**不再保留像素锚点**：生成时 `_selectionCharRects()` 逐字符量矩形并按视觉行聚合（top 3px 内同一行，超 2000 字符跳过该行），与 `Range.getClientRects()` 的行矩形一一对齐；`_strokeGeom()` / 重合判断 `geomOf()` 只用 `_textLineGeom(t)` 按字符区间重新量出该行真实矩形，字号、折行、侧栏开合都能自动跟随；**同一行被 `.annotated` / `<mark>` 切成多个 span 时，`getClientRects()` 返回的碎片按行 top 归组后合并为一条连续区间**（只取文本顺序首行，保持字号变化折行时的旧行为），因此红线不会在高亮处被切断。缺少 `t` / `origin:'selection'` / `groupId` / `style:'redWavyBg'` 的旧格式笔迹在 `_loadStrokes()` 加载时直接丢弃，并在加载窗口结束把清理后的快照覆盖入库，不再渲染或参与重合 / 擦除判断。
   - **重合处理**：自动线带 `origin:'selection'` 标记，同一次跨行选区的多条线共用一个 `groupId` 作为整组。几何上按同 `pIdx`、同 `y`（`TOL_Y=5`）比较 x 区间（`TOL_X=4`）判定部分重合；**完全重合优先按文本区间精确判定**：本次每行 `{pIdx,start,end}` 与某组全部线条的 `t` 锚点集合一致（行数也相同）→ 整组删除、不添加，再次按 `r` 选中同一处即可可靠取消；几何判定仅作当前格式下的兜底。部分重合 → 删除触及的整组并按本次选区重画；不重合 → 直接添加新组。旧格式笔迹已在加载时丢弃，不参与判断。
-  - 生成的是普通 `strokes` 元素，可悬停波浪线后按 `Delete` / `Backspace` 删掉；全部笔迹共用 `_redrawAll()` / `_commitStrokes()`（即时入库，不再依赖切换文章时补保存）。
+  - 生成的是普通 `strokes` 元素，可悬停波浪线后按 `q` 删掉；全部笔迹共用 `_redrawAll()` / `_commitStrokes()`（即时入库，不再依赖切换文章时补保存）。
   - **字号跟随**：笔迹统一按 `t` 字符区间重算位置，红底高度也取当前行盒 `h`（不再是落库时的固定像素），不再有像素锚点回退。字符区间因字号变大折成多行时取文本顺序首行（一条记录仍只画一条线）。
 - **层级**：覆盖层根 `z-index:900`，左侧工具条 `.reader-left-tools` 保持 `z-index:1000` 高于它；清空红线按钮已并入该工具按钮组；几何命中不占用 DOM 事件，不存在 `pointer-events:auto` 拦截正文的问题
 - **覆盖层范围**：仅限于 `.reader-content` 容器内（高度为 `scrollHeight`，随内容滚动）
@@ -628,7 +628,7 @@ ArticleToolbar.vue
 | Ctrl+I                               | 开关 Vue 组件检查器（`vite-plugin-vue-devtools` 的 `toggleComboKey`，`vite.config.js` 配置）                                                                                                                                                                                                                  | Vite 插件                                                             |
 | r                                    | 对当前正文选区添加 / 取消红色波浪线 + 红底（无选区则无操作；选区可跨段落，加线后自动清选区）                                                                                                                                                                                                            | `RedLineOverlay.onKeydown` → `applySelectionLines`                        |
 | Esc                                  | 一次只做一件事：有浮层（词卡 / 批注卡 / 标注工具栏 / 集中卡片面板）时只关闭浮层；无浮层时**返回首页**（落到文章所属文件夹），与首页 Esc 串成「一路返回根文件夹」。**手动查词卡片默认常驻、不因 Esc 关闭，联想层也不响应 Esc**（Esc 完全由文章页全局处理，不碰查词卡片与其联想层）；不关闭画布；输入框内仍生效。**单卡片重新录入中让位给 `NotePanel`（只取消录入、不退出文章）** | `ArticlePage.onAnnotShortcut`（编辑态让位） / `NotePanel._escCloseHandler` |
-| Delete / Backspace                   | 统一删除：红线 → 高亮 → 下划线 每次删一个（编辑中的 textarea 内不拦截用于删字；集中卡片三栏列表弹出的只读卡片不生效）                                                                                                                                                                                     | `ArticlePage.onAnnotShortcut`（`deleteArbiter` 红线回调 + `deleteNextAnnotation`） |
+| q                                    | 统一删除：红线 → 高亮 → 下划线 每次删一个（输入框内不触发用于正常输入；集中卡片三栏列表弹出的只读卡片不生效）                                                                                                                                                                                              | `ArticlePage.onAnnotShortcut`（`deleteArbiter` 红线回调 + `deleteNextAnnotation`） |
 | Ctrl+Enter / Ctrl+S                  | 编辑模式下保存更改（标题 input 绑 Ctrl+Enter；编辑态下 Ctrl+S 由 `ArticlePage.onAnnotShortcut` 全局捕获，同样会保存）                                                                                                                                                                                         | `ArticlePage.onAnnotShortcut` / `ArticleEditor`                       |
 | C / Z（悬停某段时）                  | C：启动 / 停止该段循环朗读（该段有选中内容则循环选中内容，否则循环整段）；Z：启动 / 停止该段逐句朗读。等价于点段首「段循环 / 逐句循环」按钮（`onLoopParagraph` / `onSentenceLoop`），要求无修饰键且焦点不在输入框内；由 `hoveredPara` 决定目标段                                                            | `ArticleReader.onReadingKeydown`                                      |
 | Z（悬停笔记卡片时）                  | 启动 / 停止该卡片英文对应正文句的循环朗读，等价点卡片右上角「循环播放该句」按钮（`toggleCardLoop`）；由 `hoveredCardIndex` 决定目标卡片，要求无修饰键且焦点不在输入框内；与正文悬停段落的 Z 天然互斥（鼠标只在一处）                                                                                 | `NotePanel._noteAnnotKeyHandler`                                      |
@@ -649,7 +649,7 @@ ArticleToolbar.vue
 
 函数内分两段，**只有后段的正文标注类才受侧栏让位影响**：
 
-1. **① 控制类前置段**（T / Ctrl+Shift+Z / Space / L / k / i / Delete / Backspace / Esc）：不依赖正文选区，
+1. **① 控制类前置段**（T / Ctrl+Shift+Z / Space / L / k / i / q / Esc）：不依赖正文选区，
    **不受「侧栏 / 笔记选区让位」影响**，因此在笔记 / AI 面板内同样可用（详见下方「笔记 / AI 面板内复用」）。
 2. 编辑态（`isEditing`）→ 只处理 Ctrl+Enter / Ctrl+S，其余 return。
 3. `document.activeElement` 为 `INPUT` / `TEXTAREA` → return
@@ -1115,7 +1115,7 @@ WordCard.vue / ManualWordCard.vue
     │
     ├── 点击进入编辑 → textarea 自动聚焦（并锁定当前尺寸避免变形）
     │     ├── 失去焦点 / Enter（Shift+Enter 换行）→ 自动保存
-    │     └── 键盘 Delete/Backspace → 删除批注（编辑中且焦点在 textarea 时不拦截）
+    │     └── 键盘 q → 由 ArticlePage.onAnnotShortcut 统一仲裁删除（输入框 / textarea 内不触发）
     │
     ├── 切换批注时先隐藏旧卡片（避免双重显示）
     ├── 查看模式下移出批注文本 + 卡片 150ms → 关闭卡片
@@ -1125,7 +1125,7 @@ WordCard.vue / ManualWordCard.vue
 
 > 新建批注时（`E`/`W` 键、工具栏按钮创建）会先创建再延时 100ms 弹出卡片，查词结果返回后回填注释（`pendingNoteFill`）。
 >
-> 集中卡片三栏批注列表为**只读**：悬停整行立即弹出 `AnnotationCard` 的 `readonly` 模式（无 200ms 延时、无需点击、不自动发音），只显示 `note` 或「暂无注释」；`startEdit`、`onKeyDown`（Delete/Backspace）与 `startEditing` 自动编辑三处入口均被 `readonly` 拦住，不会编辑或删除批注。
+> 集中卡片三栏批注列表为**只读**：悬停整行立即弹出 `AnnotationCard` 的 `readonly` 模式（无 200ms 延时、无需点击、不自动发音），只显示 `note` 或「暂无注释」；`startEdit`、`startEditing` 自动编辑入口被 `readonly` 拦住，且 `ArticlePage` 的 `q` 键仲裁只作用于正文可编辑卡片，不会编辑或删除只读批注。
 
 ### 数据存储
 

@@ -17,7 +17,7 @@ const props = defineProps({
   panelOpen: { type: Boolean, default: false },
 })
 
-// 统一删除仲裁（ArticlePage provide）：Digital 1/2 已移除，删红线改用与批注一致的 Delete/Backspace
+// 统一删除仲裁（ArticlePage provide）：数字 1/2 与 Delete/Backspace 已移除，删红线改用 q 键
 const deleteArbiter = inject('deleteArbiter', null)
 
 const overlayEl = ref(null) // SVG 覆盖层，坐标量取与命中都以它为基准
@@ -458,7 +458,7 @@ function _redrawAll() {
   renderTick.value++
 }
 
-// ===== 按 1 直接删除当前悬停的红线组（不动批注数据）=====
+// ===== 删除当前悬停的红线组（不动批注数据），由 ArticlePage 的 q 键仲裁调用 =====
 function deleteGroup(groupId) {
   if (_switching || _disposed || !groupId) return
   const before = strokes.value.length
@@ -701,7 +701,7 @@ function onKeydown(e) {
   if (!props.drawMode) return
   const t = e.target
   if (t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA' || t?.isContentEditable) return
-  // 数字键 1 / 2 已移除：删除统一走 Delete / Backspace（由 ArticlePage 仲裁），
+  // 数字键 1 / 2 已移除：删除统一走 q 键（由 ArticlePage 仲裁），
   // 加线改为 r 键；无选区时 collectSelectionLines() 直接返回。
   const key = e.key.toLowerCase()
   if (key === 'r') { applySelectionLines(); e.preventDefault() }
@@ -714,7 +714,7 @@ onMounted(() => {
   document.addEventListener('mousemove', onMouseMove, { passive: true })
   window.addEventListener('pagehide', _beaconPendingStrokes)
   document.addEventListener('visibilitychange', onVisibilityHidden)
-  // 注册红线删除回调：悬停命中红线时返回 true 表示本轮 Delete 已消费
+  // 注册红线删除回调：悬停命中红线时返回 true 表示本轮 q 键已消费
   if (deleteArbiter) {
     deleteArbiter.redline = () => {
       if (!props.drawMode || !hoveredGroupId.value) return false

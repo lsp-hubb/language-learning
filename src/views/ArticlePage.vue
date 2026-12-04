@@ -142,7 +142,7 @@ const {
 } = useAnnotations(route, wordResult, closeWordCard, onTextSelection)
 const { drawMode, drawColor } = useRedLine()
 
-// ===== 统一删除仲裁：Delete / Backspace 按 红线 → 高亮 → 下划线 逐个删除 =====
+// ===== 统一删除仲裁：q 键按 红线 → 高亮 → 下划线 逐个删除 =====
 // 红线的 hoveredGroupId 位于 RedLineOverlay 内部，经 inject 注册删除回调；
 // 批注由本页按类型优先级选取（高亮优先于下划线），与 AnnotationCard 的卡片显示解耦。
 const deleteArbiter = { redline: null }
@@ -608,8 +608,9 @@ function onAnnotShortcut(e) {
   }
   const tag = document.activeElement?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
-  // Delete / Backspace：统一删除仲裁，按 红线 → 高亮 → 下划线 每次删一个
-  if (e.key === 'Delete' || e.key === 'Backspace') {
+  // q 键：统一删除仲裁，按 红线 → 高亮 → 下划线 每次删一个
+  const isDeleteKey = !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q')
+  if (isDeleteKey) {
     e.preventDefault()
     if (deleteArbiter.redline?.()) return
     if (deleteNextAnnotation()) return
