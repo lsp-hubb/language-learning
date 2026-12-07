@@ -14,12 +14,12 @@
 |------|------|
 | 音色 | 默认 Andrew（`en-US-AndrewNeural`，即微软「Microsoft Andrew Online (Natural)」）；可切换 Emma（`en-US-EmmaMultilingualNeural`）、Ryan（`en-GB-RyanNeural`）。在左侧「音频准备情况」面板点选音色行切换（原工具条循环按钮已移除），选择存 localStorage。默认预热 Andrew + 当前音色（上次选的可选音色下次进文章也提前就绪）；其余音色在面板点选后才按需准备整篇，缓存 key 含音色互不串味 |
 | 播放载体 | 服务端合成 mp3 → 前端 blob → `<audio>` 本地播放（不再是浏览器黑盒 TTS） |
-| 朗读入口 | 标题左侧「循环朗读全文」（读到末尾回第 1 段、再点停止）；段首仅保留「段循环」与「逐句循环」两个按钮（原「朗读本段」按钮已移除）；笔记卡片右上角悬停显现「循环播放该句」按钮（复用逐句循环、须能在正文定位到）。四类入口互斥，任一时刻只一处出声 |
+| 朗读入口 | 标题左侧「循环朗读全文」（快捷键 `A`，读到末尾回第 1 段、再点 / 再按 `A` 停止；读到匹配笔记句联动跳卡片）；段首仅保留「段循环」（循环中 `←` / `→` 切段、首尾回绕）与「逐句循环」两个按钮（原「朗读本段」按钮已移除）；笔记卡片右上角悬停显现「循环播放该句」按钮（复用逐句循环、须能在正文定位到）。四类入口互斥，任一时刻只一处出声 |
 | 高亮 | 逐词黄底 `.reading-current`，与音频进度严格同步；覆盖笔记命中蓝底 |
 | 缓存 | 服务端内存 + 服务端磁盘 + 前端 blob 三级；刷新页面 / 重启后端都不丢 |
 | 提速 | 打开文章即后台预热 + 播放时滑动窗口预取 + Python 单进程并发合成 |
 | 单例 | 切段 / 停止 / 切文章 / 卸载自动停止，任一时刻只有一段在播 |
-| 逐句朗读 | 笔记英文行经 `findTextInParagraphs` 定位到正文句子，段首「逐句朗读」按钮优先从**选区起点所在句的句首**开始循环（跨句选区只取首句），无选区则从本段第一句开始；`←` / `→` 跨段切句并立即循环新句，到头 / 尾回绕。句子序列按正文出现顺序（段 → 段内偏移）排，定位不到的笔记行不参与。切到哪句，右侧笔记面板就把对应笔记卡片滚到视图中央并加绿色描边高亮（停止即撤销；同一句循环重播不重复滚动） |
+| 逐句朗读 | 笔记英文行经 `findTextInParagraphs` 定位到正文句子，段首「逐句朗读」按钮优先从**选区起点所在句的句首**开始循环（跨句选区只取首句），无选区则从本段第一句开始；`←` / `→` 跨段切句并立即循环新句，到头 / 尾回绕。句子序列按正文出现顺序（段 → 段内偏移）排，定位不到的笔记行不参与。切到哪句，右侧笔记面板就把对应笔记卡片滚到视图中央并加绿色描边高亮（停止即撤销；同一句循环重播不重复滚动）。悬停笔记卡片按 `Z` 循环该句、按 `C` 从该句句首切入并回卷段首循环整个段落（二者互斥） |
 | 准备情况查看 | 左侧工具条「音频准备情况」按钮打开面板，只读展示三音色的内存 / 磁盘 / 生成中 / 未准备段数与逐段明细，可一键触发当前音色预热 |
 
 ### 与旧实现（Web Speech API）的差别
@@ -34,13 +34,15 @@
 
 | 操作 | 行为 | 入口函数 |
 |------|------|----------|
-| 点标题左侧「循环朗读全文」按钮 | 从第 1 段连续循环朗读，读到末尾自动回到第 1 段；再点停止。朗读中按钮常亮（方块图标）。与段 / 句 / 卡片循环互斥 | `onReadFull()` / `readFullFrom()` / `stopReading()` |
+| 点标题左侧「循环朗读全文」按钮 / 按 `A` | 从第 1 段连续循环朗读，读到末尾自动回到第 1 段；再点 / 再按 `A` 停止。朗读中按钮常亮（方块图标）。与段 / 句 / 卡片循环互斥。**读到落在某条笔记句内的词时联动跳到对应笔记卡片**（与段循环共用 `syncNoteCardByReadingWord`，无匹配则继续读、不影响播放） | `onReadFull()` / `readFullFrom()` / `stopReading()` |
 | 点段首循环按钮 | **先选中文字再点**：循环选中内容；**未选中直接点**：循环整段。两者都跟随词级高亮 / 滚动；读到匹配笔记句时按与逐句朗读相同的 `sentenceState.noteIndex` 联动跳到对应卡片，无匹配则不跳、保持笔记面板现状；无新选区时再点同一按钮 = 停止。段首原「朗读本段」按钮已移除，只读一段请用段循环 | `onLoopParagraph(i)` → `captureLoopSelection(i)` → `playLoop(i)` |
+| 段循环中按 `←` / `→` | 上一段 / 下一段，**首尾回绕**（第 1 段按 `←` 到最后一段，最后一段按 `→` 回到第 1 段），跳过空段；切完立即循环新段整段（不继承原选区子段）。输入框内不拦截 | `onReadingKeydown()` → `switchLoopParagraph(delta)` → `playLoop(idx)` |
 | 点段首「逐句朗读本段」按钮（循环按钮下方） | 有选中内容时从**选区起点所在句的句首**开始循环（跨句只取首句，落在本段句子间隙则取后面最近一句）；无选区时从本段第一句（笔记英文行定位到正文的句子）开始**循环朗读当前句**；再点当前句所在段的按钮 = 停止。本段无可朗读句子时提示「本段没有可朗读的笔记句子」 | `onSentenceLoop(i)` → `playSentence(idx)` |
 | 悬停某段按 `C` | 等价点该段「段循环」按钮：该段有选中内容则循环选中内容、否则循环整段；再按停止。要求无修饰键、焦点不在输入框内；目标段由 `hoveredPara` 决定 | `onReadingKeydown()` → `onLoopParagraph(hoveredPara)` |
 | 悬停某段按 `Z` | 等价点该段「逐句朗读」按钮：有选中内容从选中句句首开始，否则从本段第一句开始循环；再按停止。守卫同上 | `onReadingKeydown()` → `onSentenceLoop(hoveredPara)` |
 | 悬停笔记卡片点右上角「循环播放该句」按钮 | 复用正文逐句循环：把该卡片英文行定位到正文后循环朗读该句；再点当前卡片 = 停止，点别的卡片 = 切换目标。**该句在正文定位不到时提示、不播放**。与正文朗读（全文 / 段循环 / 逐句）互斥，启动时先停正文；按钮循环播放时常亮 | `NotePanel.toggleCardLoop(i)` → `sentenceState.cardLoopNoteIndex/nonce` → `ArticleReader` watch → `playSentence(idx)` |
 | 悬停笔记卡片按 `Z` | 等价点该卡片「循环播放该句」按钮：循环朗读该句对应的正文句，再按停止；该句在正文定位不到则不播。目标卡片由 `hoveredCardIndex` 决定，输入框内不拦截；与正文段落悬停的 `Z` 天然互斥 | `NotePanel._noteAnnotKeyHandler` → `toggleCardLoop(hoveredCardIndex)` |
+| 悬停笔记卡片按 `C` | 从该卡片英文行对应的正文句**句首**切入朗读**整个段落**，读到段尾后**回到所在段段首**循环重播（首遍从句首起，后续回卷均从段首起），再按停止；读到后续笔记句时联动高亮对应卡片。该句定位不到正文则提示、不播。目标卡片由 `hoveredCardIndex` 决定，输入框内不拦截；与正文段落悬停的 `C`（整段循环）互斥，二者不会同时触发 | `NotePanel._noteAnnotKeyHandler` → `toggleCardParaLoop(hoveredCardIndex)` → `sentenceState.cardParaLoopNonce` → `ArticleReader` watch |
 | 重点集中视图按 `↑` / `↓` | 在左侧重点词汇列表逐项切换选中，右侧边栏笔记卡片同步切换并滚入视野；到头 / 尾停住，输入框内不拦截 | `NotePanel._noteAnnotKeyHandler` → `moveMarkedSelection(delta)` |
 | 重点集中视图按 `Z` / 点侧栏卡片朗读按钮 | 循环朗读右侧边栏当前笔记对应的正文句，再按停止；定位不到正文则提示。侧栏只读、除朗读按钮外无其它交互入口 | `NotePanel._noteAnnotKeyHandler` → `toggleCardLoop(activeNoteIndex)` |
 | 逐句朗读中按 `→` / `←` | 下一句 / 上一句，**可跨段**：在当前全局句子序列里移动，到头 / 尾回绕；切完立即循环朗读新句；定位不到正文的笔记行自动跳过。输入框 / textarea / contenteditable 内不拦截 | `onReadingKeydown()` → `switchSentence(delta)` |
@@ -88,7 +90,7 @@ flowchart LR
 2. `useReadAloud.prepare()` 先查前端 blob 缓存；未命中则 `POST /api/tts/read`。
 3. 后端 `getReadTts()` 依次查内存 → 磁盘；都未命中则 `spawn` Python 合成，写回内存 + 磁盘。
 4. 前端 `decodePayload()` 把 base64 音频转 blob/objectURL，词边界经 `locateTtsWords` 定位到段全文坐标，组成 `{url, timedWords}` 写入前端缓存。
-5. `useReadAloud.play()` 用 `<audio>` 播放，`requestAnimationFrame` 按 `currentTime` 找到当前词触发 `onWord`，`ArticleReader` 写 `readingRange` 高亮并滚动。
+5. `useReadAloud.play()` 用 `<audio>` 播放，`requestAnimationFrame` 按 `currentTime` 找到当前词触发 `onWord`，`ArticleReader` 写 `readingRange` 高亮并滚动；全文朗读与段循环都在 `speakParagraph` 的 `onWordExtra` 里挂 `syncNoteCardByReadingWord(i, w)`，读到落在某条笔记句内的词才写 `sentenceState.noteIndex` 联动笔记卡片，没匹配就保持现状、继续读。
 
 **逐句朗读的数据链路**（句子来源 → 正文坐标 → 循环播放）：
 
@@ -99,6 +101,7 @@ flowchart LR
 5. 复用现有单例与竞态机制：切段 / 全文 / 段循环 / 切文章 / 卸载都经 `stopReading()`，清 `sentenceIdx` 与高亮；逐句与段循环、全文朗读互斥。
 6. **回跳笔记面板**：`playSentence(idx)` 在首次启动 / 切句（即 `sentenceIdx !== idx`）时把 `sentenceList[idx].noteIdx` 写入 App 共享的 `sentenceState.noteIndex`；同一句的 `onDone` 循环重播不再写，避免打断用户在笔记面板里的手动滚动。NotePanel watch 该值后调 `scrollCardToCenter(idx)`，把 `#note-N` 卡片瞬时滚到滚动区中央，并给卡片加 `.note-sentence-current`（绿色描边 + 浅底，与搜索命中的蓝底区分）；`stopReading()` 把下标置 -1 撤销高亮，面板隐藏期间切句则在 `visible` 重新为 true 时再补定位一次。
 7. **笔记卡片「循环播放该句」**：悬停笔记卡片显示右上角循环按钮（`NotePanel.toggleCardLoop(i)`），写 `sentenceState.cardLoopNoteIndex = i` 并自增 `cardLoopNonce`；ArticleReader watch nonce，在 `sentenceList` 中找 `noteIdx === i` 且 `para >= 0` 的句子，先 `stopReading()`（互斥：清段 / 全文 / 逐句、并清 `cardLoopNoteIndex`，watch 里随后恢复目标下标作按钮高亮态），再 `playSentence(idx)` 循环该句。再点当前卡片把 index 置 -1 发请求 → `stopReading()` 停止；定位不到正文的句子提示「该笔记句子在正文中未找到对应位置，无法循环朗读」。正文朗读启动（全文 / 段循环 / 逐句按钮 / 切句）经 `stopReading()` 一并清 `cardLoopNoteIndex`，卡片按钮熄灭。
+8. **悬停笔记卡片按 `C`（从当前句循环该段）**：`NotePanel.toggleCardParaLoop(i)` 写 `sentenceState.cardParaLoopNoteIndex = i` 并自增 `cardParaLoopNonce`（独立于句循环的 nonce）；ArticleReader watch nonce，同样在 `sentenceList` 中找 `noteIdx === i` 且 `para >= 0` 的句子，`stopReading()` 互斥后恢复目标下标并调 `playParagraphFromSentence(idx)`。该函数首遍用 `speakParagraph(s.para, s.start, onDone)` **不设 end**，从句首 seek 切入一直读到段尾；`onDone` 回卷时以 `fromParaStart=true` **回到所在段段首**（offset 0）重播整段，之后每遍都从段首起（复用整段音频缓存、不另合成）。读到落在别的笔记句的词时经 `onWordExtra → syncNoteCardByReadingWord` 联动高亮对应卡片。与 `Z` 句循环互斥：`stopReading()` 同时清两个 cardLoop 下标；再按 `C`（或点正文朗读 / 切段等）即停止。
 
 ---
 
@@ -299,7 +302,7 @@ Python 合成时用 `edge_tts.Communicate(text, voice, rate, boundary='WordBound
 | `src/api/index.js` | `fetchReadTtsStatus()` → `POST /api/tts/read/status`（只读查询） |
 | `src/views/ArticlePage.vue` | `saveEdit()` 成功后对比段落快照，变化时置 `audioForceTick = 1` 触发朗读音频重新预热（只下载新文本 / 失败段）；注册 `annotationBridge`（含 `findTextInParagraphs`）供逐句定位 |
 | `src/components/NotePanel.vue` | 解析笔记，`watch(notes)` 把 `{text,noteIndex}[]` 写入 `noteSentences` 供正文逐句朗读；watch `sentenceState.noteIndex` 把当前句对应笔记卡片滚到视图中央并加绿色高亮 |
-| `src/App.vue` | provide `noteSentences`（笔记英文行 + 原卡片下标）与 `annotationBridge`，并以 reactive `sentenceState.noteIndex` 共享逐句朗读当前卡片下标，供 NotePanel / ArticleReader 双向联动 |
+| `src/App.vue` | provide `noteSentences`（笔记英文行 + 原卡片下标）与 `annotationBridge`，并以 reactive `sentenceState.noteIndex` 共享逐句朗读当前卡片下标，供 NotePanel / ArticleReader 双向联动；`sentenceState` 另含 `cardLoopNoteIndex/nonce`（卡片 Z 句循环）与 `cardParaLoopNoteIndex/nonce`（卡片 C 从句循环整段）两组请求信号 |
 | `src/composables/useReadAloud.js` | 三种音色 `READ_VOICES` / `currentVoice` / `setVoice` + 前端播放封装 `prepare` / `prefetch`（force 仅底层保留）/ `play` / `getPlaybackState` / `switchPayload`（下一个词边界换音色，保留回调）/ `stop` / `togglePause` + `clearReadCache` + blob 缓存（key 含音色）+ 进度驱动 |
 | `src/utils/selectionText.js` | `buildWordRanges`（选区起点对齐）、`locateTtsWords`（词定位）、`applyReadingHighlight`（高亮投影）、`scrollToReaderHit`（命中滚动） |
 | `server/index.js` | `/api/tts/read` 与 `/api/tts/read/batch`、三级缓存、请求去重、spawn 调度 |

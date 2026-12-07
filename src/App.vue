@@ -74,11 +74,15 @@ provide('noteSentences', noteSentences)
 // cardLoopNoteIndex / cardLoopNonce：笔记卡片「循环播放该句」按钮的请求信号——
 // NotePanel 写入目标卡片下标并自增 nonce，ArticleReader watch nonce 后在正文句子序列里
 // 找对应 noteIdx 的句子循环播放；与正文朗读互斥（同一时刻只一处出声）。
+// cardParaLoopNoteIndex / cardParaLoopNonce：笔记卡片「从当前句循环该段」快捷键 C 的请求信号，
+// 同上由 ArticleReader watch 后从该句起点循环整段；两套 nonce 各自独立，启动对方时互相熄灭。
 // 用 reactive 对象而非 ref：NotePanel 是 Options API，避免 inject ref 解包歧义。
 const sentenceState = reactive({
   noteIndex: -1,
   cardLoopNoteIndex: -1,
   cardLoopNonce: 0,
+  cardParaLoopNoteIndex: -1,
+  cardParaLoopNonce: 0,
 })
 provide('sentenceState', sentenceState)
 

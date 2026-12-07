@@ -416,7 +416,13 @@ export default {
     // ArticleReader 切句 / 停止时写入，这里滚动定位并高亮当前卡片。
     sentenceState: {
       from: 'sentenceState',
-      default: () => ({ noteIndex: -1, cardLoopNoteIndex: -1, cardLoopNonce: 0 }),
+      default: () => ({
+        noteIndex: -1,
+        cardLoopNoteIndex: -1,
+        cardLoopNonce: 0,
+        cardParaLoopNoteIndex: -1,
+        cardParaLoopNonce: 0,
+      }),
     },
   },
   props: {
@@ -462,7 +468,7 @@ export default {
       pendingAnnotateText: '', // 右击弹出工具栏时记录的待标注文本
       favoriteList: [], // 已收藏的笔记卡片内容拷贝（{english, chinese, vocabItems} 数组，服务端持久化）
       favEditIndex: -1, // 收藏集中视图中处于「编辑」态（显出删除按钮）的卡片下标，-1 表示无
-      hoveredCardIndex: -1, // 当前鼠标悬停的笔记卡片下标（供 Z 快捷键逐句循环该句，-1 表示无）
+      hoveredCardIndex: -1, // 当前鼠标悬停的笔记卡片下标（供 Z 逐句循环该句 / C 从句循环该段，-1 表示无）
     }
   },
   computed: {
@@ -625,6 +631,22 @@ export default {
         e.preventDefault()
         e.stopPropagation()
         this.toggleCardLoop(this.hoveredCardIndex)
+        return
+      }
+      // C：① 重点视图侧栏当前卡片 → 从当前句循环该段；② 普通笔记列表 → 悬停卡片对应句起循环整段。
+      // 与 Z 一样再按停止；与正文悬停段落的 C 互斥（hoveredCardIndex 与 hoveredPara 不会同时有效）。
+      if (k === 'c') {
+        if (inMarkedView) {
+          if (this.activeNoteIndex < 0) return
+          e.preventDefault()
+          e.stopPropagation()
+          this.toggleCardParaLoop(this.activeNoteIndex)
+          return
+        }
+        if (this.hoveredCardIndex < 0) return
+        e.preventDefault()
+        e.stopPropagation()
+        this.toggleCardParaLoop(this.hoveredCardIndex)
         return
       }
       if (k !== 'e' && k !== 'w') return
@@ -1869,6 +1891,13 @@ export default {
       if (!this.sentenceState) return
       this.sentenceState.cardLoopNoteIndex = this.sentenceState.cardLoopNoteIndex === i ? -1 : i
       this.sentenceState.cardLoopNonce = (this.sentenceState.cardLoopNonce || 0) + 1
+    },
+    // 从当前句循环该段（快捷键 C）：与该卡片的句循环各自独立发请求，ArticleReader 侧统一互斥。
+    toggleCardParaLoop(i) {
+      if (!this.sentenceState) return
+      const cur = this.sentenceState.cardParaLoopNoteIndex
+      this.sentenceState.cardParaLoopNoteIndex = cur === i ? -1 : i
+      this.sentenceState.cardParaLoopNonce = (this.sentenceState.cardParaLoopNonce || 0) + 1
     },
     // 英文行左键松手：保留原有反向联动，并与正文一致地触发查词
     onEnglishMouseUp(e) {

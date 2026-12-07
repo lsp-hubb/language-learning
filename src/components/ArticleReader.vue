@@ -170,6 +170,8 @@ const sentenceState = inject('sentenceState', {
   noteIndex: -1,
   cardLoopNoteIndex: -1,
   cardLoopNonce: 0,
+  cardParaLoopNoteIndex: -1,
+  cardParaLoopNonce: 0,
 })
 
 // 数据驱动正文高亮：按关键词把每个段落片段切成 parts（命中 part 带全局 hitIdx），
@@ -235,6 +237,9 @@ const sentenceList = computed(() => {
 // 当前逐句模式下的句子下标（-1 为未在逐句朗读）。复用 readingPara/readingRange 做高亮，
 // 句子区间用 loopSelRange 承载，供 speakParagraph 的子段播放路径使用。
 const sentenceIdx = ref(-1)
+// 「从当前句循环该段」当前句下标（-1 为未在从句循环整段），与 sentenceIdx 同属段内播放但范围不同：
+// 从句循环从该句起点一直读到段尾再回卷，逐句循环只读该句区间。同一时刻二者互斥。
+const paraLoopFromIdx = ref(-1)
 // 当前在播段落的上下文：音色切换时据此重新取同段音频，在下一个词边界续播。
 // 每次 speakParagraph / stopReading 都会重置，过期回调不得再切音源。
 let activePlayback = null
@@ -254,8 +259,10 @@ function stopReading() {
   loopPara.value = -1
   loopSelRange = null
   sentenceIdx.value = -1
+  paraLoopFromIdx.value = -1
   sentenceState.noteIndex = -1 // 停止朗读：撤销笔记卡片的高亮定位
   sentenceState.cardLoopNoteIndex = -1 // 互斥：停止正文朗读时熄灭卡片循环按钮
+  sentenceState.cardParaLoopNoteIndex = -1 // 互斥：熄灭卡片「从句循环该段」状态
   clearReading()
 }
 
@@ -634,7 +641,12 @@ function readFullFrom(i, start = 0, auto = false) {
   }
   // 播放当前段的同时，并发预取后续窗口内的段（提前量，切段时零等待）
   prefetchAhead(i)
-  speakParagraph(i, start, () => readFullFrom(i + 1, 0, true), { preserveSelection: auto })
+  // 与段循环共用同一套笔记联动：读到落在某条笔记句内的词就跳到对应卡片，
+  // 没匹配则保持现状、继续往下读（syncNoteCardByReadingWord 内部找不到 hit 即返回）。
+  speakParagraph(i, start, () => readFullFrom(i + 1, 0, true), {
+    preserveSelection: auto,
+    onWordExtra: (w) => syncNoteCardByReadingWord(i, w),
+  })
 }
 
 // 单段朗读按钮：再点当前段 = 停止；选区起点仅在同段时生效、消费后清空。
@@ -777,6 +789,30 @@ function onSentenceLoop(i) {
   playSentence(first)
 }
 
+// 从当前句起点朗读其所在整段：首遍 seek 到当前句句首切入，读到段尾后回到所在段段首
+// 循环整段（后续每遍都从段首起）。音频始终复用整段缓存、不设 end，靠完整段回调续播；
+// 与逐句循环（只读该句区间）不同，读到后面落在别的笔记句时同样联动高亮对应卡片。
+function playParagraphFromSentence(idx, fromParaStart = false) {
+  const s = sentenceList.value[idx]
+  if (!s || s.para < 0 || s.end <= s.start) return
+  // 启动 / 换目标时定位到对应笔记卡片；同一段循环的重播不重复滚动
+  if (paraLoopFromIdx.value !== idx) sentenceState.noteIndex = s.noteIdx
+  paraLoopFromIdx.value = idx
+  const onDone = (err) => {
+    if (paraLoopFromIdx.value !== idx) return
+    if (err) {
+      stopReading()
+      return
+    }
+    // 回卷到所在段段首（offset 0）重播整段，而非回到当前句句首
+    playParagraphFromSentence(idx, true)
+  }
+  speakParagraph(s.para, fromParaStart ? 0 : s.start, onDone, {
+    preserveSelection: true,
+    onWordExtra: (w) => syncNoteCardByReadingWord(s.para, w),
+  })
+}
+
 // 左右方向键切句：在当前全局句子序列里跨段移动，到头/到尾循环回绕；
 // 切完立即循环朗读新句（stopReading 清掉旧状态与在途合成，再启动新句）。
 function switchSentence(delta) {
@@ -794,6 +830,27 @@ function switchSentence(delta) {
   if (list[next].para < 0) return
   stopReading()
   playSentence(next)
+}
+
+// 段循环模式下 ← / → 切段：在正文段落序列里前后移动，首段的上一段接末段、末段的下一段接首段；
+// 跳过空段（无音频），切完立即循环新段。stopReading 清掉旧状态与在途合成，再启动新段。
+function switchLoopParagraph(delta) {
+  const total = props.paragraphSegments.length
+  if (total <= 0) return
+  let next = loopPara.value + delta
+  // 回绕后跳过空段（最多找一圈）
+  for (let n = 0; n < total && !paraSpeechInfo((next % total + total) % total); n++) {
+    next = (next + delta + total) % total
+  }
+  const idx = (next % total + total) % total
+  if (!paraSpeechInfo(idx)) return
+  stopReading()
+  loopPara.value = idx
+  loopSelRange = null // 切段不继承上一段的选区子段
+  readingAll.value = false
+  readStart.value = null
+  window.getSelection()?.removeAllRanges()
+  playLoop(idx)
 }
 
 // 卡片「循环播放该句」请求：NotePanel 写 cardLoopNoteIndex + 自增 cardLoopNonce。
@@ -820,21 +877,59 @@ watch(
   },
 )
 
+// 卡片「从当前句循环该段」请求（快捷键 C）：NotePanel 写 cardParaLoopNoteIndex + nonce。
+// 定位到正文句子后先停掉其它朗读，再从该句起点循环整段到段尾；再按 C = 停止。
+watch(
+  () => sentenceState.cardParaLoopNonce,
+  (nonce) => {
+    if (!nonce) return
+    const target = sentenceState.cardParaLoopNoteIndex
+    if (target < 0) {
+      stopReading()
+      return
+    }
+    const idx = sentenceList.value.findIndex((s) => s.noteIdx === target && s.para >= 0)
+    if (idx < 0) {
+      sentenceState.cardParaLoopNoteIndex = -1
+      notifyInfo('该笔记句子在正文中未找到对应位置，无法从该句循环朗读本段')
+      return
+    }
+    stopReading() // 互斥：停段循环 / 全文 / 逐句 / 卡片句循环
+    sentenceState.cardParaLoopNoteIndex = target // stopReading 清了它，这里恢复请求态
+    playParagraphFromSentence(idx)
+  },
+)
+
 // 阅读区快捷键：
+// - A：启动 / 停止循环朗读全文（等价标题左侧按钮），未朗读时也能启动
 // - 悬停某段时按 C：启动该段循环朗读（有选中内容则循环选中内容，否则循环整段），再按停止
 // - 悬停某段时按 Z：启动该段逐句朗读，再按停止
-// - 朗读中空格：暂停 / 继续；逐句模式 ← / →：切句
+// - 朗读中空格：暂停 / 继续；逐句模式 ← / →：切句；段循环模式 ← / →：切段（首尾回绕）
 // 均要求无修饰键、焦点不在输入框内。
 function onReadingKeydown(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return
   const t = e.target
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
 
+  // A：启动 / 停止循环朗读全文。放在 readingPara 守卫之前，未开始朗读时也能启动。
+  if (e.code === 'KeyA' || e.key === 'a' || e.key === 'A') {
+    e.preventDefault()
+    onReadFull()
+    return
+  }
+
   // 悬停段落的段落级快捷键（C / Z）：与段首「循环」「逐句」按钮等价
   if (hoveredPara.value >= 0 && (e.code === 'KeyC' || e.key === 'c' || e.key === 'C' || e.code === 'KeyZ' || e.key === 'z' || e.key === 'Z')) {
     e.preventDefault()
     if (e.code === 'KeyC' || e.key === 'c' || e.key === 'C') onLoopParagraph(hoveredPara.value)
     else onSentenceLoop(hoveredPara.value)
+    return
+  }
+
+  // 段循环模式：← 上一段 / → 下一段。放在 readingPara 守卫之前，刚切段尚未出词时也能继续切。
+  if (loopPara.value >= 0 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault()
+    switchLoopParagraph(e.key === 'ArrowRight' ? 1 : -1)
     return
   }
 
@@ -1070,7 +1165,7 @@ function onWheel() {
         <button
           class="para-read-btn title-read-btn"
           :class="{ 'is-reading': readingAll }"
-          :title="readingAll ? '停止循环朗读全文' : '循环朗读全文'"
+          :title="readingAll ? '停止循环朗读全文（快捷键 A）' : '循环朗读全文（快捷键 A）'"
           @click.stop="onReadFull"
         >
           <svg v-if="readingAll" viewBox="0 0 1024 1024" width="16" height="16" fill="currentColor">
@@ -1100,7 +1195,7 @@ function onWheel() {
           <button
             class="para-loop-btn"
             :class="{ 'is-looping': loopPara === i }"
-            :title="loopPara === i ? '停止循环播放（有选中内容时点击则改为循环选中内容；快捷键 C）' : '循环播放本段（先选中文字则循环选中内容；悬停本段按 C）'"
+            :title="loopPara === i ? '停止循环播放（有选中内容时点击则改为循环选中内容；快捷键 C；← 上一段 / → 下一段，首尾回绕）' : '循环播放本段（先选中文字则循环选中内容；悬停本段按 C；循环中 ← 上一段 / → 下一段）'"
             @mousedown.prevent.stop="() => {}"
             @click.stop="onLoopParagraph(i)"
           >
