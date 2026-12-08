@@ -69,6 +69,11 @@ provide('annotationBridge', annotationBridge)
 const noteSentences = ref([])
 provide('noteSentences', noteSentences)
 
+// 笔记卡片收藏的英文句（供正文加粗）：NotePanel 收藏变化时写入，ArticleReader inject 后
+// 用 annotationBridge.findTextInParagraphs 定位到正文。用 reactive 对象便于 Options API 写入。
+const favoriteState = reactive({ englishList: [] })
+provide('favoriteState', favoriteState)
+
 // 逐句朗读当前句对应的笔记卡片下标（-1 表示未在逐句朗读 / 已停止）。
 // ArticleReader 启动 / 切句 / 停止时写入，NotePanel watch 后滚动定位并高亮对应卡片。
 // cardLoopNoteIndex / cardLoopNonce：笔记卡片「循环播放该句」按钮的请求信号——

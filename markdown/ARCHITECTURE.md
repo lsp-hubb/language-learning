@@ -16,7 +16,7 @@
 8. **收藏文章** — 文章卡片右上角 SVG 书签图标，切换收藏状态，数据持久化
 9. **右侧面板（AI / 笔记）** — 右侧悬浮面板（46vw），通过工具栏开关互斥切换显示内容（面板内无标签栏）：
    - **AI**（`panelMode === 'link'`）：仅元宝 / 豆包两个内嵌 iframe，切换只显隐不重建；已移除千问 / DeepSeek 及对应的外部打开入口与占位分支。当前站点记忆在 `localStorage.sidePanelState`（旧值自动回退元宝）
-   - **笔记**（`panelMode === 'note'`，`NotePanel.vue`）：粘贴结构化笔记（兼容「编号. 英文 / 中文 /（词汇）」与无编号的「英文行 + 中文行」空行分隔对照两种格式），自动解析为「英文 / 中文 / 词汇」卡片；支持追加 / 修改全文、导航栏快速跳转、**单击词汇项切换重点**（变艳红 `#ff1f1f` + 加粗，词汇项统一 `user-select: none` 避免误选文本；导出 PDF 时对应词组同步标红）、**右键单击复制词汇内容**、**卡片收藏** —— **英文区右键**进入「修改」（单卡片重新录入，沿用原有卡片级右键逻辑）；**中文区右键**切换该卡片「收藏」（`.fav-star` 星标显示在卡片左上角，点击星标亦可取消），收藏的是**卡片内容的拷贝**（存 `{english, chinese, vocabItems}`，与卡片在列表中的顺序/索引无关，编辑重排后星标仍正确），按 `articleId` 持久化到服务端 `articles.note_favorites`（MEDIUMTEXT/JSON 数组，经 `GET/PUT /api/articles/:id/note-favorites` 读写，不改动 `notes` 结构与解析逻辑）、**重点标记持久化在数据库 `articles.marks`**（TEXT/JSON，键 `noteIndex__词汇`；经 `GET /api/articles/:id/marks` 读取、`PUT /api/articles/:id/marks` 覆盖写入）、**集中卡片** — 顶部「收藏」按钮（`toggleMarkedPanel`，warning 实心背景、与「修改」同款，文案 = 收藏数量；点击打开时恢复上次退出前的视图，首次为三栏批注集中）以**弹出式全屏卡片**呈现（`.marked-panel`：`position: fixed; left/top: 0`、宽 `100vw`、高 `100vh` 顶满整个网页，内部滚动），头部「批注 N / 重点 N / 句子 N」三个按钮经 `switchMarkedView` 切换视图（三个视图都用 `v-show` 保留 DOM，切换不丢滚动位置与选中态；三按钮统一样式，激活态均用 `primary`，标题固定宽度避免切换时按钮横向跳动）；**收藏集中视图**（`markedView === 'favorites'`）列出 `favoriteList` 中的内容拷贝（英文 / 中文 / Vocabulary，只读），每张卡片可点 `✕` 取消收藏（调 `removeFavorite` 回写服务端）；每次由顶部按钮打开都把 `markedView` 重置为默认视图。**默认视图：三栏批注集中**（`markedView === 'annotations'`）：`annotationItems` 直接取批注桥的同一份 `annotations`（按 `paragraphIndex → startOffset → createdAt` 排序、`articleId` 兜底过滤），`annotationColumns` 以 `Math.ceil(n / 3)` 按列优先切成三列，按正文顺序「从上到下、从左到右」铺开；每格 `.annot-cell` **只显示被标注的原文** `a.text`，用 `annotClasses / annotStyle` 保留黄色高亮 / 红色下划线。**只读**（标题带「只读」标签）：悬停整行经 `onAnnotCellEnter` 立即在该行下方弹出 `AnnotationCard` 的 `readonly` 模式，仅查看 `note`，禁止点击编辑与 Delete 删除；不走批注桥的 `onAnnotMouseEnter/Leave`（那条链路弹出的是可编辑卡片），故不会回写数据。移出 150ms 收起、鼠标可移入卡片滚动查看，关闭按钮 / Esc（`closeMarkedPanel`）/ 切换视图 / 切换文章都会调 `hideAnnotTip()` 收起。**单单词自动发音**：`onAnnotCellEnter` 用与正文 `onAnnotMouseEnter` 相同的规则（`speakableAnnotWord` 去首尾标点，仅单个英文单词、可带连字符、≤30 字符）延迟 200ms 后经 `useWordTts` 预下载英/美音并自动播英式发音；快速划过时旧请求由 `_annotSpeechSeq` 序号守卫拦截，移出 / 关闭卡片清定时器，组件卸载时 composable 回收 Blob URL。**原重点集中视图**（`markedView === 'vocab'`，切换按钮进入）内容由计算属性 `markedItems` 按笔记顺序汇总 `marked` 中为 true 的项，每项带所属笔记编号（灰色徽章，纯数字）；**只读**：不能在此取消重点（重点的增删仍在原笔记卡片中单击词汇进行）；条目允许选中复制文本；无重点时显示空提示。**右侧边栏**（`.marked-sidebar`，与左侧列表各 `flex: 1 1 0` 平分宽度、独立滚动）直接渲染 `activeNote` 对应的**原笔记卡片**（与笔记列表同结构 `.note-card`：英文 + 中文 + Vocabulary 列表，无编号徽章 / 副标题头部，重点项 `vocab-marked` 红色加粗），只读；`toggleMarkedPanel` 打开时若未选笔记默认显示第一张含重点的卡片，单击左侧重点项经 `selectNote` 在右侧边栏显示其所属笔记卡片并高亮该项（`is-active`）；无重点时不渲染
+   - **笔记**（`panelMode === 'note'`，`NotePanel.vue`）：粘贴结构化笔记（兼容「编号. 英文 / 中文 /（词汇）」与无编号的「英文行 + 中文行」空行分隔对照两种格式），自动解析为「英文 / 中文 / 词汇」卡片；支持追加 / 修改全文、导航栏快速跳转、**单击词汇项切换重点**（变艳红 `#ff1f1f` + 加粗，词汇项统一 `user-select: none` 避免误选文本；导出 PDF 时对应词组同步标红）、**右键单击复制词汇内容**、**卡片收藏** —— **英文区右键**进入「修改」（单卡片重新录入，沿用原有卡片级右键逻辑；英文行右键只扩展选区并弹批注栏，不再走左键的正文反向选中，避免正文 `<mark>` 重建扰动红线 / 批注锚点；正文全局 `mouseup` 同样忽略右键；编辑态在 textarea 下方仍保留词汇列表且重点词原样红色加粗，前导点变「×」，点整行删除单项并同步 `editText`，取消恢复、保存才落库）；**中文区右键**切换该卡片「收藏」（`.fav-star` 星标显示在卡片左上角，点击星标亦可取消；右键只处理收藏，不触发正文反向选中，切换后清除残留文本选区，避免批注 / 高亮看起来偏移），收藏的是**卡片内容的拷贝**（存 `{english, chinese, vocabItems}`，与卡片在列表中的顺序/索引无关，编辑重排后星标仍正确），按 `articleId` 持久化到服务端 `articles.note_favorites`（MEDIUMTEXT/JSON 数组，经 `GET/PUT /api/articles/:id/note-favorites` 读写，不改动 `notes` 结构与解析逻辑）、**重点标记持久化在数据库 `articles.marks`**（TEXT/JSON，键 `noteIndex__词汇`；经 `GET /api/articles/:id/marks` 读取、`PUT /api/articles/:id/marks` 覆盖写入）、**集中卡片** — 顶部「收藏」按钮（`toggleMarkedPanel`，warning 实心背景、与「修改」同款，文案 = 收藏数量；点击打开时恢复上次退出前的视图，首次为三栏批注集中）以**弹出式全屏卡片**呈现（`.marked-panel`：`position: fixed; left/top: 0`、宽 `100vw`、高 `100vh` 顶满整个网页，内部滚动），头部「批注 N / 重点 N / 句子 N」三个按钮经 `switchMarkedView` 切换视图（三个视图都用 `v-show` 保留 DOM，切换不丢滚动位置与选中态；三按钮统一样式，激活态均用 `primary`，标题固定宽度避免切换时按钮横向跳动）；**收藏集中视图**（`markedView === 'favorites'`）列出 `favoriteList` 中的内容拷贝（英文 / 中文 / Vocabulary，只读），每张卡片可点 `✕` 取消收藏（调 `removeFavorite` 回写服务端）；每次由顶部按钮打开都把 `markedView` 重置为默认视图。**默认视图：三栏批注集中**（`markedView === 'annotations'`）：`annotationItems` 直接取批注桥的同一份 `annotations`（按 `paragraphIndex → startOffset → createdAt` 排序、`articleId` 兜底过滤），`annotationColumns` 以 `Math.ceil(n / 3)` 按列优先切成三列，按正文顺序「从上到下、从左到右」铺开；每格 `.annot-cell` **只显示被标注的原文** `a.text`，用 `annotClasses / annotStyle` 保留黄色高亮 / 红色下划线。**只读**（标题带「只读」标签）：悬停整行经 `onAnnotCellEnter` 立即在该行下方弹出 `AnnotationCard` 的 `readonly` 模式，仅查看 `note`，禁止点击编辑与 Delete 删除；不走批注桥的 `onAnnotMouseEnter/Leave`（那条链路弹出的是可编辑卡片），故不会回写数据。移出 150ms 收起、鼠标可移入卡片滚动查看，关闭按钮 / Esc（`closeMarkedPanel`）/ 切换视图 / 切换文章都会调 `hideAnnotTip()` 收起。**单单词自动发音**：`onAnnotCellEnter` 用与正文 `onAnnotMouseEnter` 相同的规则（`speakableAnnotWord` 去首尾标点，仅单个英文单词、可带连字符、≤30 字符）延迟 200ms 后经 `useWordTts` 预下载英/美音并自动播英式发音；快速划过时旧请求由 `_annotSpeechSeq` 序号守卫拦截，移出 / 关闭卡片清定时器，组件卸载时 composable 回收 Blob URL。**原重点集中视图**（`markedView === 'vocab'`，切换按钮进入）内容由计算属性 `markedItems` 按笔记顺序汇总 `marked` 中为 true 的项，每项带所属笔记编号（灰色徽章，纯数字）；**只读**：不能在此取消重点（重点的增删仍在原笔记卡片中单击词汇进行）；条目允许选中复制文本；无重点时显示空提示。**右侧边栏**（`.marked-sidebar`，与左侧列表各 `flex: 1 1 0` 平分宽度、独立滚动）直接渲染 `activeNote` 对应的**原笔记卡片**（与笔记列表同结构 `.note-card`：英文 + 中文 + Vocabulary 列表，无编号徽章 / 副标题头部，重点项 `vocab-marked` 红色加粗），只读；`toggleMarkedPanel` 打开时若未选笔记默认显示第一张含重点的卡片，单击左侧重点项经 `selectNote` 在右侧边栏显示其所属笔记卡片并高亮该项（`is-active`）；无重点时不渲染
    - L 键切换 AI 助手面板、k 键切换笔记面板（r 已改为加红线），工具栏「AI」「笔记」按钮等价切换；**默认展开并显示笔记面板**（`showSidePanel = true`、`panelMode = 'note'`，阅读区初始即为 54vw 收缩态）
 10. **局域网共享** — 同一网络下多设备可同时访问，共享文章和批注数据（无验证码）
 11. **阅读计时器** — 工具栏显示，点击循环切换开始 → 暂停 → 归零
@@ -127,7 +127,7 @@ Language-learning/
 │   ├── router/
 │   │   └── index.js                    # Vue Router 路由配置
 │   ├── utils/
-│   │   ├── selectionText.js            # 选中文本补全 + 正文/笔记匹配高亮公共工具
+│   │   ├── selectionText.js            # 选中文本补全 + 正文/笔记匹配高亮 + 收藏句粗体区间投影
 │   │   ├── normalizeQuotes.js          # 弯引号 → 直引号统一清洗
 │   │   ├── noteParse.js                # 笔记生文本解析 + 英文行到正文定位（笔记面板 / 逐句朗读 / 视频字幕共用）
 │   │   ├── subtitleFormats.js          # 字幕 cue → SRT / ASS / LRC / VTT 外挂字幕文本
@@ -140,7 +140,7 @@ Language-learning/
 │   │   ├── useWordLookup.js            # 单词查询 + 文本选择
 │   │   ├── useWordTts.js               # 查词英/美式发音（有道 /api/tts + Blob 缓存）
 │   │   ├── useReadAloud.js             # 逐段朗读（三音色 currentVoice / Edge TTS /api/tts/read + /batch 并发预取 + 音频 blob 缓存 + 进度驱动高亮）
-│   │   ├── useVideoDemo.js             # 全文朗读视频样片原型（复用 TTS 词轴 → Web Audio 拼音轨 → Canvas 双层高亮 → Mediabunny 编码 MP4 + 独立 WebVTT 中文字幕轨）
+│   │   ├── useVideoDemo.js             # 全文朗读视频样片原型（复用 TTS 词轴 → Web Audio 拼音轨 → Canvas 双层高亮 + 收藏句粗体 → Mediabunny 编码 MP4 + 独立 WebVTT 中文字幕轨）
 │   │   ├── useAnnotations.js           # 批注 CRUD + 工具栏/卡片 UI
 │   │   ├── useTimer.js                 # 阅读计时器
 │   │   ├── useRedLine.js                # 标记层状态 / 颜色
@@ -148,14 +148,14 @@ Language-learning/
 │   ├── views/
 │   │   ├── ArticlePage.vue             # 文章阅读/编辑页（编排层：composables + 快捷键 + 面板联动）
 │   │   ├── ReviewPage.vue              # 复习页面（挂载 NotePanel reviewMode：直接展示收藏全屏面板）
-│   │   └── VideoDemoPage.vue           # 全文朗读视频样片原型（选文章/参数、进度、预览下载；纯前端生成）
+│   │   └── VideoDemoPage.vue           # 全文朗读视频样片原型（选文章/参数、进度、预览下载；重点标记传给画面右侧烧录词汇栏；纯前端生成）
 │   └── components/
 │       ├── FileExplorer.vue            # 文件管理器主组件
 │       ├── FolderTree.vue              # 左侧文件夹树
 │       ├── ContentArea.vue             # 主内容区（文件夹+文章网格）
 │       ├── ArticleCard.vue             # 文章卡片（收藏 SVG 书签图标 + 复习 📜 按钮，卡片点击与复习按钮均当前标签打开）+ 右键重命名/移动到文件夹
 │       ├── ArticleToolbar.vue          # 顶部工具栏（返回/编辑/计时器/链接/查词下拉/「导出」下拉：PDF 导出 + 生成视频新标签打开 /video-demo?article=<id>）
-│       ├── ArticleReader.vue           # 文章阅读区（段落/批注标记/画布/左侧工具侧边栏/音频准备查看器开关）
+│       ├── ArticleReader.vue           # 文章阅读区（段落/批注标记/收藏句加粗/画布/左侧工具侧边栏/音频准备查看器开关）
 │       ├── AudioStatusPanel.vue        # 音频准备情况查看器（只读查询三音色缓存就绪状态 + 逐段明细 + 一键预热）
 │       ├── ArticleEditor.vue           # 文章编辑器（标题+正文输入框）
 │       ├── AnnotToolbar.vue            # 浮动批注工具栏（高亮/下划线）
@@ -166,7 +166,7 @@ Language-learning/
 │       ├── WordCard.vue                # 浮动单词查询卡片（选中查词）
 │       ├── ManualWordCard.vue          # 手动查词卡片（Ctrl+Shift+Z，含联想词）
 │       ├── AnnotationCard.vue          # 浮动批注卡片
-│       ├── NotePanel.vue               # 结构化笔记面板（解析生文本 → 英文/中文/词汇卡片）
+│       ├── NotePanel.vue               # 结构化笔记面板（解析生文本 → 英文/中文/词汇卡片；收藏句共享给正文/视频加粗）
 │       ├── BookmarksPanel.vue         # 书签面板（左侧工具栏，同文件夹文章导航）
 │       ├── CodeGate.vue               # 无 UI 的空组件（挂载即 emit verified 放行）
 │       ├── RedLineOverlay.vue              # 红线标记 SVG 覆盖层（选中加线 / 悬停删除）
@@ -790,6 +790,8 @@ ArticleToolbar.vue
 > `GET/PUT /api/articles/:id/notes`、`GET/PUT /api/articles/:id/marks`。
 > PDF 导出按钮同样直接 `fetch` 只读 `GET /api/articles/:id/marks`（`article` 对象不含 `marks`），
 > 保证刚标记完、未刷新页面时也能同步标红，见 [PDF_EXPORT.md](./PDF_EXPORT.md)「重点词汇标红（marks）」。
+
+**收藏句加粗（正文 + 视频）**：收藏卡片的英文行经 `favoriteState`（App 用 `reactive` 提供）共享给 `ArticleReader`，用 `annotationBridge.findTextInParagraphs` 投影成段内字符区间，`applyFavoriteBold` 按区间切 `renderParts` 并加 `favorite` 标志，模板渲染 `.favorite-bold`（`font-weight:700`），可与批注色 / 下划线 / 朗读高亮叠加。字重变化不改变段盒尺寸，`RedLineOverlay` 的 `ResizeObserver` 不会触发，故 `ArticleReader` watch `favoriteState.englishList`，在 `nextTick()` 后调用 `RedLineOverlay.redraw()` 按文本锚点重算红线像素位置，避免收藏切换后红线底纹偏移。视频样片 `VideoDemoPage` 加载时并行 `fetchNoteFavorites`，`useVideoDemo.generate({ favorites })` 用同一 `findTextInParagraphs` 定位后并入 `buildMarkRanges` 的 `favorite` + `bold` 维度，按笔记面板「蓝 Blue」样式画浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`；底色优先级当前词黄底 > 收藏蓝底，字色优先级红粗 > 收藏深蓝 > 当前词深色 > 正文色。Canvas 测量与绘制都按 `bold` 选 700/600 字重，避免粗体实际更宽吃掉后面空格造成词粘连。后端接口不变，新增前端封装 `fetchNoteFavorites` 与 `fetchNoteMarks`；生成结果的 `subtitleCues` 额外携带 `noteIndex`，`buildVocabCues` 据此取同下标笔记卡片的 `vocabRaw` 并按 `\` 切成词汇项，`drawVocabPanel` 每帧把当前句词汇烧录到画面右侧贴满上下右边缘的固定栏：每项为浅蓝边框 + 浅蓝底 + 圆角卡片（无前导点、无标题），卡片左右贴右栏边缘、文字留内边距；单句过多时按 cue 时长自动平滑上滚、下一句回顶；已重点词 `#ff1f1f` 红色加粗、不写回 `marks`；正文宽度同步压缩避免遮挡。
 
 **英文行批注渲染（与正文互为镜像）**：`englishSegments()` 用批注文本在英文行中的命中区间做**边界点切分**，
 每个片段携带**全部覆盖它的批注**（`anns`），从而实现高亮与下划线**在同一处叠加**：

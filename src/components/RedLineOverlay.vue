@@ -746,8 +746,8 @@ function doNew() {
   _redrawAll()
   _commitStrokes() // 清空立即入库（写入空数组）
 }
-// 暴露给 ArticleReader 左侧栏「清空标记」按钮，复用清空逻辑
-defineExpose({ clearCanvas: doNew })
+// 暴露给 ArticleReader：清空标记，以及收藏句加粗等「字重变化但段盒不变」时主动重绘
+defineExpose({ clearCanvas: doNew, redraw: _redrawAll })
 </script>
 
 <template>

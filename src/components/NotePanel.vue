@@ -107,6 +107,20 @@
                 placeholder="整块录入本卡片内容，格式：&#10;1. 英文&#10;中文&#10;（词汇1\词汇2\…）"
                 @keydown.enter="onEditEnterKey"
               ></textarea>
+
+              <!-- 编辑态词汇区：紧贴 textarea 下方；前导点变叉，点整行删除并同步 editText -->
+              <div v-if="editVocabItems.length" class="vocab-section edit-vocab-section">
+                <ul class="vocab-list edit-vocab-list">
+                  <li
+                    v-for="(v, vi) in editVocabItems"
+                    :key="vi"
+                    :class="{ 'vocab-marked': isMarked(i, v) }"
+                    :title="'删除：' + v"
+                    @click.stop="removeEditVocab(vi)"
+                  ><span v-html="highlight(v, i)"></span></li>
+                </ul>
+              </div>
+
               <p class="edit-tip">
                 一次录入一张：第 1 行英文、第 2 行中文、第 3
                 行（词汇1\词汇2）。保存前自动做格式检测，异常不会写入。Enter 保存，Shift+Enter
@@ -425,6 +439,11 @@ export default {
         cardParaLoopNonce: 0,
       }),
     },
+    // 收藏英文句共享给正文加粗（App 用 reactive 对象提供，收藏变化即时同步）
+    favoriteState: {
+      from: 'favoriteState',
+      default: () => ({ englishList: [] }),
+    },
   },
   props: {
     articleId: { type: String, default: '' },
@@ -463,6 +482,7 @@ export default {
       markedPanelVisible: this.reviewMode === true,
       editingIndex: -1, // 当前正在重新录入的卡片索引（-1 表示无）
       editText: '', // 单卡片重新录入时的整块原文草稿（英文 / 中文 / 词汇）
+      editVocabItems: [], // 编辑态单独展示的词汇列表草稿；点项删除并同步 editText，取消即恢复
       // ===== 笔记英文行批注（与正文互为镜像）=====
       noteAnnotToolbarVisible: false,
       noteAnnotToolbarPos: { x: 0, y: 0 },
@@ -552,6 +572,13 @@ export default {
   watch: {
     articleId() {
       this.reloadAll()
+    },
+    // 收藏增删 / 加载完成都即时同步给正文加粗（deep 覆盖 push/splice 与整块替换）
+    favoriteList: {
+      deep: true,
+      handler() {
+        this.syncFavoriteState()
+      },
     },
     // 笔记英文行 → 正文逐句朗读数据源（解析 / 修改 / 追加 / 保存后都自动同步）
     notes: {
@@ -1190,7 +1217,9 @@ export default {
     },
     // 反向联动：在笔记英文/中文区域用鼠标选中文字时，通知 App 在正文高亮命中词并跳转
     // （复用单词边界自动补全逻辑；由 App 更新 readerSearch* 供 ArticleReader 消费）
-    onReverseSelect() {
+    onReverseSelect(e) {
+      // 右键中文区是「收藏」，不应顺带触发反向选中（否则正文高亮 / 跳转会错位）
+      if (e && e.button !== 0) return
       const text = getExpandedSelectionText()
       if (!text) return
       // 新一次反向选中：ArticleReader 会高亮正文并定位到第一个命中，
@@ -1431,6 +1460,13 @@ export default {
       const sig = this.noteSignature(n)
       return this.favoriteList.some((f) => this.noteSignature(f) === sig)
     },
+    // 把收藏的英文句同步给正文：ArticleReader 定位到正文后加粗（reactive 对象直接赋值）
+    syncFavoriteState() {
+      if (!this.favoriteState) return
+      this.favoriteState.englishList = (this.favoriteList || [])
+        .map((f) => f && f.english)
+        .filter((s) => typeof s === 'string' && s.trim())
+    },
     // 从服务端加载当前文章的笔记卡片收藏
     async loadFavorites() {
       if (!this.articleId) {
@@ -1473,8 +1509,34 @@ export default {
       } else {
         this.favoriteList.splice(idx, 1)
       }
-      // 收藏 / 取消收藏只改星标与持久化，不再弹消息
+      // 收藏 / 取消收藏只改星标与持久化，不再弹消息。
+      // 右键收藏时浏览器选区若还留在英文行，选区高亮会和批注黄底叠加、看起来像标记偏移；
+      // 主动清除选区，使收藏前后视觉状态一致（刷新能"修好"正是因为它清掉了选区）。
+      const sel = window.getSelection && window.getSelection()
+      if (sel) sel.removeAllRanges()
       await this.persistFavorites()
+    },
+    // 编辑态：点词汇项任意位置删除单个词；只改草稿，点保存才落库，取消可恢复。
+    removeEditVocab(vi) {
+      if (this.editingIndex < 0 || vi < 0 || vi >= this.editVocabItems.length) return
+      this.editVocabItems.splice(vi, 1)
+      this.rebuildEditVocabLine()
+    },
+    // 把编辑态词汇草稿写回 editText 的词汇行；英文 / 中文行保持用户当前输入不变。
+    rebuildEditVocabLine() {
+      const lines = String(this.editText || '').split('\n')
+      const vocabIdx = lines.findIndex((l, idx) => idx >= 2 && /^[（(]/.test(String(l).trim()))
+      const vocabLine = this.editVocabItems.length
+        ? '（' + this.editVocabItems.join('\\') + '）'
+        : ''
+      if (vocabIdx >= 0) {
+        if (vocabLine) lines[vocabIdx] = vocabLine
+        else lines.splice(vocabIdx, 1)
+      } else if (vocabLine) {
+        while (lines.length < 2) lines.push('')
+        lines.splice(2, 0, vocabLine)
+      }
+      this.editText = lines.join('\n')
     },
     // 进入编辑：把该卡片还原成整块原文（编号. 英文 / 中文 /（词汇））填入编辑区
     startEdit(i) {
@@ -1483,6 +1545,7 @@ export default {
       this.saveError = ''
       this.editingIndex = i
       this.editText = this.serializeNote(n, i)
+      this.editVocabItems = (n.vocabItems || []).slice()
       // 编辑区渲染后自动聚焦，点开即可直接录入
       this.$nextTick(() => {
         const ref = this.$refs.editArea
@@ -1494,6 +1557,7 @@ export default {
     cancelEdit() {
       this.editingIndex = -1
       this.editText = ''
+      this.editVocabItems = []
       this.saveError = ''
     },
     // 单卡片录入区按键：Enter 直接保存，Shift+Enter 仅换行（与顶部输入区 onEnterKey 一致）
@@ -1593,6 +1657,7 @@ export default {
       this.notes = this.parseRaw(this.savedRaw)
       this.editingIndex = -1
       this.editText = ''
+      this.editVocabItems = []
     },
     // 单个笔记对象 → 生文本块（编号取 index+1），与 parseRaw 互逆
     serializeNote(n, index) {
@@ -1877,6 +1942,9 @@ export default {
     },
     // 英文行左键松手：保留原有反向联动，并与正文一致地触发查词
     onEnglishMouseUp(e) {
+      // 右键只由 contextmenu 处理（扩展选区 + 弹批注栏），不能走左键的反向选中链路，
+      // 否则正文 <mark> 重建会切碎文本节点，让红线 / 批注按字符锚点重绘时整体偏移。
+      if (e && e.button !== 0) return
       // 先把视觉选区扩展到单词边界（只划到半个词时选区高亮补全为整词），
       // 后续反向联动 / 查词读到的都是扩展后的选区
       applyExpandedSelection()
@@ -2266,6 +2334,28 @@ export default {
   font-weight: 700;
 }
 .vocab-list li.vocab-marked::before {
+  color: #ff1f1f;
+}
+/* 编辑态词汇区：紧贴 textarea 下方；点变叉、整行可删，仅改草稿，保存才生效 */
+.edit-vocab-section {
+  margin-top: 10px;
+  margin-bottom: 12px;
+}
+.edit-vocab-list li {
+  padding-left: 26px;
+}
+.edit-vocab-list li::before {
+  content: '×';
+  color: #f56c6c;
+  font-size: 1.2rem;
+}
+.edit-vocab-list li.vocab-marked::before {
+  color: #ff1f1f;
+}
+.edit-vocab-list li:hover {
+  color: #f56c6c;
+}
+.edit-vocab-list li.vocab-marked:hover {
   color: #ff1f1f;
 }
 

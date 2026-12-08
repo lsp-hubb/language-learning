@@ -76,7 +76,8 @@
             <strong>时长 {{ durationText }}</strong>
             <strong>大小 {{ fileSizeText }}</strong>
             <span>{{ result.wordCount }} 词 · {{ result.sentenceCount }} 句 · {{ result.paragraphCount }} 段</span>
-            <span>中文字幕 {{ result.subtitleCount }}/{{ result.sentenceCount }} 句（{{ result.burnedIn ? '已烧录进画面 + 独立轨' : '独立字幕轨' }}）</span>
+            <span>中文字幕 {{ result.subtitleCount }}/{{ result.subtitleTotal }} 条（{{ result.burnedIn ? '已烧录进画面 + 独立轨' : '独立字幕轨' }}）</span>
+            <span v-if="result.vocabCount">烧录词汇 {{ result.vocabCount }} 句</span>
           </p>
           <video :src="videoUrl" controls class="preview"></video>
           <div class="download-row">
@@ -112,10 +113,11 @@
 </template>
 
 <script>
-import { fetchArticle, fetchAnnotations, fetchCanvasStrokes } from '@/api'
+import { fetchArticle, fetchAnnotations, fetchCanvasStrokes, fetchNoteFavorites, fetchNoteMarks } from '@/api'
 import { useVideoDemo } from '@/composables/useVideoDemo'
 import { READ_VOICES, currentVoice } from '@/composables/useReadAloud'
 import { buildSubtitleFile, SUBTITLE_FORMATS } from '@/utils/subtitleFormats'
+import { normalizeQuotes } from '@/utils/normalizeQuotes'
 
 // 本机记忆键：字幕字号 + 是否烧录字幕。localStorage 不可用时静默回退默认值。
 const FONT_SIZE_KEY = 'videoDemoFontSize'
@@ -146,6 +148,8 @@ export default {
       article: null,
       annotations: [],
       redLines: [],
+      favorites: [],
+      noteMarks: {},
       loadingArticle: false,
       loadError: '',
       voice: currentVoice.value,
@@ -237,16 +241,27 @@ export default {
       this.loadError = ''
       this.article = null
       this.result = null
+      this.noteMarks = {}
       try {
-        const [res, annRes, strokeRes] = await Promise.all([
+        const [res, annRes, strokeRes, favRes, marksRes] = await Promise.all([
           fetchArticle(this.articleId),
           fetchAnnotations(this.articleId),
           fetchCanvasStrokes(this.articleId),
+          // 收藏接口失败不应阻断文章加载（视频页收藏只影响粗体）
+          fetchNoteFavorites(this.articleId).catch(() => ({ data: [] })),
+          // 重点标记只读；失败时退化为无标记，不影响视频生成
+          fetchNoteMarks(this.articleId).catch(() => ({ data: {} })),
         ])
         if (res?.status !== 'ok' || !res.data) throw new Error('文章不存在或接口异常')
         this.article = res.data
         this.annotations = annRes?.data || []
         this.redLines = strokeRes?.data || []
+        this.favorites = favRes?.data || []
+        const rawMarks = marksRes?.data && typeof marksRes.data === 'object' ? marksRes.data : {}
+        this.noteMarks = Object.keys(rawMarks).reduce((acc, k) => {
+          acc[normalizeQuotes(k)] = rawMarks[k]
+          return acc
+        }, {})
         // 默认全量导出：段数直接取当前文章的实际段落数（用户仍可在输入框下调）
         this.maxParagraphs = Math.max(1, this.paragraphCount)
       } catch (e) {
@@ -271,6 +286,8 @@ export default {
           article: this.article,
           annotations: this.annotations,
           redLines: this.redLines,
+          favorites: this.favorites,
+          marks: this.noteMarks,
           notes: this.article.notes || '',
           voice: this.voice,
           maxParagraphs: this.maxParagraphs,

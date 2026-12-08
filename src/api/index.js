@@ -181,6 +181,16 @@ export function toggleFavorite(articleId) {
   return request(`/favorites/${articleId}`, { method: 'POST' })
 }
 
+// 笔记卡片（句子）收藏：与文章级 favorites 不同，存于 articles.note_favorites
+export function fetchNoteFavorites(articleId) {
+  return request(`/articles/${articleId}/note-favorites`)
+}
+
+// 笔记词汇重点标记：与 NotePanel 共用 articles.marks，视频页只读展示当前句词汇的重点态
+export function fetchNoteMarks(articleId) {
+  return request(`/articles/${articleId}/marks`)
+}
+
 // ===== 画布笔迹 =====
 
 export function fetchCanvasStrokes(articleId) {

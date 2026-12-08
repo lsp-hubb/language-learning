@@ -132,6 +132,52 @@ export function findWholeWordMatches(haystack, needle) {
   return out
 }
 
+// ===== 收藏句粗体：把收藏英文句在正文的落点投影到 renderParts =====
+// rangeMap: Map<paraIndex, Array<[start,end]>>，段全文字符偏移（由 findTextInParagraphs 得到）。
+// 与朗读高亮 / 搜索命中共用同一套 renderParts，favorite 标志可叠加在 reading / hitIdx 之上。
+export function applyFavoriteBold(renderParagraphs, rangeMap) {
+  return (renderParagraphs || []).map((segments, paraIdx) => {
+    const ranges = rangeMap && rangeMap.get(paraIdx)
+    if (!ranges || !ranges.length) return segments
+    let segCursor = 0
+    return segments.map((seg) => {
+      const segStart = segCursor
+      segCursor += (seg.text || '').length
+      const segEnd = segCursor
+      const local = []
+      ranges.forEach(([rs, re]) => {
+        const cs = Math.max(segStart, rs)
+        const ce = Math.min(segEnd, re)
+        if (cs < ce) local.push([cs - segStart, ce - segStart])
+      })
+      if (!local.length) return seg
+      const renderParts = []
+      let p = 0
+      for (const part of seg.renderParts || []) {
+        const text = part.text || ''
+        const ps = p
+        const pe = ps + text.length
+        p = pe
+        const cuts = new Set([ps, pe])
+        local.forEach(([rs, re]) => {
+          if (re <= ps || rs >= pe) return
+          cuts.add(Math.max(ps, rs))
+          cuts.add(Math.min(pe, re))
+        })
+        const sorted = [...cuts].sort((a, b) => a - b)
+        for (let i = 0; i < sorted.length - 1; i++) {
+          const s = sorted[i]
+          const e = sorted[i + 1]
+          if (e <= s) continue
+          const favorite = local.some(([rs, re]) => rs <= s && re >= e)
+          renderParts.push({ ...part, text: text.slice(s - ps, e - ps), favorite })
+        }
+      }
+      return { ...seg, renderParts }
+    })
+  })
+}
+
 // ===== 数据驱动：把段落片段按关键词切成带命中标记的 parts =====
 // paragraphSegments：Array<Array<seg>>，seg = { type, text, key, annotation?, annotations? ... }
 // 返回同结构，每个 seg 增加 parts: [{ text, hitIdx }]，hitIdx >= 0 为命中（全局编号），-1 为普通文本。

@@ -8,6 +8,7 @@ import {
   buildDisplayParagraphs,
   buildWordRanges,
   applyReadingHighlight,
+  applyFavoriteBold,
   scrollToReaderHit,
 } from '@/utils/selectionText'
 import {
@@ -165,6 +166,8 @@ const readerHit = inject('readerHit', { index: -1 })
 // setup 中 inject 的 ref 保持 .value 形态，不会像 Options API 那样自动解包。
 const annotationBridge = inject('annotationBridge', null)
 const noteSentences = inject('noteSentences', null)
+// 收藏英文句由 NotePanel 写入（reactive 对象，直接读 .englishList），用于正文加粗
+const favoriteState = inject('favoriteState', { englishList: [] })
 // 逐句朗读共享状态：noteIndex 给 NotePanel 定位卡片。
 const sentenceState = inject('sentenceState', {
   noteIndex: -1,
@@ -196,8 +199,36 @@ let loopSelRange = null // 点循环按钮时已有的选区 {para,start,end}（
 let draggingSelection = false // 正在正文拖拽选词：冻结朗读高亮，避免 DOM 重排打断选区
 let readEpoch = 0 // 朗读代次：切段 / 停止 / 重读时自增，使进行中的 async 合成失效
 const readAloud = useReadAloud()
+// 收藏英文句 → 正文段内字符区间，复用批注桥的 findTextInParagraphs（与逐句朗读同一规则）
+const favoriteRangeMap = computed(() => {
+  const map = new Map()
+  const bridge = annotationBridge && annotationBridge.value
+  const find = bridge && bridge.findTextInParagraphs
+  if (!find) return map
+  ;(favoriteState.englishList || []).forEach((text) => {
+    if (!text) return
+    const pos = find(text)
+    if (!pos) return
+    if (!map.has(pos.paragraphIndex)) map.set(pos.paragraphIndex, [])
+    map.get(pos.paragraphIndex).push([pos.startOffset, pos.endOffset])
+  })
+  return map
+})
+// 收藏句加粗只改字重，段盒尺寸通常不变，ResizeObserver 不会触发；
+// 但字宽变化会让按文本锚点重算的红线像素位置偏移，需主动让覆盖层重绘。
+watch(
+  () => favoriteState.englishList,
+  async () => {
+    await nextTick()
+    overlayRef.value?.redraw?.()
+  },
+  { deep: true },
+)
 const renderParagraphs = computed(() =>
-  applyReadingHighlight(displayParagraphs.value, readingPara.value, readingRange.value),
+  applyFavoriteBold(
+    applyReadingHighlight(displayParagraphs.value, readingPara.value, readingRange.value),
+    favoriteRangeMap.value,
+  ),
 )
 
 // ===== 逐句朗读（笔记英文行 → 正文句子）=====
@@ -986,6 +1017,8 @@ watch(readerSearchNonce, () => {
 })
 
 function onReaderMouseDown(e) {
+  // 右键交给 contextmenu 处理，不进入选词冻结 / 朗读起点记录链路
+  if (e && e.button !== 0) return
   // 点击朗读 / 循环按钮不算选词（且不能清空刚记录的选区起点）
   if (e.target && e.target.closest && e.target.closest('.para-read-btn, .para-loop-btn, .para-sentence-btn')) return
   // 正文内按下即视为开始选词：冻结朗读高亮，避免选区被 <mark> 重建打断
@@ -996,6 +1029,8 @@ function onReaderMouseDown(e) {
 
 function onReaderMouseUp(e) {
   draggingSelection = false
+  // 右键只用于弹批注栏，不触发正文 → 笔记联动；否则重建笔记 <mark> 会连带扰动正文标记布局
+  if (e && e.button !== 0) return
   // 点朗读 / 循环按钮时保留此前记录的选区起点（mouseup 早于 click，不能被清空）
   if (e && e.target && e.target.closest && e.target.closest('.para-read-btn, .para-loop-btn, .para-sentence-btn')) return
   // 循环模式下不在 mouseup 时改子段：只在点循环按钮那一刻取选区（见 onLoopParagraph）。
@@ -1223,7 +1258,7 @@ function onWheel() {
             <!-- 命中高亮由 buildDisplayParagraphs 计算、Vue 渲染 <mark>，纯数据驱动；
                  .annotated 批注的 class/:style 始终由 Vue 托管，不会被 JS 改写 DOM 破坏。 -->
             <template v-for="seg in segments" :key="seg.key">
-              <span v-if="seg.type === 'text'"><template v-for="(part, pi) in seg.renderParts" :key="pi"><mark v-if="part.hitIdx >= 0" class="reader-hit" :class="{ 'reader-hit-current': part.hitIdx === readerHit.index, 'reading-current': part.reading }" :data-hit-index="part.hitIdx">{{ part.text }}</mark><mark v-else-if="part.reading" class="reading-current">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+              <span v-if="seg.type === 'text'"><template v-for="(part, pi) in seg.renderParts" :key="pi"><mark v-if="part.hitIdx >= 0" class="reader-hit" :class="{ 'reader-hit-current': part.hitIdx === readerHit.index, 'reading-current': part.reading, 'favorite-bold': part.favorite }" :data-hit-index="part.hitIdx">{{ part.text }}</mark><mark v-else-if="part.reading" class="reading-current" :class="{ 'favorite-bold': part.favorite }">{{ part.text }}</mark><span v-else-if="part.favorite" class="favorite-bold">{{ part.text }}</span><template v-else>{{ part.text }}</template></template></span>
               <span
                 v-else
                 class="annotated"
@@ -1237,7 +1272,7 @@ function onWheel() {
                 @mouseenter="onAnnotEnter($event, seg.annotation)"
                 @mouseleave="onAnnotLeave()"
                 @click.stop="onAnnotClick($event, seg.annotation)"
-                ><template v-for="(part, pi) in seg.renderParts" :key="pi"><mark v-if="part.hitIdx >= 0" class="reader-hit" :class="{ 'reader-hit-current': part.hitIdx === readerHit.index, 'reading-current': part.reading }" :data-hit-index="part.hitIdx">{{ part.text }}</mark><mark v-else-if="part.reading" class="reading-current">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+                ><template v-for="(part, pi) in seg.renderParts" :key="pi"><mark v-if="part.hitIdx >= 0" class="reader-hit" :class="{ 'reader-hit-current': part.hitIdx === readerHit.index, 'reading-current': part.reading, 'favorite-bold': part.favorite }" :data-hit-index="part.hitIdx">{{ part.text }}</mark><mark v-else-if="part.reading" class="reading-current" :class="{ 'favorite-bold': part.favorite }">{{ part.text }}</mark><span v-else-if="part.favorite" class="favorite-bold">{{ part.text }}</span><template v-else>{{ part.text }}</template></template></span>
             </template>
           </p>
         </div>
@@ -1341,6 +1376,11 @@ function onWheel() {
 .article-para {
   margin: 0 0 16px;
   white-space: pre-wrap;
+}
+/* 收藏的笔记句子在正文中加粗；可与批注色 / 下划线 / 朗读高亮叠加。
+   字重变化不改变段盒尺寸，RedLineOverlay 的 ResizeObserver 不触发，故 watch favoriteState 后主动 redraw。 */
+.favorite-bold {
+  font-weight: 700;
 }
 .annotated {
   cursor: pointer;

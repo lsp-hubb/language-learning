@@ -9,7 +9,7 @@ import {
 } from 'mediabunny'
 import { useReadAloud } from '@/composables/useReadAloud'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
-import { parseNoteCards, findTextInParagraphs, normKey } from '@/utils/noteParse'
+import { parseNoteCards, findTextInParagraphs } from '@/utils/noteParse'
 import { buildSubtitleFile } from '@/utils/subtitleFormats'
 
 // 全文朗读视频样片原型：纯前端生成 MP4。
@@ -32,9 +32,23 @@ const TITLE_COLOR = '#1a1a2e'
 const FONT_FAMILY = "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
 // 标注样式：黄色高亮批注 → 红色粗体；下划线批注 → 下划线；
 // 红线：单单词 → 红色粗体；多词 → 下划线。红色用 #dc2626（正文红线同色系）。
+// 收藏句 → 粗体 + 浅蓝底 #dbeafe / 深蓝字 #1e3a5f，可与其他标注叠加。
 const MARK_COLOR = '#dc2626'
+const FAVORITE_BG = '#dbeafe' // 收藏句：浅蓝底
+const FAVORITE_COLOR = '#1e3a5f' // 收藏句：深蓝字
+// 正文右侧烧录词汇栏：右 / 上 / 下贴满视频边缘，正文压缩宽度互不遮挡。
+const BODY_LEFT = 96
+const VOCAB_PANEL_W = 420
+const VOCAB_PANEL_GAP = 48
+const VOCAB_PANEL_X = DEMO_WIDTH - VOCAB_PANEL_W
+const BODY_MAX_WIDTH = VOCAB_PANEL_X - VOCAB_PANEL_GAP - BODY_LEFT
+const VOCAB_FONT_SIZE = 30
+const VOCAB_MARK_COLOR = '#ff1f1f'
+const VOCAB_CARD_BORDER = '#bfdbfe'
+const VOCAB_CARD_BG = 'rgba(239, 246, 255, 0.85)'
 const STYLE_BOLD_RED = 'boldRed'
 const STYLE_UNDERLINE = 'underline'
+const STYLE_FAVORITE = 'favorite' // 收藏句：粗体 + 蓝底深蓝字
 
 // 句末标点：优先看词文本（若 TTS 把标点带在词里），否则看正文里该词结束后的字符。
 // Edge TTS 的 WordBoundary.text 通常只有词、不含标点，单看词文本会导致整段被当成一句。
@@ -43,8 +57,11 @@ function isSentenceEnd(word, paraText) {
   if (/[.!?]["')\]]?$/.test(t) && !/\d\.\d*$/.test(t)) return true
   // 词不在正文里（text 被过滤）时无法判断，交给段末兜底切句
   if (!paraText || word.end == null) return false
-  const after = String(paraText).slice(word.end, word.end + 2)
-  return /^[.!?]["')\]]?/.test(after)
+  const after = String(paraText).slice(word.end, word.end + 4)
+  // 词后常先有右括号 / 引号再有句末标点，如 "(the world's biggest collection)."；
+  // 只认「词后直接是 .!?」会把这种句子和下一句并成一句，导致后句字幕被前句顶掉。
+  // 句点后紧跟数字则视为小数，不切。
+  return /^["')\]]*[.!?](?!\d)/.test(after)
 }
 
 // 段尾标点（下划线不覆盖）：英文 , . ! ? ; : 及引号 / 括号收尾
@@ -62,19 +79,24 @@ function trimTrailingPunct(text, start, end) {
 // - 同段区间按「样式维度」合并：重叠 / 相邻区间合成一条，保证同组下划线连续。
 // 坐标系：批注 paragraphIndex + start/end、红线 t.{pIdx,start,end}（pIdx 含标题需 -1）、
 // timedWords 的 start/end，都是段内字符偏移。
-function buildMarkRanges(annotations, redLines, words, paragraphs) {
-  // 先收集原始区间，带 style 维度
-  const raw = new Map() // paraIndex -> [{start, end, boldRed, underline}]
+function buildMarkRanges(annotations, redLines, words, paragraphs, favoriteRanges = []) {
+  // 先收集原始区间，带 style 维度（bold 含红粗与收藏粗体）
+  const raw = new Map() // paraIndex -> [{start, end, boldRed, underline, bold}]
   const add = (para, start, end, style) => {
     if (para < 0 || end <= start) return
     if (!raw.has(para)) raw.set(para, [])
     const text = paragraphs[para] || ''
-    const cleanEnd = trimTrailingPunct(text, start, end)
+    const rawEnd = Math.min(end, text.length)
+    const isBoldRed = style === STYLE_BOLD_RED
+    const isFavorite = style === STYLE_FAVORITE
     raw.get(para).push({
       start,
-      end: cleanEnd,
-      boldRed: style === STYLE_BOLD_RED,
+      end: rawEnd, // 收藏蓝底含句末标点
+      underlineEnd: trimTrailingPunct(text, start, rawEnd), // 下划线仍不画到标点
+      boldRed: isBoldRed,
       underline: style === STYLE_UNDERLINE,
+      favorite: isFavorite,
+      bold: isBoldRed || isFavorite,
     })
   }
   ;(annotations || []).forEach((a) => {
@@ -103,8 +125,12 @@ function buildMarkRanges(annotations, redLines, words, paragraphs) {
     ).length
     add(g.para, g.start, g.end, wordCount <= 1 ? STYLE_BOLD_RED : STYLE_UNDERLINE)
   })
+  // 收藏句：加粗 + 浅蓝底深蓝字（与红粗 / 下划线可叠加）
+  favoriteRanges.forEach((r) => {
+    add(r.paragraphIndex, r.startOffset, r.endOffset, STYLE_FAVORITE)
+  })
 
-  // 合并：同段内所有区间，按两个样式维度各自取并集，最终得到连续区间。
+  // 合并：同段内所有区间，按三个样式维度各自取并集，最终得到连续区间。
   // 用一个「扫描线」按字符位置切点，在每个原子段内聚合覆盖它的所有区间样式。
   const result = new Map()
   raw.forEach((list, para) => {
@@ -123,11 +149,22 @@ function buildMarkRanges(annotations, redLines, words, paragraphs) {
       if (!covering.length) continue
       const boldRed = covering.some((r) => r.boldRed)
       const underline = covering.some((r) => r.underline)
+      const favorite = covering.some((r) => r.favorite)
+      const bold = covering.some((r) => r.bold)
+      const underlineEnd = Math.max(s, ...covering.map((r) => r.underlineEnd))
       const last = merged[merged.length - 1]
-      if (last && last.end === s && last.boldRed === boldRed && last.underline === underline) {
-        last.end = e // 同样式相邻 → 合并，保证下划线连续
+      if (
+        last &&
+        last.end === s &&
+        last.boldRed === boldRed &&
+        last.underline === underline &&
+        last.favorite === favorite &&
+        last.bold === bold
+      ) {
+        last.end = e // 同样式相邻 → 合并，保证下划线 / 蓝底连续
+        last.underlineEnd = Math.max(last.underlineEnd, underlineEnd)
       } else {
-        merged.push({ start: s, end: e, boldRed, underline })
+        merged.push({ start: s, end: e, underlineEnd, boldRed, underline, favorite, bold })
       }
     }
     result.set(para, merged)
@@ -174,88 +211,58 @@ function buildTimeline(segments, gapMs) {
   return { words, sentences, totalMs: cursorMs }
 }
 
-// 去掉标点与多余空白、只留字母数字，用于跨格式文本匹配（笔记英文 vs 朗读句）
-function looseKey(s) {
-  return normKey(s)
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-// 当前朗读句 → 笔记卡片中文。
-// 关键：视频句区间来自 TTS 词偏移，卡片落点来自正文字符偏移，两套坐标可能错位，
-// 因此以「句子文本匹配」为主、「同段区间重叠」为辅，确保一段多句时逐句都能配上翻译。
+// 字幕的句子边界以笔记卡片为准：笔记导入时已校验每张卡片的英文行能在正文定位，
+// 所以直接用卡片区间映射到词时间轴，不再依赖 TTS 标点切句（括号 / 缩写容易误切或合并）。
 function buildSubtitleCues(notes, timeline, paragraphs) {
   const cues = []
   const cards = parseNoteCards(notes)
-  if (!cards.length || !timeline.sentences.length) return cues
-  const items = []
-  cards.forEach((card, i) => {
-    const chinese = String(card.chinese || '').trim()
-    if (!chinese || !card.english) return
+  cards.forEach((card, noteIndex) => {
+    const text = String(card.chinese == null ? '' : card.chinese).trim()
+    if (!text || !card.english) return
     const pos = findTextInParagraphs(card.english, paragraphs)
-    items.push({
-      chinese,
-      noteIdx: i,
-      loose: looseKey(card.english),
-      para: pos ? pos.paragraphIndex : -1,
-      start: pos ? pos.startOffset : 0,
-      end: pos ? pos.endOffset : 0,
-    })
-  })
-  if (!items.length) return cues
-
-  timeline.sentences.forEach((s, si) => {
-    const from = s.startRef ? s.startRef.start : 0
-    const to = s.endRef ? s.endRef.end : 0
-    let text = ''
-
-    // 1) 句子文本匹配：朗读词重建的句文本 + 正文切片，与笔记英文做宽松比对。
-    //    词偏移与正文偏移即使错位，词文本本身仍与笔记英文同源。
-    const wordText = timeline.words
-      .slice(s.wordStart, s.wordEnd + 1)
-      .map((w) => w.text || '')
-      .join(' ')
-    const paraSlice = paragraphs[s.paraIndex] ? paragraphs[s.paraIndex].slice(from, to) : ''
-    const sentKeys = [looseKey(wordText), looseKey(paraSlice)].filter((k) => k.length >= 6)
-    let bestLen = 0
-    items.forEach((it) => {
-      if (it.loose.length < 6) return
-      sentKeys.forEach((k) => {
-        if (it.loose !== k && !it.loose.includes(k) && !k.includes(it.loose)) return
-        if (it.loose.length > bestLen) {
-          bestLen = it.loose.length
-          text = it.chinese
-        }
-      })
-    })
-
-    // 2) 文本没命中时退回同段字符区间重叠最大者（坐标一致时最精确）
-    if (!text) {
-      let best = null
-      let bestOverlap = 0
-      items.forEach((it) => {
-        if (it.para !== s.paraIndex) return
-        const overlap = Math.min(to, it.end) - Math.max(from, it.start)
-        if (overlap > bestOverlap) {
-          bestOverlap = overlap
-          best = it
-        }
-      })
-      if (best) text = best.chinese
-    }
-
-    // 3) 顺序兜底：笔记卡片数与朗读句数一致时（每句都有卡片），按序号对齐
-    if (!text && items.length === timeline.sentences.length && items[si]) {
-      text = items[si].chinese
-    }
-    if (!text) return
-    const startMs = Math.max(0, s.startMs)
-    const endMs = Math.min(timeline.totalMs, s.endMs)
+    if (!pos || pos.paragraphIndex >= paragraphs.length) return
+    // 覆盖卡片区间的词：首词起点 → 末词终点，即这句朗读的起止时间
+    const covered = timeline.words.filter(
+      (w) =>
+        w.paraIndex === pos.paragraphIndex &&
+        w.start < pos.endOffset &&
+        w.end > pos.startOffset,
+    )
+    if (!covered.length) return
+    const startMs = Math.max(0, covered[0].startMs)
+    const endMs = Math.min(timeline.totalMs, covered[covered.length - 1].endMs)
     if (endMs - startMs < 40) return
-    cues.push({ startMs, endMs, text })
+    // noteIndex 供视频页按播放时间定位当前句的笔记卡片（只读词汇面板用），
+    // 字幕文件导出只读 startMs/endMs/text，多出的字段不影响 SRT/ASS/LRC/VTT。
+    cues.push({ startMs, endMs, text, noteIndex })
   })
   return cues
+}
+
+// 烧录词汇栏：沿用字幕 cue 的 noteIndex 找同一张笔记卡片的 vocabItems，
+// 并直接用 articles.marks 的 `noteIndex__词汇` 键恢复重点态（只读，不改库）。
+function buildVocabCues(notes, subtitleCues, marks = {}) {
+  const cards = parseNoteCards(notes)
+  return subtitleCues
+    .map((cue) => {
+      const card = cards[cue.noteIndex]
+      const items = card?.vocabRaw
+        ? card.vocabRaw
+            .split('\\')
+            .map((s) => normalizeQuotes(s.trim()))
+            .filter(Boolean)
+        : []
+      if (!items.length) return null
+      return {
+        startMs: cue.startMs,
+        endMs: cue.endMs,
+        items: items.map((text) => ({
+          text,
+          marked: !!marks[`${cue.noteIndex}__${text}`],
+        })),
+      }
+    })
+    .filter(Boolean)
 }
 
 // Canvas 排版：把一段文字按词切成「词片段 + 原文间隙片段」，两种片段都保留原文，
@@ -304,8 +311,8 @@ function layoutParagraph(ctx, text, words, maxWidth, fontSize, ranges = []) {
       }
     }
     const wordText = text.slice(w.start, w.end) || w.text
-    const boldRed = ranges.some((r) => r.boldRed && w.start < r.end && w.end > r.start)
-    const wW = measure(wordText, boldRed)
+    const bold = ranges.some((r) => r.bold && w.start < r.end && w.end > r.start)
+    const wW = measure(wordText, bold)
     if (curWidth() + wW > maxWidth && items.length) flush(false)
     items.push({ kind: 'word', text: wordText, w: wW, ref: w, charStart: w.start, charEnd: w.end })
     pos = w.end
@@ -407,7 +414,74 @@ function wrapSubtitle(ctx, text, maxWidth) {
   return lines.length ? lines : ['']
 }
 
-function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, lineHeight, subtitleCues = []) {
+function cueAtTime(cues, tMs) {
+  let lo = 0
+  let hi = cues.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (cues[mid].endMs <= tMs) lo = mid + 1
+    else if (cues[mid].startMs > tMs) hi = mid - 1
+    else return cues[mid]
+  }
+  return null
+}
+
+// 右侧烧录词汇栏：贴满右 / 上 / 下边缘；卡片左右贴栏边、文字留内边距，无标题、无前导点。
+// 单句词汇过多时按该句时长自动平滑上滚，句末回到顶部由下一句 cue 自然重置。
+function drawVocabPanel(ctx, vocabCues, tMs) {
+  const cue = cueAtTime(vocabCues, tMs)
+  if (!cue) return
+  ctx.save()
+  ctx.fillStyle = '#f9fafb'
+  ctx.fillRect(VOCAB_PANEL_X, 0, VOCAB_PANEL_W, DEMO_HEIGHT)
+  ctx.fillStyle = VOCAB_CARD_BORDER
+  ctx.fillRect(VOCAB_PANEL_X, 0, 2, DEMO_HEIGHT)
+  ctx.beginPath()
+  ctx.rect(VOCAB_PANEL_X, 0, VOCAB_PANEL_W, DEMO_HEIGHT)
+  ctx.clip()
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
+
+  const cardX = VOCAB_PANEL_X
+  const cardW = VOCAB_PANEL_W
+  const lineH = Math.round(VOCAB_FONT_SIZE * 1.55)
+  const topPad = 32
+  const gap = 16
+  const layouts = cue.items.map((item) => {
+    ctx.font = `${item.marked ? '700' : '500'} ${VOCAB_FONT_SIZE}px ${FONT_FAMILY}`
+    const lines = wrapSubtitle(ctx, item.text, cardW - 32)
+    return { item, lines, cardH: lines.length * lineH + 24 }
+  })
+  const totalH =
+    topPad + layouts.reduce((sum, l) => sum + l.cardH + gap, 0) + 24
+  const maxOffset = Math.max(0, totalH - DEMO_HEIGHT)
+  const progress = Math.min(
+    1,
+    Math.max(0, (tMs - cue.startMs) / Math.max(1, cue.endMs - cue.startMs)),
+  )
+  const scrollY = maxOffset * progress
+  let y = topPad - scrollY
+
+  layouts.forEach(({ item, lines, cardH }) => {
+    if (y + cardH >= 0 && y <= DEMO_HEIGHT) {
+      ctx.fillStyle = VOCAB_CARD_BG
+      ctx.strokeStyle = VOCAB_CARD_BORDER
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.roundRect(cardX, y, cardW, cardH, 8)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = item.marked ? VOCAB_MARK_COLOR : BODY_COLOR
+      lines.forEach((line, li) => {
+        ctx.fillText(line, cardX + 16, y + 12 + li * lineH)
+      })
+    }
+    y += cardH + gap
+  })
+  ctx.restore()
+}
+
+function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, lineHeight, subtitleCues = [], vocabCues = []) {
   // 对齐正文 .reader 的白底与 .reader-body 深字
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, DEMO_WIDTH, DEMO_HEIGHT)
@@ -417,7 +491,7 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
   ctx.font = `700 ${Math.round(fontSize * 0.6)}px ${FONT_FAMILY}`
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
-  ctx.fillText(state.title || '全文朗读样片', 96, 54)
+  ctx.fillText(state.title || '全文朗读样片', BODY_LEFT, 54)
 
   // 当前词
   const words = timeline.words
@@ -445,24 +519,51 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
     const y = anchorY + (line.scrollPos - curScrollPos) * lineHeight
     if (y < 90 || y > DEMO_HEIGHT - 40) return // 视口裁剪
     const ranges = markRanges.get(line.paraIndex) || []
+    // 收藏句蓝底：整行连续绘制（覆盖词间两端对齐间隙与句末标点），避免逐词底纹断裂。
+    // 先画蓝底再画文字，当前词黄底随后逐词覆盖其上。
+    ranges.forEach((r) => {
+      if (!r.favorite) return
+      const lineStart = line.items[0]?.charStart ?? 0
+      const lineEnd = line.items[line.items.length - 1]?.charEnd ?? 0
+      if (r.end <= lineStart || r.start >= lineEnd) return
+      const from = Math.max(r.start, lineStart)
+      const to = Math.min(r.end, lineEnd)
+      if (to <= from) return
+      const bx1 = BODY_LEFT + charToX(line.items, from)
+      const bx2 = BODY_LEFT + charToX(line.items, to)
+      if (bx2 <= bx1) return
+      ctx.fillStyle = FAVORITE_BG
+      ctx.beginPath()
+      ctx.roundRect(bx1 - 4, y - 3, bx2 - bx1 + 8, fontSize + 10, 3)
+      ctx.fill()
+    })
     // 文字：聚合所有覆盖该片段的区间样式（红粗 + 下划线可叠加）
     line.items.forEach((item) => {
-      const x = 96 + item.x
+      const x = BODY_LEFT + item.x
       const isCurrent = item.ref && curWord && item.ref.startMs === curWord.startMs
       const covering = ranges.filter((r) => item.charStart < r.end && item.charEnd > r.start)
       const boldRed = covering.some((r) => r.boldRed)
       const underline = covering.some((r) => r.underline)
+      const favorite = covering.some((r) => r.favorite)
+      const bold = covering.some((r) => r.bold) // 红粗 + 收藏粗体
 
+      // 底色优先级：当前词黄底 > 收藏句浅蓝底（都只作底色，不覆盖字色 / 下划线）
+      // 当前词黄底单独画在整行蓝底之上；收藏蓝底已在行级连续绘制，不再逐词画
       if (isCurrent) {
-        // 对齐 .reading-current：#fde047 黄底 + 3px 圆角（黄底只作底色，不覆盖标注字色 / 下划线）
         ctx.fillStyle = CURRENT_BG
         ctx.beginPath()
         ctx.roundRect(x - 4, y - 3, item.w + 8, fontSize + 10, 3)
         ctx.fill()
       }
-      // 红粗标注优先于当前词的深色：黄底上仍显示红色粗体
-      ctx.font = `${boldRed ? '700' : '600'} ${fontSize}px ${FONT_FAMILY}`
-      ctx.fillStyle = boldRed ? MARK_COLOR : isCurrent ? CURRENT_COLOR : BODY_COLOR
+      // 字色优先级：红粗 > 收藏深蓝 > 当前词深色 > 正文色
+      ctx.font = `${bold ? '700' : '600'} ${fontSize}px ${FONT_FAMILY}`
+      ctx.fillStyle = boldRed
+        ? MARK_COLOR
+        : favorite
+          ? FAVORITE_COLOR
+          : isCurrent
+            ? CURRENT_COLOR
+            : BODY_COLOR
       ctx.fillText(item.text, x, y)
     })
     // 下划线：按标注区间在该行画一条连续线（跨词、跨词间隙都连成一条），当前词也保留
@@ -470,12 +571,13 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
       if (!r.underline) return
       const lineStart = line.items[0]?.charStart ?? 0
       const lineEnd = line.items[line.items.length - 1]?.charEnd ?? 0
-      if (r.end <= lineStart || r.start >= lineEnd) return
+      const to0 = Math.min(r.underlineEnd, lineEnd)
+      if (to0 <= lineStart || r.start >= lineEnd) return
       const from = Math.max(r.start, lineStart)
-      const to = Math.min(r.end, lineEnd)
+      const to = to0
       if (to <= from) return
-      const x1 = 96 + charToX(line.items, from)
-      const x2 = 96 + charToX(line.items, to)
+      const x1 = BODY_LEFT + charToX(line.items, from)
+      const x2 = BODY_LEFT + charToX(line.items, to)
       if (x2 > x1) {
         ctx.fillStyle = MARK_COLOR
         ctx.fillRect(x1, y + fontSize + 2, x2 - x1, 3)
@@ -503,25 +605,31 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
       ctx.font = `600 ${subFont}px ${FONT_FAMILY}`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      const maxTextW = DEMO_WIDTH - 320
+      // 字幕只能在左侧正文区内居中，避免被右侧贴边的烧录词汇栏盖住
+      const bodyCenterX = BODY_LEFT + BODY_MAX_WIDTH / 2
+      const maxTextW = BODY_MAX_WIDTH - 96
       const lines = wrapSubtitle(ctx, cue.text, maxTextW)
       const lineH = Math.round(subFont * 1.35)
       const textW = Math.max(...lines.map((ln) => ctx.measureText(ln).width))
-      const boxW = Math.min(DEMO_WIDTH - 192, textW + 48)
+      const boxW = Math.min(BODY_MAX_WIDTH, textW + 48)
       const boxH = lines.length * lineH + 24
       const boxTop = DEMO_HEIGHT - 60 - boxH
+      const boxX = bodyCenterX - boxW / 2
       ctx.fillStyle = 'rgba(0,0,0,0.62)'
       ctx.beginPath()
-      ctx.roundRect((DEMO_WIDTH - boxW) / 2, boxTop, boxW, boxH, 8)
+      ctx.roundRect(boxX, boxTop, boxW, boxH, 8)
       ctx.fill()
       ctx.fillStyle = '#ffffff'
       lines.forEach((ln, li) => {
-        ctx.fillText(ln, DEMO_WIDTH / 2, boxTop + 12 + lineH / 2 + li * lineH)
+        ctx.fillText(ln, bodyCenterX, boxTop + 12 + lineH / 2 + li * lineH)
       })
       ctx.textAlign = 'left'
       ctx.textBaseline = 'top'
     }
   }
+
+  // 右侧词汇栏：烧录进像素，随字幕 cue 的 noteIndex 切句
+  drawVocabPanel(ctx, vocabCues, tMs)
 
   // 进度条
   const p = Math.min(1, tMs / (timeline.totalMs || 1))
@@ -539,6 +647,8 @@ export function useVideoDemo() {
     article,
     annotations = [],
     redLines = [],
+    favorites = [],
+    marks = {},
     notes = '',
     voice,
     maxParagraphs = 3,
@@ -614,13 +724,27 @@ export function useVideoDemo() {
     const lineHeight = Math.round(fontSize * 1.8) // 对齐 .reader-body 的 line-height:1.8
     // 标注区间（段内字符偏移 → 样式），红线的单/多词判断基于同一份词轴。
     // 必须先于排版：红粗词按 700 字重测量，否则会吃掉后面的空格。
-    const markRanges = buildMarkRanges(annotations, redLines, timeline.words, paragraphs)
+    // 收藏英文句 → 正文段内区间（与逐句朗读同一规则），视频正文中同样加粗
+    const favoriteRanges = []
+    ;(favorites || []).forEach((f) => {
+      const text = typeof f === 'string' ? f : f && f.english
+      if (!text) return
+      const pos = findTextInParagraphs(text, paragraphs)
+      if (pos && pos.paragraphIndex < paragraphs.length) favoriteRanges.push(pos)
+    })
+    const markRanges = buildMarkRanges(
+      annotations,
+      redLines,
+      timeline.words,
+      paragraphs,
+      favoriteRanges,
+    )
     const layouts = paragraphs.map((text, i) =>
       layoutParagraph(
         ctx,
         text,
         timeline.words.filter((w) => w.paraIndex === i),
-        DEMO_WIDTH - 192,
+        BODY_MAX_WIDTH,
         fontSize,
         markRanges.get(i) || [],
       ),
@@ -646,6 +770,11 @@ export function useVideoDemo() {
     // 中文字幕走独立 WebVTT 轨（MP4 内为 wvtt），不烧录进 Canvas 像素。
     // 只有匹配到中文才建轨，避免生成空字幕轨。
     const subtitleCues = buildSubtitleCues(notes, timeline, paragraphs)
+    // 右侧词汇栏直接烧进 Canvas；marks 只用于恢复重点红粗，不写回数据库。
+    const vocabCues = buildVocabCues(notes, subtitleCues, marks)
+    const subtitleTotal = parseNoteCards(notes).filter((c) =>
+      String(c.chinese == null ? '' : c.chinese).trim(),
+    ).length
     const subtitleVtt = subtitleCues.length ? buildSubtitleFile(subtitleCues, 'vtt') : ''
     const subtitleSource = subtitleVtt ? new TextSubtitleSource('webvtt') : null
     if (subtitleSource) {
@@ -674,6 +803,7 @@ export function useVideoDemo() {
         fontSize,
         lineHeight,
         burnSubtitles ? subtitleCues : [],
+        vocabCues,
       )
       // 关键：必须 await。add() 返回 Promise，在编码器 dequeue / muxer 背压解除后才 resolve。
       // 不 await 会让 1800 帧的 VideoSample + 编码任务全部排队，直接导致内存暴涨。
@@ -703,6 +833,8 @@ export function useVideoDemo() {
       sentenceCount: timeline.sentences.length,
       paragraphCount: paragraphs.length,
       subtitleCount: subtitleCues.length,
+      subtitleTotal,
+      vocabCount: vocabCues.length,
       subtitleCues,
       subtitleVtt,
       burnedIn: burnSubtitles,
