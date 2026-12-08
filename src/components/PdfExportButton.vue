@@ -51,6 +51,9 @@ const buttonTitle = computed(() => {
 
 const markCount = computed(() => props.annotations.length)
 
+// 供外层「导出」下拉菜单调用：菜单项「导出 PDF」复用同一套逻辑
+defineExpose({ handleExport })
+
 function safeFileName(title) {
   const name = String(title || 'article').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim()
   return (name || 'article').slice(0, 80) + '.pdf'

@@ -352,6 +352,7 @@ import {
   findWholeWordMatches,
 } from '@/utils/selectionText'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
+import { splitRawBlocks as splitRawBlocksUtil, parseNoteCards } from '@/utils/noteParse'
 import { useWordTts } from '@/composables/useWordTts'
 import AnnotToolbar from '@/components/AnnotToolbar.vue'
 import AnnotationCard from '@/components/AnnotationCard.vue'
@@ -1261,47 +1262,22 @@ export default {
       const next = (this.currentMatch + 1) % this.matchIndices.length
       this.scrollToMatch(next)
     },
-    // 生文本分块：兼容两种输入格式
-    // ① 编号格式：「1. 英文 / 中文 /（词汇）」，按换行后的编号切块（serializeNotes 的输出格式）
-    // ② 无编号格式：空行分隔的「英文行 + 中文行 [+（词汇）]」，常见于从文章直接复制的英中对照
+    // 生文本分块：兼容编号格式与空行分隔格式（与视频样片共用同一工具）
     splitRawBlocks(text) {
-      const src = String(text || '')
-      if (/\n\d+\.\s?/.test(src)) return src.split(/\n(?=\d+\.\s?)/).filter((b) => b.trim())
-      return src.split(/\n\s*\n/).filter((b) => b.trim())
+      return splitRawBlocksUtil(text)
     },
     // 解析结构化文本：编号段落或无编号英中对照 → 英文 / 中文 / 词汇
     parseRaw(text) {
-      const notes = []
-      const blocks = this.splitRawBlocks(text)
-      blocks.forEach((block) => {
-        const lines = block
-          .trim()
-          .split('\n')
-          .map((l) => l.trim())
-          .filter((l) => l)
-        if (lines.length === 0) return
-        const english = this.normalizeQuotes(lines[0].replace(/^\d+\.\s*/, ''))
-        const chinese = this.normalizeQuotes(lines[1] || '')
-        const vocabLines = lines.slice(2).filter((l) => l.startsWith('（') || l.startsWith('('))
-        let vocabRaw = ''
-        if (vocabLines.length) {
-          vocabRaw = this.normalizeQuotes(
-            vocabLines
-              .join(' ')
-              .replace(/^[（(]|[）)]$/g, '')
-              .trim(),
-          )
-        }
-        const subtitle = this.buildSubtitle(english)
-        const vocabItems = vocabRaw
-          ? vocabRaw
+      return parseNoteCards(text).map((n) => {
+        const subtitle = this.buildSubtitle(n.english)
+        const vocabItems = n.vocabRaw
+          ? n.vocabRaw
               .split('\\')
               .map((s) => this.normalizeQuotes(s.trim()))
               .filter((s) => s)
           : []
-        notes.push({ english, chinese, vocabItems, subtitle })
+        return { english: n.english, chinese: n.chinese, vocabItems, subtitle }
       })
-      return notes
     },
     // 解析 rawText 并合入 notes（根据 mode 决定追加 / 覆盖），仅用于即时预览
     parseAndRender() {

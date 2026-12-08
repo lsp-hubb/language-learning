@@ -25,7 +25,7 @@
 | 日志          | 启动 / 重启脚本           | `<项目根>\logs\*.log`（运行时创建，已 gitignore）                           |
 | 配置          | `.env`                    | 项目根，需自行新建，已 gitignore                                            |
 | 浏览器下载    | 文件夹包 / PDF            | `Blob` + `URL.createObjectURL` + `<a download>.click()`                     |
-| 本地状态      | `localStorage`            | 11 个键，见 §6.5                                                            |
+| 本地状态      | `localStorage`            | 13 个键，见 §6.5                                                            |
 | 端口          | 3306 / 3000 / 5173 / 5057 | 启停脚本用 `netstat -ano` + `taskkill` 管理                                 |
 
 ---
@@ -237,7 +237,7 @@
 
 ### 5.5 `package.json` 脚本与运行时
 
-`package.json:7-13`：`dev: vite`、`dev:server: node server/index.js`、`build`、`preview`、`test:unit: vitest`、`test:e2e: playwright test`、`format: prettier ... src/`；`engines.node: ^20.19.0 || >=22.12.0`（`:36-38`）。依赖含 `dotenv ^17.4.2`（`:16-24`）。
+`package.json:7-13`：`dev: vite`、`dev:server: node server/index.js`、`build`、`preview`、`test:unit: vitest`、`test:e2e: playwright test`、`format: prettier ... src/`；`engines.node: ^20.19.0 || >=22.12.0`（`:36-38`）。依赖含 `dotenv ^17.4.2`、`mediabunny`（`:16-24`，视频样片原型用 WebCodecs 编码 MP4，见 `markdown/VIDEO_DEMO.md`）。
 
 ---
 
@@ -265,7 +265,7 @@
 
 `src/composables/useReadAloud.js:50,61,63`、`useWordTts.js:21,32,59`、`useAnnotations.js:68,80,506`：`URL.createObjectURL(blob)` / `revokeObjectURL`，均为**内存**缓存，不写盘（持久化靠服务端 `.tts-cache`）。`useWordTts` / `useAnnotations` 另有预加载代次守卫：快速切换单词时旧请求回包直接丢弃，不覆盖新词 URL，也不在卸载后重建缓存。
 
-### 6.5 `localStorage` 键全量（11 个）
+### 6.5 `localStorage` 键全量（13 个）
 
 | 键                         | 位置                                                                                     | 用途                                                  |
 | -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -280,6 +280,8 @@
 | `read-aloud-voice`         | `src/composables/useReadAloud.js:15,19,30`                                               | 当前朗读音色 ShortName                                |
 | `wordLookupSettings`       | `src/composables/useWordLookup.js:7,10,33`                                               | 查词开关 `{auto,manual}`（自动 / 手动查词）           |
 | `wordAutoPronounce`        | `src/composables/useWordTts.js:5,8,14,16`                                                | 查词后自动发音统一开关（自动 / 手动共用，默认 false，记住上次状态） |
+| `videoDemoFontSize`        | `src/views/VideoDemoPage.vue:121,142,155,199`                                            | 视频样片页字幕字号 42–108（默认 69，watch 持久化）                 |
+| `videoDemoBurnSubtitles`   | `src/views/VideoDemoPage.vue:122,143,155,201`                                            | 视频样片页是否烧录中文字幕到画面（默认 false，watch 持久化）       |
 
 > 历史遗留键：`_canvas_strokes_<articleId>`（`src/components/RedLineOverlay.vue:241`）代码中只剩 `getItem` 兜底回退，**已无 `setItem` 写入方**，等价于只读残留；`note_marks_<articleId>` 已彻底废弃（重点改入库 `articles.marks`）。
 
@@ -1026,11 +1028,11 @@
 | 移植动作 | 无需改                                                                       |
 | 失败症状 | 下载无反应时检查浏览器下载权限 / Content-Disposition                         |
 
-#### `FE-03` localStorage 键（11 个）
+#### `FE-03` localStorage 键（13 个）
 
 | 字段     | 内容                                                                                                                                                                                                              |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`） |
+| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`/`videoDemoFontSize`/`videoDemoBurnSubtitles`） |
 | 作用     | 浏览器本地状态（重启恢复、面板偏好、滚动位置等）                                                                                                                    |
 | 当前值   | 存于浏览器 profile，随浏览器走不随项目走                                                                                                                            |
 | 覆盖方式 | 无（浏览器本地）                                                                                                                                                    |
@@ -1077,8 +1079,8 @@
 | 字段     | 内容                                                                                               |
 | -------- | -------------------------------------------------------------------------------------------------- |
 | 位置     | `package.json:15-38`（依赖 + `engines.node ^20.19.0 \|\| >=22.12.0`）；`node_modules` 已 gitignore |
-| 作用     | 前端 + 后端运行依赖                                                                                |
-| 当前值   | 本机已 `npm install`                                                                               |
+| 作用     | 前端 + 后端运行依赖（含视频样片原型 `mediabunny`，WebCodecs 编码，无外部 exe/端口）              |
+| 当前值   | 本机已 `npm install`（含新增 `mediabunny`）                                                        |
 | 覆盖方式 | 装包                                                                                               |
 | 移植动作 | 新机先确认 Node 版本，再 `npm install`（旧 node_modules 含平台二进制，别直接拷）                   |
 | 失败症状 | Node 版本不符 Vite 退出；缺依赖启动报模块找不到                                                    |

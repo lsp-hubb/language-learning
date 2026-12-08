@@ -18,6 +18,11 @@ const router = createRouter({
       name: 'review',
       component: () => import('@/views/ReviewPage.vue'),
     },
+    {
+      path: '/video-demo',
+      name: 'videoDemo',
+      component: () => import('@/views/VideoDemoPage.vue'),
+    },
   ],
 })
 

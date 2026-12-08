@@ -4,6 +4,10 @@ import { useFileExplorerStore, compareArticlesByTitle } from '@/stores/fileExplo
 import { ref, computed, inject, provide, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { fetchArticle, fetchArticles, lookupWord, updateAnnotation } from '@/api'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
+import {
+  normKey as normKeyUtil,
+  findTextInParagraphs as findInParagraphs,
+} from '@/utils/noteParse'
 import { normalizeLookupText } from '@/utils/wordQuery'
 import { notifyError } from '@/utils/feedback'
 import { useTimer } from '@/composables/useTimer'
@@ -185,28 +189,11 @@ watch(
 // 只做等长替换（小写转换与 1:1 引号替换），否则偏移量会对不上。
 function normKey(s) {
   // 双引号同样归一：正文里可能是 “ ”，笔记里已归一为 "，不归一则匹配不上
-  return String(s == null ? '' : s)
-    .toLowerCase()
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
+  return normKeyUtil(s)
 }
 // 文本 → 正文位置：在正文各段中找第一处命中，换算成批注所需的段落索引 + 字符偏移
 function findTextInParagraphs(text) {
-  const key = normKey(text)
-  if (!key) return null
-  const list = paragraphs.value || []
-  for (let i = 0; i < list.length; i++) {
-    const idx = normKey(list[i]).indexOf(key)
-    if (idx !== -1) {
-      return {
-        paragraphIndex: i,
-        startOffset: idx,
-        endOffset: idx + key.length,
-        text: list[i].slice(idx, idx + key.length),
-      }
-    }
-  }
-  return null
+  return findInParagraphs(text, paragraphs.value || [])
 }
 // 笔记侧标注的统一落点：拿到「正文坐标」后直接复用正文的创建逻辑。
 // 笔记英文行只负责给出坐标（该行在正文的落点 + 选区在行内的偏移），

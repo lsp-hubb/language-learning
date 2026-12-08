@@ -1,5 +1,7 @@
 <script setup>
+import { ref } from 'vue'
 import PdfExportButton from './PdfExportButton.vue'
+import pdfIcon from './icons/pdf文件.svg'
 
 const props = defineProps({
   isEditing: Boolean,
@@ -25,6 +27,16 @@ const emit = defineEmits(['back', 'startEdit', 'cancelEdit', 'saveEdit', 'toggle
 function onLookupCommand(command) {
   if (command === 'manual') emit('toggleManualWord')
   else if (command === 'auto') emit('toggleAutoWord')
+}
+
+const pdfExportRef = ref(null)
+function onExportCommand(command) {
+  if (command === 'pdf') pdfExportRef.value?.handleExport()
+  else if (command === 'video') {
+    const id = props.article?.id
+    if (!id) return
+    window.open(`/video-demo?article=${encodeURIComponent(id)}`, '_blank')
+  }
 }
 </script>
 
@@ -135,7 +147,45 @@ function onLookupCommand(command) {
           :type="showLeftPanel && panelMode === 'note' ? 'primary' : ''"
           @click="emit('toggleNote')"
         >笔记</el-button>
-        <PdfExportButton :article="article" :annotations="annotations" :annotations-landscape="annotationsLandscape" />
+        <el-dropdown
+          trigger="click"
+          placement="bottom-end"
+          :popper-style="{ zIndex: 9500 }"
+          @command="onExportCommand"
+        >
+          <el-button size="small" class="export-dropdown-btn" title="导出：PDF / 视频">
+            <span class="export-label">导出</span>
+            <svg class="export-caret" viewBox="0 0 10 6" width="9" height="6" aria-hidden="true">
+              <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="pdf">
+                <span class="export-menu-item">
+                  <img :src="pdfIcon" class="export-menu-icon" alt="" aria-hidden="true" />
+                  <span>导出 PDF</span>
+                </span>
+              </el-dropdown-item>
+              <el-dropdown-item command="video" divided>
+                <span class="export-menu-item">
+                  <svg class="export-menu-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                    <path d="M3 5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3l5-3v12l-5-3v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5z"/>
+                  </svg>
+                  <span>生成视频</span>
+                </span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <!-- PDF 导出逻辑仍由此组件持有，隐藏复用其 handleExport（状态灯与提示一并保留） -->
+        <PdfExportButton
+          ref="pdfExportRef"
+          class="pdf-export-hidden"
+          :article="article"
+          :annotations="annotations"
+          :annotations-landscape="annotationsLandscape"
+        />
       </template>
       <template v-else>
         <span class="edit-indicator">编辑中…</span>
@@ -211,6 +261,28 @@ function onLookupCommand(command) {
   color: #606266;
   white-space: nowrap;
   user-select: none;
+}
+.export-dropdown-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.export-caret {
+  display: block;
+}
+.export-menu-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.export-menu-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+/* PDF 导出组件仅复用其 handleExport / 状态检测，按钮本体不显示 */
+.pdf-export-hidden {
+  display: none;
 }
 .edit-indicator {
   font-size: 12px;

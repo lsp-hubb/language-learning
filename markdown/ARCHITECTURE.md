@@ -129,6 +129,8 @@ Language-learning/
 │   ├── utils/
 │   │   ├── selectionText.js            # 选中文本补全 + 正文/笔记匹配高亮公共工具
 │   │   ├── normalizeQuotes.js          # 弯引号 → 直引号统一清洗
+│   │   ├── noteParse.js                # 笔记生文本解析 + 英文行到正文定位（笔记面板 / 逐句朗读 / 视频字幕共用）
+│   │   ├── subtitleFormats.js          # 字幕 cue → SRT / ASS / LRC / VTT 外挂字幕文本
 │   │   ├── folderBundle.js             # 文件夹包下载 / 前端快速预检（P0 + P1）
 │   │   ├── feedback.js                 # 统一反馈层：消息提示 / 结果弹窗 / 确认框
 │   │   └── __tests__/                  # notePanelReverse.spec.js / selectionText.spec.js
@@ -138,19 +140,21 @@ Language-learning/
 │   │   ├── useWordLookup.js            # 单词查询 + 文本选择
 │   │   ├── useWordTts.js               # 查词英/美式发音（有道 /api/tts + Blob 缓存）
 │   │   ├── useReadAloud.js             # 逐段朗读（三音色 currentVoice / Edge TTS /api/tts/read + /batch 并发预取 + 音频 blob 缓存 + 进度驱动高亮）
+│   │   ├── useVideoDemo.js             # 全文朗读视频样片原型（复用 TTS 词轴 → Web Audio 拼音轨 → Canvas 双层高亮 → Mediabunny 编码 MP4 + 独立 WebVTT 中文字幕轨）
 │   │   ├── useAnnotations.js           # 批注 CRUD + 工具栏/卡片 UI
 │   │   ├── useTimer.js                 # 阅读计时器
 │   │   ├── useRedLine.js                # 标记层状态 / 颜色
 │   │   └── useArticleContextMenu.js    # 文章卡右键菜单 / 删除确认通知共享状态
 │   ├── views/
 │   │   ├── ArticlePage.vue             # 文章阅读/编辑页（编排层：composables + 快捷键 + 面板联动）
-│   │   └── ReviewPage.vue              # 复习页面（挂载 NotePanel reviewMode：直接展示收藏全屏面板）
+│   │   ├── ReviewPage.vue              # 复习页面（挂载 NotePanel reviewMode：直接展示收藏全屏面板）
+│   │   └── VideoDemoPage.vue           # 全文朗读视频样片原型（选文章/参数、进度、预览下载；纯前端生成）
 │   └── components/
 │       ├── FileExplorer.vue            # 文件管理器主组件
 │       ├── FolderTree.vue              # 左侧文件夹树
 │       ├── ContentArea.vue             # 主内容区（文件夹+文章网格）
 │       ├── ArticleCard.vue             # 文章卡片（收藏 SVG 书签图标 + 复习 📜 按钮，卡片点击与复习按钮均当前标签打开）+ 右键重命名/移动到文件夹
-│       ├── ArticleToolbar.vue          # 顶部工具栏（返回/编辑/计时器/链接）
+│       ├── ArticleToolbar.vue          # 顶部工具栏（返回/编辑/计时器/链接/查词下拉/「导出」下拉：PDF 导出 + 生成视频新标签打开 /video-demo?article=<id>）
 │       ├── ArticleReader.vue           # 文章阅读区（段落/批注标记/画布/左侧工具侧边栏/音频准备查看器开关）
 │       ├── AudioStatusPanel.vue        # 音频准备情况查看器（只读查询三音色缓存就绪状态 + 逐段明细 + 一键预热）
 │       ├── ArticleEditor.vue           # 文章编辑器（标题+正文输入框）
@@ -166,7 +170,7 @@ Language-learning/
 │       ├── BookmarksPanel.vue         # 书签面板（左侧工具栏，同文件夹文章导航）
 │       ├── CodeGate.vue               # 无 UI 的空组件（挂载即 emit verified 放行）
 │       ├── RedLineOverlay.vue              # 红线标记 SVG 覆盖层（选中加线 / 悬停删除）
-│       ├── PdfExportButton.vue         # PDF 导出按钮（调 5057 服务，含状态指示灯）
+│       ├── PdfExportButton.vue         # PDF 导出按钮（调 5057 服务，含状态指示灯；按钮在工具栏中隐藏，仅复用其 handleExport 供「导出」下拉调用）
 │       ├── icons/                      # SVG 图标（edit.svg / import.svg；手动查词卡片：复制.svg「复制全部」/ 清空.svg「清空」/ 搜索.svg 查询按钮；pdf文件.svg PDF 导出按钮）
 │       └── __tests__/
 │           └── FileExplorer.spec.js    # 组件单元测试
@@ -248,6 +252,8 @@ PdfExportButton.vue ──直连──> pdf_service.py :5057
 
 **匹配归一化** `normKey()`（`ArticlePage` / `NotePanel`）：仅用于「文本匹配」时忽略大小写与弯 / 直角引号差异。
 单双引号都要归一（`[‘’]` → `'`、`[“”]` → `"`），且必须是**等长 1:1 替换**，否则字符偏移量会对不上。
+
+`src/utils/noteParse.js` 统一了 `splitRawBlocks` / `parseNoteCards` / `normKey` / `findTextInParagraphs`：`NotePanel.parseRaw`、`ArticlePage` 批注桥定位与视频样片的独立中文字幕共用同一套「笔记英文行 → 正文位置」规则。视频字幕按「段号 + 段内字符区间重叠最多」把朗读句映射到笔记卡片中文，写入 MP4 独立 WebVTT 轨（不烧录进像素），详见 `markdown/VIDEO_DEMO.md`。
 
 ---
 
@@ -465,6 +471,7 @@ PdfExportButton.vue ──直连──> pdf_service.py :5057
 | `/`            | home    | `FileExplorer.vue` | 文件管理器首页                                        |
 | `/article/:id` | article | `ArticlePage.vue`  | 文章阅读/编辑页                                       |
 | `/review/:id`  | review  | `ReviewPage.vue`   | 复习页面（复用 NotePanel 收藏全屏面板，当前标签打开） |
+| `/video-demo`  | videoDemo | `VideoDemoPage.vue` | 全文朗读视频样片原型（实验性，纯前端生成 MP4）      |
 
 ---
 

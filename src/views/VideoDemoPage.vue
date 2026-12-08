@@ -1,0 +1,503 @@
+<template>
+  <div class="demo-root">
+    <div class="demo-head">
+      <button class="back-btn" @click="goBack">← 返回</button>
+      <h1>全文朗读视频 · 样片原型</h1>
+      <span class="badge">纯前端生成 · 无 FFmpeg</span>
+    </div>
+
+    <div class="demo-body">
+      <section class="panel">
+        <h2>1. 选择文章</h2>
+        <div v-if="!article" class="picker">
+          <label>文章 ID（可从文章页地址栏 /article/ 后取得）</label>
+          <div class="row">
+            <input v-model.trim="articleId" placeholder="例如 123" @keyup.enter="loadArticle" />
+            <button :disabled="loadingArticle || !articleId" @click="loadArticle">
+              {{ loadingArticle ? '加载中…' : '加载' }}
+            </button>
+          </div>
+          <p v-if="loadError" class="error">{{ loadError }}</p>
+          <p class="hint">
+            也可从文章页打开：地址后加 <code>?demo=1</code> 不会跳转；直接用本页输入 ID 最快。
+          </p>
+        </div>
+        <div v-else class="article-info">
+          <div class="article-title">{{ article.title }}</div>
+          <div class="meta">段落 {{ paragraphCount }} 段 · 样片取前 {{ maxParagraphs }} 段</div>
+          <button class="link-btn" @click="article = null">换一篇</button>
+        </div>
+
+        <h2>2. 样片设置</h2>
+        <div class="settings">
+          <label>
+            音色
+            <select v-model="voice">
+              <option v-for="v in voices" :key="v.id" :value="v.id">{{ v.name }} · {{ v.desc }}</option>
+            </select>
+          </label>
+          <label>
+            段数（默认全部 {{ paragraphCount || '—' }} 段，可减少）
+            <input
+              v-model.number="maxParagraphs"
+              type="number"
+              min="1"
+              :max="paragraphCount || 10"
+            />
+          </label>
+          <label>
+            字幕字号 {{ fontSize }}px（行高自动联动）
+            <input v-model.number="fontSize" type="range" min="42" max="108" step="3" />
+          </label>
+          <label class="check-label">
+            <input type="checkbox" v-model="burnSubtitles" />
+            烧录中文字幕到画面（默认只写独立字幕轨）
+          </label>
+        </div>
+
+        <button
+          class="generate-btn"
+          :disabled="!article || generating || !supported"
+          @click="startGenerate"
+        >
+          {{ generating ? '生成中…' : '生成样片 MP4' }}
+        </button>
+        <p v-if="!supported" class="error">当前浏览器不支持 WebCodecs / Mediabunny，请用 Chrome 或 Edge。</p>
+        <p v-if="genError" class="error">{{ genError }}</p>
+
+        <div v-if="stage" class="progress">
+          <div class="progress-label">{{ stageText }} · {{ Math.round(progress * 100) }}%</div>
+          <div class="progress-track"><div class="progress-fill" :style="{ width: progress * 100 + '%' }"></div></div>
+        </div>
+
+        <div v-if="result" class="result">
+          <h3>样片完成</h3>
+          <p class="result-info">
+            <strong>时长 {{ durationText }}</strong>
+            <strong>大小 {{ fileSizeText }}</strong>
+            <span>{{ result.wordCount }} 词 · {{ result.sentenceCount }} 句 · {{ result.paragraphCount }} 段</span>
+            <span>中文字幕 {{ result.subtitleCount }}/{{ result.sentenceCount }} 句（{{ result.burnedIn ? '已烧录进画面 + 独立轨' : '独立字幕轨' }}）</span>
+          </p>
+          <video :src="videoUrl" controls class="preview"></video>
+          <div class="download-row">
+            <a :href="videoUrl" :download="fileName" class="download-btn">下载 MP4</a>
+            <span v-if="result.subtitleCount" class="subtitle-downloads">
+              <span class="download-label">字幕：</span>
+              <button
+                v-for="fmt in subtitleFormats"
+                :key="fmt"
+                class="download-btn"
+                @click="downloadSubtitle(fmt)"
+              >{{ fmt.toUpperCase() }}</button>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel notes">
+        <h2>验证要点</h2>
+        <ul>
+          <li>正文同款样式：白底、深灰字、行高 1.8；仅当前词 #fde047 黄底 + 深色字</li>
+          <li>行内两端对齐（末行自然左对齐）；全文跨段显示，段间空行；读到哪行哪行固定在画面约 42% 高度，从下往上滚动</li>
+          <li>字幕字号可在 42–108px 调整（行高按 1.8 联动）</li>
+          <li>高亮与音频逐词同步（Edge TTS WordBoundary）</li>
+          <li>段间静音 300ms，音画不错位</li>
+          <li>中文字幕按当前朗读句匹配笔记卡片，默认写入 MP4 独立 WebVTT 字幕轨（浏览器预览不显示内嵌轨，可下载 SRT / ASS / LRC / VTT 外挂）；勾选「烧录」后额外画进画面，任何播放器都可见</li>
+          <li>纯前端：不依赖 FFmpeg、不依赖页面 DOM</li>
+        </ul>
+        <p class="hint">这是样片原型，默认取文章全部段落（可下调），参数固定（1920×1080 / 30fps / H.264 + AAC）。字幕字号记忆在本机，段数上限自动跟随当前文章。</p>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script>
+import { fetchArticle, fetchAnnotations, fetchCanvasStrokes } from '@/api'
+import { useVideoDemo } from '@/composables/useVideoDemo'
+import { READ_VOICES, currentVoice } from '@/composables/useReadAloud'
+import { buildSubtitleFile, SUBTITLE_FORMATS } from '@/utils/subtitleFormats'
+
+// 本机记忆键：字幕字号 + 是否烧录字幕。localStorage 不可用时静默回退默认值。
+const FONT_SIZE_KEY = 'videoDemoFontSize'
+const BURN_SUBTITLES_KEY = 'videoDemoBurnSubtitles'
+
+function readStorage(key, fallback) {
+  try {
+    return localStorage.getItem(key) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+function writeStorage(key, value) {
+  try {
+    localStorage.setItem(key, String(value))
+  } catch {
+    // 隐私模式 / 存储配额不足：忽略，不影响生成
+  }
+}
+
+export default {
+  name: 'VideoDemoPage',
+  data() {
+    const savedSize = Number(readStorage(FONT_SIZE_KEY, 69))
+    const savedBurn = readStorage(BURN_SUBTITLES_KEY, 'false')
+    return {
+      articleId: new URLSearchParams(window.location.search).get('article') || '',
+      article: null,
+      annotations: [],
+      redLines: [],
+      loadingArticle: false,
+      loadError: '',
+      voice: currentVoice.value,
+      voices: READ_VOICES,
+      maxParagraphs: 3,
+      fontSize: savedSize >= 42 && savedSize <= 108 ? savedSize : 69,
+      burnSubtitles: savedBurn === 'true',
+      generating: false,
+      stage: '',
+      progress: 0,
+      stageText: '',
+      genError: '',
+      result: null,
+      videoUrl: '',
+      subtitleCues: [],
+      subtitleFormats: SUBTITLE_FORMATS,
+      supported:
+        typeof window !== 'undefined' &&
+        typeof VideoEncoder !== 'undefined' &&
+        typeof AudioEncoder !== 'undefined',
+    }
+  },
+  computed: {
+    paragraphCount() {
+      if (!this.article) return 0
+      return String(this.article.content || '')
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean).length
+    },
+    fileName() {
+      const title = String(this.article?.title || 'sample').replace(/[\\/:*?"<>|]/g, '_')
+      return `${title}-朗读样片.mp4`
+    },
+    fileSizeText() {
+      const size = this.result?.blob?.size || 0
+      if (!size) return '0 KB'
+      return size >= 1024 * 1024
+        ? `${(size / 1024 / 1024).toFixed(2)} MB`
+        : `${(size / 1024).toFixed(0)} KB`
+    },
+    durationText() {
+      const sec = Math.round(this.result?.durationSec || 0)
+      const m = Math.floor(sec / 60)
+      const s = String(sec % 60).padStart(2, '0')
+      return `${m}:${s}`
+    },
+  },
+  watch: {
+    fontSize(v) {
+      writeStorage(FONT_SIZE_KEY, v)
+    },
+    burnSubtitles(v) {
+      writeStorage(BURN_SUBTITLES_KEY, v ? 'true' : 'false')
+    },
+    maxParagraphs(v) {
+      const cap = this.paragraphCount || 10
+      if (!Number.isFinite(v) || v < 1) this.maxParagraphs = 1
+      else if (v > cap) this.maxParagraphs = cap
+    },
+  },
+  mounted() {
+    // 仅在从文章页带 article 参数跳转进来时自动加载；不再从 localStorage 恢复上次文章
+    if (new URLSearchParams(window.location.search).get('article')) this.loadArticle()
+  },
+  beforeUnmount() {
+    if (this.videoUrl) URL.revokeObjectURL(this.videoUrl)
+  },
+  methods: {
+    goBack() {
+      this.$router.push('/')
+    },
+    downloadSubtitle(format) {
+      const text = buildSubtitleFile(this.subtitleCues, format)
+      if (!text) return
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      const base = String(this.article?.title || 'sample').replace(/[\\/:*?"<>|]/g, '_')
+      a.download = `${base}-中文字幕.${format}`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    },
+    async loadArticle() {
+      this.loadingArticle = true
+      this.loadError = ''
+      this.article = null
+      this.result = null
+      try {
+        const [res, annRes, strokeRes] = await Promise.all([
+          fetchArticle(this.articleId),
+          fetchAnnotations(this.articleId),
+          fetchCanvasStrokes(this.articleId),
+        ])
+        if (res?.status !== 'ok' || !res.data) throw new Error('文章不存在或接口异常')
+        this.article = res.data
+        this.annotations = annRes?.data || []
+        this.redLines = strokeRes?.data || []
+        // 默认全量导出：段数直接取当前文章的实际段落数（用户仍可在输入框下调）
+        this.maxParagraphs = Math.max(1, this.paragraphCount)
+      } catch (e) {
+        this.loadError = e.message || '加载失败'
+      } finally {
+        this.loadingArticle = false
+      }
+    },
+    async startGenerate() {
+      this.generating = true
+      this.genError = ''
+      this.result = null
+      this.stage = ''
+      this.subtitleCues = []
+      if (this.videoUrl) {
+        URL.revokeObjectURL(this.videoUrl)
+        this.videoUrl = ''
+      }
+      try {
+        const { generate } = useVideoDemo()
+        const out = await generate({
+          article: this.article,
+          annotations: this.annotations,
+          redLines: this.redLines,
+          notes: this.article.notes || '',
+          voice: this.voice,
+          maxParagraphs: this.maxParagraphs,
+          fontSize: this.fontSize,
+          burnSubtitles: this.burnSubtitles,
+          onStage: (stage, pct, detail) => {
+            this.stage = stage
+            this.progress = pct
+            this.stageText = detail
+          },
+        })
+        this.videoUrl = URL.createObjectURL(out.blob)
+        this.subtitleCues = out.subtitleCues || []
+        this.result = out
+      } catch (e) {
+        this.genError = e.message || '生成失败'
+        console.error('[VideoDemo] 生成失败', e)
+      } finally {
+        this.generating = false
+        this.stage = ''
+      }
+    },
+  },
+}
+</script>
+
+<style scoped>
+.demo-root {
+  min-height: 100vh;
+  background: #f5f7fa;
+  padding: 24px;
+  box-sizing: border-box;
+}
+.demo-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.demo-head h1 {
+  font-size: 1.4rem;
+  margin: 0;
+  color: #1f2937;
+}
+.back-btn,
+.download-btn {
+  border: 1px solid #d1d5db;
+  background: #fff;
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  color: #374151;
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+.download-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.subtitle-downloads {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.download-label {
+  font-size: 0.85rem;
+  color: #6b7280;
+}
+.badge {
+  font-size: 0.75rem;
+  color: #0ea5e9;
+  border: 1px solid #bae6fd;
+  background: #f0f9ff;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+.demo-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: 20px;
+  max-width: 1200px;
+}
+.panel {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+.panel h2 {
+  font-size: 1.05rem;
+  margin: 0 0 12px;
+  color: #111827;
+}
+.panel h2:not(:first-child) {
+  margin-top: 24px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+}
+.row input,
+.settings input,
+.settings select,
+.picker input,
+.settings input[type='range'] {
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 0.9rem;
+}
+.row button,
+.generate-btn {
+  border: 0;
+  border-radius: 6px;
+  padding: 7px 18px;
+  cursor: pointer;
+  background: #2563eb;
+  color: #fff;
+  font-size: 0.9rem;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.settings {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.settings label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: #4b5563;
+}
+.settings label.check-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.generate-btn {
+  margin-top: 20px;
+  padding: 10px 24px;
+  font-size: 1rem;
+}
+.error {
+  color: #dc2626;
+  font-size: 0.85rem;
+}
+.hint,
+.meta {
+  color: #6b7280;
+  font-size: 0.82rem;
+}
+.article-title {
+  font-weight: 600;
+  color: #1f2937;
+}
+.link-btn {
+  border: 0;
+  background: none;
+  color: #2563eb;
+  cursor: pointer;
+  font-size: 0.82rem;
+  padding: 0;
+  margin-top: 6px;
+}
+.notes ul {
+  padding-left: 18px;
+  color: #4b5563;
+  font-size: 0.88rem;
+  line-height: 1.9;
+}
+.progress {
+  margin-top: 18px;
+}
+.progress-label {
+  font-size: 0.82rem;
+  color: #4b5563;
+  margin-bottom: 6px;
+}
+.progress-track {
+  height: 8px;
+  background: #e5e7eb;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: #38bdf8;
+  transition: width 0.15s;
+}
+.result {
+  margin-top: 24px;
+  border-top: 1px solid #e5e7eb;
+  padding-top: 16px;
+}
+.result h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+.result-info {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+  font-size: 0.9rem;
+}
+.result-info strong {
+  color: #1f2937;
+}
+.result-info span {
+  color: #6b7280;
+  font-size: 0.82rem;
+}
+.preview {
+  width: 100%;
+  max-width: 640px;
+  border-radius: 6px;
+  background: #111827;
+  display: block;
+  margin: 12px 0;
+}
+</style>
