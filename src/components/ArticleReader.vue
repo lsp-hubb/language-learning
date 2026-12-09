@@ -263,7 +263,7 @@ const readingAll = ref(false) // 全文播放中（标题左侧按钮切换）
 const readStart = ref(null) // 正文选区起点 { para, offset(段内字符偏移) }，点朗读按钮时消费
 const loopPara = ref(-1) // 循环播放当前段的下标（-1 为无）
 let loopSelRange = null // 点循环按钮时已有的选区 {para,start,end}（整段全文坐标）；null=循环整段
-let loopStartOffset = null // 段循环内 ↑/↓ 切句后的新起点；null=从段首 / 选区首开始
+let loopStartOffset = null // 段循环内 ↑/↓ 切句后的临时起点（仅当前一遍）；null=从段首 / 选区首开始
 let loopSentenceIdx = -1 // 段循环中最近命中的笔记句在 sentenceList 中的下标
 let draggingSelection = false // 正在正文拖拽选词：冻结朗读高亮，避免 DOM 重排打断选区
 let readEpoch = 0 // 朗读代次：切段 / 停止 / 重读时自增，使进行中的 async 合成失效
@@ -801,6 +801,8 @@ function playLoop(i) {
       stopReading()
       return
     }
+    // ↑/↓ 的句首起点只作用于当前这一遍；读完回卷时回到原范围起点（整段=段首，选区=选区首）。
+    loopStartOffset = null
     playLoop(i)
   }
   const onWordExtra = (w) => {
