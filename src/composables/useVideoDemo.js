@@ -48,6 +48,13 @@ const VOCAB_MARK_COLOR = '#ff1f1f'
 const VOCAB_PANEL_BG = '#ffffff'
 const VOCAB_BORDER = '#e5e7eb'
 const VOCAB_CARD_BG = '#ffffff'
+// 标注卡片：高亮用黄色系、下划线用红色系，和正文批注色一致
+const ANNOT_TEXT_FONT = 26
+const ANNOT_NOTE_FONT = 24
+const ANNOT_HIGHLIGHT_BORDER = '#e6b800'
+const ANNOT_HIGHLIGHT_BG = 'rgba(255, 245, 147, 0.10)'
+const ANNOT_UNDERLINE_BORDER = '#e74c3c'
+const ANNOT_UNDERLINE_BG = 'rgba(231, 76, 60, 0.05)'
 const STYLE_BOLD_RED = 'boldRed'
 const STYLE_UNDERLINE = 'underline'
 const STYLE_FAVORITE = 'favorite' // 收藏句：粗体 + 蓝底深蓝字
@@ -234,9 +241,17 @@ function buildSubtitleCues(notes, timeline, paragraphs) {
     const startMs = Math.max(0, covered[0].startMs)
     const endMs = Math.min(timeline.totalMs, covered[covered.length - 1].endMs)
     if (endMs - startMs < 40) return
-    // noteIndex 供视频页按播放时间定位当前句的笔记卡片（只读词汇面板用），
+    // noteIndex 用于词汇栏；段内区间用于在右栏提前投影当前句的高亮 / 下划线标注。
     // 字幕文件导出只读 startMs/endMs/text，多出的字段不影响 SRT/ASS/LRC/VTT。
-    cues.push({ startMs, endMs, text, noteIndex })
+    cues.push({
+      startMs,
+      endMs,
+      text,
+      noteIndex,
+      paragraphIndex: pos.paragraphIndex,
+      startOffset: pos.startOffset,
+      endOffset: pos.endOffset,
+    })
   })
   return cues
 }
@@ -263,6 +278,37 @@ function buildVocabCues(notes, subtitleCues, marks = {}) {
           marked: !!marks[`${cue.noteIndex}__${text}`],
         })),
       }
+    })
+    .filter(Boolean)
+}
+
+// 当前句标注投影：只取高亮 / 下划线，按句内字符区间重叠匹配；
+// 同一区间的两种类型合并成一张卡片，避免重复展示同一段原文。
+function buildAnnotationCues(annotations, subtitleCues) {
+  const list = Array.isArray(annotations) ? annotations : []
+  return subtitleCues
+    .map((cue) => {
+      const map = new Map()
+      list.forEach((a) => {
+        if (a?.type !== 'highlight' && a?.type !== 'underline') return
+        if (Number(a.paragraphIndex) !== cue.paragraphIndex) return
+        const start = Number(a.startOffset)
+        const end = Number(a.endOffset)
+        if (!(start < cue.endOffset && end > cue.startOffset)) return
+        const text = String(a.text == null ? '' : a.text).trim()
+        const note = String(a.note == null ? '' : a.note).trim()
+        if (!text && !note) return
+        const key = `${cue.paragraphIndex}|${start}|${end}|${text}`
+        if (!map.has(key)) {
+          map.set(key, { text, note, types: [], startOffset: start })
+        }
+        const item = map.get(key)
+        if (!item.types.includes(a.type)) item.types.push(a.type)
+        if (!item.note && note) item.note = note
+      })
+      const items = Array.from(map.values()).sort((a, b) => a.startOffset - b.startOffset)
+      if (!items.length) return null
+      return { startMs: cue.startMs, endMs: cue.endMs, items }
     })
     .filter(Boolean)
 }
@@ -416,6 +462,13 @@ function wrapSubtitle(ctx, text, maxWidth) {
   return lines.length ? lines : ['']
 }
 
+// 批注内容里的 \n 要保留为独立行；每段内部再按宽度自动换行。
+function wrapTextPreserveBreaks(ctx, text, maxWidth) {
+  return String(text == null ? '' : text)
+    .split(/\r?\n/)
+    .flatMap((part) => wrapSubtitle(ctx, part, maxWidth))
+}
+
 function cueAtTime(cues, tMs) {
   let lo = 0
   let hi = cues.length - 1
@@ -428,11 +481,32 @@ function cueAtTime(cues, tMs) {
   return null
 }
 
-// 右侧烧录词汇栏：贴满右 / 上 / 下边缘；卡片左右贴栏边、文字留内边距，无标题、无前导点。
-// 单句词汇过多时按该句时长自动平滑上滚，句末回到顶部由下一句 cue 自然重置。
-function drawVocabPanel(ctx, vocabCues, tMs) {
-  const cue = cueAtTime(vocabCues, tMs)
-  if (!cue) return
+function annotationColors(types) {
+  return types.includes('highlight')
+    ? { border: ANNOT_HIGHLIGHT_BORDER, bg: ANNOT_HIGHLIGHT_BG }
+    : { border: ANNOT_UNDERLINE_BORDER, bg: ANNOT_UNDERLINE_BG }
+}
+
+function layoutAnnotationItem(ctx, item, maxW) {
+  ctx.font = `700 ${ANNOT_TEXT_FONT}px ${FONT_FAMILY}`
+  const textLines = wrapTextPreserveBreaks(ctx, item.text, maxW)
+  ctx.font = `500 ${ANNOT_NOTE_FONT}px ${FONT_FAMILY}`
+  const noteLines = item.note ? wrapTextPreserveBreaks(ctx, item.note, maxW) : []
+  const textLineH = Math.round(ANNOT_TEXT_FONT * 1.35)
+  const noteLineH = Math.round(ANNOT_NOTE_FONT * 1.35)
+  const cardH =
+    12 +
+    textLines.length * textLineH +
+    (noteLines.length ? 8 + noteLines.length * noteLineH : 0) +
+    12
+  return { item, textLines, noteLines, textLineH, noteLineH, cardH }
+}
+
+// 右侧烧录词汇栏：不用滚动，按内容高度分页；每页显示时间 = 当前句时长 / 页数。
+function drawVocabPanel(ctx, vocabCues, annotationCues, tMs) {
+  const vocabCue = cueAtTime(vocabCues, tMs)
+  const annotCue = cueAtTime(annotationCues, tMs)
+  if (!vocabCue && !annotCue) return
   ctx.save()
   ctx.fillStyle = VOCAB_PANEL_BG
   ctx.fillRect(VOCAB_PANEL_X, 0, VOCAB_PANEL_W, DEMO_HEIGHT)
@@ -446,48 +520,112 @@ function drawVocabPanel(ctx, vocabCues, tMs) {
 
   const cardX = VOCAB_PANEL_X
   const cardW = VOCAB_PANEL_W
-  const lineH = Math.round(VOCAB_FONT_SIZE * 1.55)
+  const innerW = cardW - 32
   const topPad = 32
+  const bottomPad = 32
   const gap = 16
-  // 测量与绘制都用同一 700 粗体：原先按 item.marked 切 700/500，但绘制循环没有
-  // 逐项重设 ctx.font，同一句多张卡片会统一沿用最后一项的字重，导致卡片轻重不一。
-  const vocabFont = `700 ${VOCAB_FONT_SIZE}px ${FONT_FAMILY}`
-  const layouts = cue.items.map((item) => {
-    ctx.font = vocabFont
-    const lines = wrapSubtitle(ctx, item.text, cardW - 32)
-    return { item, lines, cardH: lines.length * lineH + 24 }
-  })
-  const totalH =
-    topPad + layouts.reduce((sum, l) => sum + l.cardH + gap, 0) + 24
-  const maxOffset = Math.max(0, totalH - DEMO_HEIGHT)
-  const progress = Math.min(
-    1,
-    Math.max(0, (tMs - cue.startMs) / Math.max(1, cue.endMs - cue.startMs)),
-  )
-  const scrollY = maxOffset * progress
-  let y = topPad - scrollY
+  const activeCue = vocabCue || annotCue
+  const cueDuration = Math.max(1, activeCue.endMs - activeCue.startMs)
+  const elapsed = Math.max(0, Math.min(cueDuration, tMs - activeCue.startMs))
 
-  layouts.forEach(({ item, lines, cardH }) => {
-    if (y + cardH >= 0 && y <= DEMO_HEIGHT) {
-      ctx.fillStyle = VOCAB_CARD_BG
-      ctx.strokeStyle = VOCAB_BORDER
-      ctx.lineWidth = 2
-      ctx.beginPath()
-      ctx.roundRect(cardX, y, cardW, cardH, 8)
-      ctx.fill()
-      ctx.stroke()
-      ctx.font = vocabFont
-      ctx.fillStyle = item.marked ? VOCAB_MARK_COLOR : BODY_COLOR
-      lines.forEach((line, li) => {
-        ctx.fillText(line, cardX + 16, y + 12 + li * lineH)
+  const annLayouts = (annotCue ? annotCue.items : []).map((item) =>
+    layoutAnnotationItem(ctx, item, innerW),
+  )
+  const vocabFont = `700 ${VOCAB_FONT_SIZE}px ${FONT_FAMILY}`
+  const vocabLineH = Math.round(VOCAB_FONT_SIZE * 1.55)
+  const vocabLayouts = (vocabCue ? vocabCue.items : []).map((item) => {
+    ctx.font = vocabFont
+    const lines = wrapSubtitle(ctx, item.text, innerW)
+    return { item, lines, cardH: lines.length * vocabLineH + 24 }
+  })
+
+  // 按卡片边界分页，单张卡片不跨页；标注区标题与留白也作为块参与分页。
+  const blocks = []
+  if (annLayouts.length) {
+    blocks.push({ kind: 'annotHeader', h: 34 })
+    annLayouts.forEach((l) => blocks.push({ kind: 'annot', layout: l, h: l.cardH + gap }))
+    blocks.push({ kind: 'spacer', h: 20 + gap })
+  }
+  vocabLayouts.forEach((l) => blocks.push({ kind: 'vocab', layout: l, h: l.cardH + gap }))
+  if (!blocks.length) {
+    ctx.restore()
+    return
+  }
+
+  const usableH = DEMO_HEIGHT - topPad - bottomPad
+  const pages = [[]]
+  let pageH = 0
+  blocks.forEach((block) => {
+    const current = pages[pages.length - 1]
+    if (pageH + block.h > usableH && current.length) {
+      pages.push([])
+      pageH = 0
+    }
+    pages[pages.length - 1].push(block)
+    pageH += block.h
+  })
+  const pageCount = pages.length
+  const pageMs = cueDuration / pageCount
+  const pageIndex = Math.min(pageCount - 1, Math.floor(elapsed / pageMs))
+  const page = pages[pageIndex] || []
+
+  const drawAnnotation = (l, top) => {
+    const colors = annotationColors(l.item.types)
+    ctx.fillStyle = colors.bg
+    ctx.strokeStyle = colors.border
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.roundRect(cardX, top, cardW, l.cardH, 8)
+    ctx.fill()
+    ctx.stroke()
+    ctx.font = `700 ${ANNOT_TEXT_FONT}px ${FONT_FAMILY}`
+    ctx.fillStyle = BODY_COLOR
+    l.textLines.forEach((line, i) => {
+      ctx.fillText(line, cardX + 16, top + 12 + i * l.textLineH)
+    })
+    if (l.noteLines.length) {
+      ctx.font = `500 ${ANNOT_NOTE_FONT}px ${FONT_FAMILY}`
+      ctx.fillStyle = '#4b5563'
+      const noteY = top + 12 + l.textLines.length * l.textLineH + 8
+      l.noteLines.forEach((line, i) => {
+        ctx.fillText(line, cardX + 16, noteY + i * l.noteLineH)
       })
     }
-    y += cardH + gap
+  }
+  const drawVocab = ({ item, lines, cardH }, top) => {
+    ctx.fillStyle = VOCAB_CARD_BG
+    ctx.strokeStyle = VOCAB_BORDER
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.roundRect(cardX, top, cardW, cardH, 8)
+    ctx.fill()
+    ctx.stroke()
+    ctx.font = vocabFont
+    ctx.fillStyle = item.marked ? VOCAB_MARK_COLOR : BODY_COLOR
+    lines.forEach((line, li) => {
+      ctx.fillText(line, cardX + 16, top + 12 + li * vocabLineH)
+    })
+  }
+
+  let y = topPad
+  page.forEach((block) => {
+    if (block.kind === 'annotHeader') {
+      ctx.font = `600 22px ${FONT_FAMILY}`
+      ctx.fillStyle = '#6b7280'
+      ctx.fillText('标注', cardX + 16, y)
+    } else if (block.kind === 'spacer') {
+      // 标注与词汇之间只留空白，不画分割线
+    } else if (block.kind === 'annot') {
+      drawAnnotation(block.layout, y)
+    } else if (block.kind === 'vocab') {
+      drawVocab(block.layout, y)
+    }
+    y += block.h
   })
   ctx.restore()
 }
 
-function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, lineHeight, subtitleCues = [], vocabCues = []) {
+function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, lineHeight, subtitleCues = [], vocabCues = [], annotationCues = []) {
   // 对齐正文 .reader 的白底与 .reader-body 深字
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, DEMO_WIDTH, DEMO_HEIGHT)
@@ -634,8 +772,8 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
     }
   }
 
-  // 右侧词汇栏：烧录进像素，随字幕 cue 的 noteIndex 切句
-  drawVocabPanel(ctx, vocabCues, tMs)
+  // 右侧栏：烧录进像素，词汇 + 当前句全部高亮 / 下划线标注，按内容高度分页显示
+  drawVocabPanel(ctx, vocabCues, annotationCues, tMs)
 
   // 进度条
   const p = Math.min(1, tMs / (timeline.totalMs || 1))
@@ -778,6 +916,8 @@ export function useVideoDemo() {
     const subtitleCues = buildSubtitleCues(notes, timeline, paragraphs)
     // 右侧词汇栏直接烧进 Canvas；marks 只用于恢复重点红粗，不写回数据库。
     const vocabCues = buildVocabCues(notes, subtitleCues, marks)
+    // 当前句高亮 / 下划线标注独立投影到右栏，按句内字符区间匹配。
+    const annotationCues = buildAnnotationCues(annotations, subtitleCues)
     const subtitleTotal = parseNoteCards(notes).filter((c) =>
       String(c.chinese == null ? '' : c.chinese).trim(),
     ).length
@@ -810,6 +950,7 @@ export function useVideoDemo() {
         lineHeight,
         burnSubtitles ? subtitleCues : [],
         vocabCues,
+        annotationCues,
       )
       // 关键：必须 await。add() 返回 Promise，在编码器 dequeue / muxer 背压解除后才 resolve。
       // 不 await 会让 1800 帧的 VideoSample + 编码任务全部排队，直接导致内存暴涨。
@@ -841,6 +982,7 @@ export function useVideoDemo() {
       subtitleCount: subtitleCues.length,
       subtitleTotal,
       vocabCount: vocabCues.length,
+      annotationCount: annotationCues.length,
       subtitleCues,
       subtitleVtt,
       burnedIn: burnSubtitles,

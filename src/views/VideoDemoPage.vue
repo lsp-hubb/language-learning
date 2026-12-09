@@ -78,6 +78,7 @@
             <span>{{ result.wordCount }} 词 · {{ result.sentenceCount }} 句 · {{ result.paragraphCount }} 段</span>
             <span>中文字幕 {{ result.subtitleCount }}/{{ result.subtitleTotal }} 条（{{ result.burnedIn ? '已烧录进画面 + 独立轨' : '独立字幕轨' }}）</span>
             <span v-if="result.vocabCount">烧录词汇 {{ result.vocabCount }} 句</span>
+            <span v-if="result.annotationCount">标注 {{ result.annotationCount }} 句</span>
           </p>
           <video :src="videoUrl" controls class="preview"></video>
           <div class="download-row">
