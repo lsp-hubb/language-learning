@@ -263,6 +263,8 @@ const readingAll = ref(false) // 全文播放中（标题左侧按钮切换）
 const readStart = ref(null) // 正文选区起点 { para, offset(段内字符偏移) }，点朗读按钮时消费
 const loopPara = ref(-1) // 循环播放当前段的下标（-1 为无）
 let loopSelRange = null // 点循环按钮时已有的选区 {para,start,end}（整段全文坐标）；null=循环整段
+let loopStartOffset = null // 段循环内 ↑/↓ 切句后的新起点；null=从段首 / 选区首开始
+let loopSentenceIdx = -1 // 段循环中最近命中的笔记句在 sentenceList 中的下标
 let draggingSelection = false // 正在正文拖拽选词：冻结朗读高亮，避免 DOM 重排打断选区
 let readEpoch = 0 // 朗读代次：切段 / 停止 / 重读时自增，使进行中的 async 合成失效
 const readAloud = useReadAloud()
@@ -356,6 +358,8 @@ function stopReading() {
   readAloud.stop()
   loopPara.value = -1
   loopSelRange = null
+  loopStartOffset = null
+  loopSentenceIdx = -1
   sentenceIdx.value = -1
   paraLoopFromIdx.value = -1
   sentenceState.noteIndex = -1 // 停止朗读：撤销笔记卡片的高亮定位
@@ -791,6 +795,7 @@ function syncNoteCardByReadingWord(i, w) {
 function playLoop(i) {
   if (loopPara.value !== i) return
   const sel = loopSelRange
+  const start = loopStartOffset == null ? (sel ? sel.start : 0) : loopStartOffset
   const onDone = (err) => {
     if (err || loopPara.value !== i) {
       stopReading()
@@ -798,13 +803,16 @@ function playLoop(i) {
     }
     playLoop(i)
   }
-  const onWordExtra = (w) => syncNoteCardByReadingWord(i, w)
+  const onWordExtra = (w) => {
+    syncLoopSentenceByWord(i, w)
+    syncNoteCardByReadingWord(i, w)
+  }
   if (sel) {
-    speakParagraph(i, sel.start, onDone, {
+    speakParagraph(i, start, onDone, {
       end: sel.end, range: sel, preserveSelection: true, onWordExtra,
     })
   } else {
-    speakParagraph(i, 0, onDone, { preserveSelection: true, onWordExtra })
+    speakParagraph(i, start, onDone, { preserveSelection: true, onWordExtra })
   }
 }
 
@@ -820,6 +828,8 @@ function onLoopParagraph(i) {
   if (!paraSpeechInfo(i, 0)) return
   loopPara.value = i
   loopSelRange = sel
+  loopStartOffset = null
+  loopSentenceIdx = -1
   readingAll.value = false
   readStart.value = null
   // 选区已转成子段范围：立即清掉原生选区，高亮正常更新且不再抢选中
@@ -930,6 +940,59 @@ function switchSentence(delta) {
   playSentence(next)
 }
 
+// 段循环内 ↑ / ↓ 切句：句子边界复用笔记卡片定位出的 sentenceList，仍循环整段 / 原选区，
+// 只是把每轮循环的起点跳到目标句；← / → 仍按原逻辑切段。
+function loopSentenceCandidates() {
+  return sentenceList.value
+    .map((s, idx) => ({ s, idx }))
+    .filter(({ s }) => {
+      if (s.para !== loopPara.value || s.end <= s.start) return false
+      if (loopSelRange && !(s.start < loopSelRange.end && s.end > loopSelRange.start)) return false
+      return true
+    })
+}
+function syncLoopSentenceByWord(para, w) {
+  if (loopPara.value !== para || !w || typeof w.start !== 'number') return
+  const found = loopSentenceCandidates().find(({ s }) => w.start >= s.start && w.start < s.end)
+  if (found) loopSentenceIdx = found.idx
+}
+function switchLoopSentence(delta) {
+  if (loopPara.value < 0) return
+  const candidates = loopSentenceCandidates()
+  if (!candidates.length) return
+  let pos = candidates.findIndex((c) => c.idx === loopSentenceIdx)
+  if (pos < 0) {
+    const off =
+      loopStartOffset != null
+        ? loopStartOffset
+        : Array.isArray(readingRange.value)
+          ? readingRange.value[0]
+          : loopSelRange
+            ? loopSelRange.start
+            : 0
+    pos = candidates.findIndex(({ s }) => off >= s.start && off < s.end)
+    if (pos < 0) pos = delta > 0 ? -1 : 0
+  }
+  let next = pos + delta
+  if (next < 0) next = candidates.length - 1
+  if (next >= candidates.length) next = 0
+  const target = candidates[next]
+  const savedPara = loopPara.value
+  const savedSel = loopSelRange
+  stopReading()
+  loopPara.value = savedPara
+  loopSelRange = savedSel
+  readingAll.value = false
+  readStart.value = null
+  loopSentenceIdx = target.idx
+  const lo = savedSel ? savedSel.start : 0
+  const hi = savedSel ? savedSel.end : Number.MAX_SAFE_INTEGER
+  loopStartOffset = Math.max(lo, Math.min(target.s.start, hi - 1))
+  sentenceState.noteIndex = target.s.noteIdx
+  window.getSelection()?.removeAllRanges()
+  playLoop(savedPara)
+}
+
 // 段循环模式下 ← / → 切段：在正文段落序列里前后移动，首段的上一段接末段、末段的下一段接首段；
 // 跳过空段（无音频），切完立即循环新段。stopReading 清掉旧状态与在途合成，再启动新段。
 function switchLoopParagraph(delta) {
@@ -1002,7 +1065,7 @@ watch(
 // - A：启动 / 停止循环朗读全文（等价标题左侧按钮），未朗读时也能启动
 // - 悬停某段时按 C：启动该段循环朗读（有选中内容则循环选中内容，否则循环整段），再按停止
 // - 悬停某段时按 Z：启动该段逐句朗读，再按停止
-// - 朗读中空格：暂停 / 继续；逐句模式 ← / →：切句；段循环模式 ← / →：切段（首尾回绕）
+// - 朗读中空格：暂停 / 继续；逐句模式 ← / →：切句；段循环模式 ↑ / ↓：切句（仍循环整段 / 原选区）、← / →：切段（首尾回绕）
 // 均要求无修饰键、焦点不在输入框内。
 function onReadingKeydown(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -1024,6 +1087,12 @@ function onReadingKeydown(e) {
     return
   }
 
+  // 段循环模式：↑ 上一句 / ↓ 下一句（仍循环整段 / 原选区，只跳起点）。
+  if (loopPara.value >= 0 && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    e.preventDefault()
+    switchLoopSentence(e.key === 'ArrowDown' ? 1 : -1)
+    return
+  }
   // 段循环模式：← 上一段 / → 下一段。放在 readingPara 守卫之前，刚切段尚未出词时也能继续切。
   if (loopPara.value >= 0 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
     e.preventDefault()
@@ -1304,7 +1373,7 @@ function onWheel() {
           <button
             class="para-loop-btn"
             :class="{ 'is-looping': loopPara === i }"
-            :title="loopPara === i ? '停止循环播放（有选中内容时点击则改为循环选中内容；快捷键 C；← 上一段 / → 下一段，首尾回绕）' : '循环播放本段（先选中文字则循环选中内容；悬停本段按 C；循环中 ← 上一段 / → 下一段）'"
+            :title="loopPara === i ? '停止循环播放（有选中内容时点击则改为循环选中内容；快捷键 C；↑ 上一句 / ↓ 下一句仍循环整段或原选区；← 上一段 / → 下一段，首尾回绕）' : '循环播放本段（先选中文字则循环选中内容；悬停本段按 C；循环中 ↑ 上一句 / ↓ 下一句，← 上一段 / → 下一段）'"
             @mousedown.prevent.stop="() => {}"
             @click.stop="onLoopParagraph(i)"
           >
