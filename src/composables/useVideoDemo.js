@@ -44,8 +44,10 @@ const VOCAB_PANEL_X = DEMO_WIDTH - VOCAB_PANEL_W
 const BODY_MAX_WIDTH = VOCAB_PANEL_X - VOCAB_PANEL_GAP - BODY_LEFT
 const VOCAB_FONT_SIZE = 30
 const VOCAB_MARK_COLOR = '#ff1f1f'
-const VOCAB_CARD_BORDER = '#bfdbfe'
-const VOCAB_CARD_BG = 'rgba(239, 246, 255, 0.85)'
+// 右侧词汇栏与左侧正文同为白底，仅用浅灰分隔线与卡片边框区分层级
+const VOCAB_PANEL_BG = '#ffffff'
+const VOCAB_BORDER = '#e5e7eb'
+const VOCAB_CARD_BG = '#ffffff'
 const STYLE_BOLD_RED = 'boldRed'
 const STYLE_UNDERLINE = 'underline'
 const STYLE_FAVORITE = 'favorite' // 收藏句：粗体 + 蓝底深蓝字
@@ -432,9 +434,9 @@ function drawVocabPanel(ctx, vocabCues, tMs) {
   const cue = cueAtTime(vocabCues, tMs)
   if (!cue) return
   ctx.save()
-  ctx.fillStyle = '#f9fafb'
+  ctx.fillStyle = VOCAB_PANEL_BG
   ctx.fillRect(VOCAB_PANEL_X, 0, VOCAB_PANEL_W, DEMO_HEIGHT)
-  ctx.fillStyle = VOCAB_CARD_BORDER
+  ctx.fillStyle = VOCAB_BORDER
   ctx.fillRect(VOCAB_PANEL_X, 0, 2, DEMO_HEIGHT)
   ctx.beginPath()
   ctx.rect(VOCAB_PANEL_X, 0, VOCAB_PANEL_W, DEMO_HEIGHT)
@@ -447,8 +449,11 @@ function drawVocabPanel(ctx, vocabCues, tMs) {
   const lineH = Math.round(VOCAB_FONT_SIZE * 1.55)
   const topPad = 32
   const gap = 16
+  // 测量与绘制都用同一 700 粗体：原先按 item.marked 切 700/500，但绘制循环没有
+  // 逐项重设 ctx.font，同一句多张卡片会统一沿用最后一项的字重，导致卡片轻重不一。
+  const vocabFont = `700 ${VOCAB_FONT_SIZE}px ${FONT_FAMILY}`
   const layouts = cue.items.map((item) => {
-    ctx.font = `${item.marked ? '700' : '500'} ${VOCAB_FONT_SIZE}px ${FONT_FAMILY}`
+    ctx.font = vocabFont
     const lines = wrapSubtitle(ctx, item.text, cardW - 32)
     return { item, lines, cardH: lines.length * lineH + 24 }
   })
@@ -465,12 +470,13 @@ function drawVocabPanel(ctx, vocabCues, tMs) {
   layouts.forEach(({ item, lines, cardH }) => {
     if (y + cardH >= 0 && y <= DEMO_HEIGHT) {
       ctx.fillStyle = VOCAB_CARD_BG
-      ctx.strokeStyle = VOCAB_CARD_BORDER
+      ctx.strokeStyle = VOCAB_BORDER
       ctx.lineWidth = 2
       ctx.beginPath()
       ctx.roundRect(cardX, y, cardW, cardH, 8)
       ctx.fill()
       ctx.stroke()
+      ctx.font = vocabFont
       ctx.fillStyle = item.marked ? VOCAB_MARK_COLOR : BODY_COLOR
       lines.forEach((line, li) => {
         ctx.fillText(line, cardX + 16, y + 12 + li * lineH)

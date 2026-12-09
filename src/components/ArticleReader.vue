@@ -48,6 +48,8 @@ const emit = defineEmits([
 ])
 
 const hoveredPara = ref(-1)
+// 无选区右键时弹出的独立复制工具条（与有选区的批注栏完全分开）
+const copyToolbar = ref({ visible: false, x: 0, y: 0, para: -1 })
 const overlayRef = ref(null)
 
 // 朗读音色切换：在「音频准备情况」面板点选 Andrew / Emma / Ryan（原工具条循环按钮已移除）。
@@ -145,6 +147,71 @@ function onParaEnter(i) {
 }
 function onParaLeave() {
   hoveredPara.value = -1
+}
+
+// ===== 无选区右键：独立复制工具条（复制全文 / 复制当前悬停段原文）=====
+function hideCopyToolbar() {
+  copyToolbar.value.visible = false
+}
+function paraOriginalText(i) {
+  return (props.paragraphSegments[i] || []).map((s) => s.text || '').join('')
+}
+function onBodyContextMenu(e) {
+  const sel = window.getSelection()
+  // 有选区时完全交还给原有批注栏（由 ArticlePage 的 root contextmenu 处理），本工具条不出现
+  if (sel && !sel.isCollapsed && String(sel).trim()) {
+    hideCopyToolbar()
+    return
+  }
+  e.preventDefault()
+  e.stopPropagation()
+  const block = e.target?.closest?.('.para-block')
+  const blocks = block ? Array.from(document.querySelectorAll('.reader-body .para-block')) : []
+  copyToolbar.value = {
+    visible: true,
+    x: e.clientX,
+    y: e.clientY,
+    para: block ? blocks.indexOf(block) : hoveredPara.value,
+  }
+}
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0;'
+  document.body.appendChild(ta)
+  ta.select()
+  const ok = document.execCommand('copy')
+  document.body.removeChild(ta)
+  if (!ok) throw new Error('copy failed')
+}
+async function copyOriginal(scope) {
+  const whole = scope === 'all'
+  const text = whole
+    ? props.paragraphSegments.map((segs) => segs.map((s) => s.text || '').join('')).join('\n')
+    : paraOriginalText(copyToolbar.value.para)
+  hideCopyToolbar()
+  if (!text.trim()) {
+    notifyWarning(whole ? '正文为空，无可复制内容' : '当前段落为空，无可复制内容')
+    return
+  }
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text)
+    else fallbackCopy(text)
+    notifySuccess(whole ? '已复制全文原文' : '已复制当前段原文')
+  } catch (err) {
+    notifyError('复制失败，请手动复制')
+  }
+}
+function onCopyToolbarOutsideClick(e) {
+  if (!copyToolbar.value.visible) return
+  if (e.target?.closest?.('.copy-original-toolbar')) return
+  hideCopyToolbar()
+}
+function onCopyToolbarKeydown(e) {
+  if (!copyToolbar.value.visible || e.key !== 'Escape') return
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  hideCopyToolbar()
 }
 
 // ===== 笔记面板搜索联动：正文选中文本 → 通知笔记面板查找高亮 =====
@@ -1076,6 +1143,9 @@ onMounted(() => {
   document.addEventListener('mouseup', onReaderMouseUp)
   // 左侧工具条：点击工具条以外区域收起
   document.addEventListener('mousedown', onLeftToolsOutsideClick)
+  // 复制工具条：点外部 / Esc 收起（捕获阶段先于文章页的 Esc 返回列表处理）
+  document.addEventListener('mousedown', onCopyToolbarOutsideClick)
+  document.addEventListener('keydown', onCopyToolbarKeydown, true)
   // 朗读状态下空格暂停 / 继续
   document.addEventListener('keydown', onReadingKeydown)
 })
@@ -1108,6 +1178,8 @@ onUnmounted(() => {
   document.removeEventListener('mousedown', onReaderMouseDown)
   document.removeEventListener('mouseup', onReaderMouseUp)
   document.removeEventListener('mousedown', onLeftToolsOutsideClick)
+  document.removeEventListener('mousedown', onCopyToolbarOutsideClick)
+  document.removeEventListener('keydown', onCopyToolbarKeydown, true)
   document.removeEventListener('keydown', onReadingKeydown)
   abortWarmup()
   stopReading()
@@ -1127,6 +1199,7 @@ function onNewCanvas() {
   overlayRef.value?.clearCanvas?.()
 }
 function onWheel() {
+  hideCopyToolbar()
   emit('scrollAway')
 }
 
@@ -1218,6 +1291,7 @@ function onWheel() {
       <div
         class="reader-body"
         :style="{ fontSize: props.fontSize + 'px' }"
+        @contextmenu="onBodyContextMenu"
       >
         <div
           v-for="(segments, i) in renderParagraphs"
@@ -1296,6 +1370,21 @@ function onWheel() {
         @auto-retry="autoRetryWarmup"
         @select-voice="selectVoice"
       />
+      <Teleport to="body">
+        <div
+          v-if="copyToolbar.visible"
+          class="copy-original-toolbar"
+          :style="{ left: copyToolbar.x + 'px', top: copyToolbar.y + 'px' }"
+          @mousedown.prevent.stop
+          @click.stop
+          @contextmenu.prevent.stop
+          @wheel.prevent.stop
+        >
+          <button class="copy-tb-btn" title="复制当前悬停段原文" @click="copyOriginal('para')">复制当前段原文</button>
+          <div class="copy-tb-divider"></div>
+          <button class="copy-tb-btn" title="复制全文原文" @click="copyOriginal('all')">复制全文原文</button>
+        </div>
+      </Teleport>
 
     </div>
   </div>
@@ -1737,5 +1826,41 @@ function onWheel() {
 .lt-cbtn-primary:hover {
   background: #f0e8d8;
   border-color: #8b3a2a;
+}
+/* 无选区右键的独立复制工具条（与批注栏互斥） */
+.copy-original-toolbar {
+  position: fixed;
+  z-index: 9997;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+  transform: translate(-50%, -100%);
+  user-select: none;
+}
+.copy-tb-btn {
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #334155;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.copy-tb-btn:hover {
+  background: #f1f5f9;
+  color: #2563eb;
+}
+.copy-tb-divider {
+  width: 1px;
+  height: 18px;
+  background: #e2e8f0;
+  margin: 0 2px;
 }
 </style>

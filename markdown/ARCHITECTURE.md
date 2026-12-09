@@ -23,7 +23,7 @@
 12. **英文单词数统计** — 工具栏实时显示文章单词数（按空白切分）
 13. **手动查词卡片** — 默认开启（`useWordLookup.showManualCard` 缺省值 `true`，进入文章页即显示，工具栏「查词」下拉主按钮呈 `primary`）；**开关状态持久化**：与「自动查词」一同存 `localStorage.wordLookupSettings`（`{auto,manual}`），每次 `useWordLookup()` 初始化时读取恢复退出前状态，任一开关变化经 `watch` 自动写回，不再固定默认；Ctrl+Shift+Z **或工具栏「查词」下拉 →「手动查词」项**开关（下拉主按钮 `primary` 高亮反映手动 / 自动任一开启，与 `showManualCard` 双向一致）；显示时**不自动聚焦输入框**（`ManualWordCard` 的 `visible` watch 非 immediate），避免抢占焦点使 T / k / i 等单字母快捷键被 `INPUT` 守卫吞掉。支持输入查词、一键复制、**清空**（清空输入内容与查询结果，并中断进行中的请求、清联想词与复制态）、联想词下拉（超出最大高度可滚动；**默认不高亮**，高亮由鼠标悬停或 ↑/↓ 产生且唯一，鼠标移出浮层即熄灭，高亮项自动滚入可视区）、任意拖动、位置记忆（`localStorage._manual_word_card_pos`）；查词结果自动播放英式发音（受左侧工具条喇叭按钮统一开关控制，自动 / 手动查词共用），音标区可悬停切换英式/美式发音；卡片打开时正文选中文本自动填入查询；**联想层不响应 Esc**（Esc 完全交给文章页全局处理：关其它浮层 / 返回；不会关闭联想层也不会被它拦截），关闭整张卡片须用 Ctrl+Shift+Z 或工具栏「查词」下拉的「手动查词」项
 14. **状态恢复** — 刷新/重启后自动回到上次浏览的文件夹或文章页面
-15. **浮动批注栏开关已移除，仅右键弹出** — 顶部工具栏不再提供「启用/禁用浮动批注栏」的小箭头（▲/▼）按钮。**选中文本不会自动弹出栏**：`onMouseUp` 中仅当 `e.button === 2`（右键）才把 `annotToolbarVisible` 置 true，左键 mouseup 只记录选区（`pendingSelection`）并收起栏。弹出动作**只来自正文右键**：选中文本（含双击选中）后**鼠标右键单击**即 `preventDefault()` 阻止系统菜单、启用 `annotToolbarEnabled` 并经 `onMouseUp` 在光标处显示浮动批注栏；无选区时保留系统菜单。`onClearSelection` 仅处理左键（右 `mousedown` 不清除选区），确保右键时选区保留。**允许在已有批注（如红色下划线）之上选中单词再叠加另一种批注**：`onMouseUp` 不再因"选区与已有批注重叠"而隐藏工具栏（否则在下划线短语内右键无法弹出浮动栏来标注单词）；同种类型重叠仍由 `createAnnotation` 拦截（`a.type === type` 时才拒绝），不同类型可自由叠加。
+15. **浮动批注栏开关已移除，仅右键弹出** — 顶部工具栏不再提供「启用/禁用浮动批注栏」的小箭头（▲/▼）按钮。**选中文本不会自动弹出栏**：`onMouseUp` 中仅当 `e.button === 2`（右键）才把 `annotToolbarVisible` 置 true，左键 mouseup 只记录选区（`pendingSelection`）并收起栏。弹出动作**只来自正文右键**：选中文本（含双击选中）后**鼠标右键单击**即 `preventDefault()` 阻止系统菜单、启用 `annotToolbarEnabled` 并经 `onMouseUp` 在光标处显示浮动批注栏；无选区时 `ArticleReader.onBodyContextMenu` 拦截系统菜单，改为弹出独立的复制工具条（`copy-original-toolbar`）：「复制当前段原文」按右键所在 `.para-block` 取 `paragraphSegments` 纯文本，「复制全文原文」按 `\n` 拼接全部段落原文；两个按钮与有选区时的批注栏互斥，点外部 / Esc / 滚动收起，复制走 Clipboard API 并保留 `execCommand` 降级。`onClearSelection` 仅处理左键（右 `mousedown` 不清除选区），确保右键时选区保留。**允许在已有批注（如红色下划线）之上选中单词再叠加另一种批注**：`onMouseUp` 不再因"选区与已有批注重叠"而隐藏工具栏（否则在下划线短语内右键无法弹出浮动栏来标注单词）；同种类型重叠仍由 `createAnnotation` 拦截（`a.type === type` 时才拒绝），不同类型可自由叠加。
     浮动栏与顶栏内嵌按钮是**互斥**的两套入口，由 `annotToolbarEnabled` 决定：
 
 |        `annotToolbarEnabled`        |    顶栏内嵌「高亮/下划线」按钮     |                         浮动批注栏                          |
@@ -155,7 +155,7 @@ Language-learning/
 │       ├── ContentArea.vue             # 主内容区（文件夹+文章网格）
 │       ├── ArticleCard.vue             # 文章卡片（收藏 SVG 书签图标 + 复习 📜 按钮，卡片点击与复习按钮均当前标签打开）+ 右键重命名/移动到文件夹
 │       ├── ArticleToolbar.vue          # 顶部工具栏（返回/编辑/计时器/链接/查词下拉/「导出」下拉：PDF 导出 + 生成视频新标签打开 /video-demo?article=<id>）
-│       ├── ArticleReader.vue           # 文章阅读区（段落/批注标记/收藏句加粗/画布/左侧工具侧边栏/音频准备查看器开关）
+│       ├── ArticleReader.vue           # 文章阅读区（段落/批注标记/收藏句加粗/画布/左侧工具侧边栏/音频准备查看器开关/无选区右键原文复制工具条）
 │       ├── AudioStatusPanel.vue        # 音频准备情况查看器（只读查询三音色缓存就绪状态 + 逐段明细 + 一键预热）
 │       ├── ArticleEditor.vue           # 文章编辑器（标题+正文输入框）
 │       ├── AnnotToolbar.vue            # 浮动批注工具栏（高亮/下划线）
@@ -527,7 +527,7 @@ App.vue
 > 命名说明：组件 / composable / 工具已分别改名为 `RedLineOverlay` / `useRedLine` / `strokePersist`，代码中不再有 canvas 渲染依赖；仅 MySQL 表 `canvas_strokes`、API 路径 `/api/canvas-strokes/:articleId` 与 localStorage 历史键 `_canvas_strokes_<articleId>` 沿用旧名，属既有数据契约，改动需迁移数据，故保留。
 
 - **永久开启**：`drawMode` 恒为 `true`，无开关按钮、无 `Ctrl+R`、无「完成并关闭」按钮；SVG 覆盖层根 `pointer-events:none`，正文可正常选中文本与 hover 批注
-- **右键回归原逻辑**：不再有 `onCanvasContextMenu` / `autoAddLines` 开关；正文内有选区时右键仍是原来的手动注释浮栏，无选区时直接走浏览器右键
+- **右键回归原逻辑**：不再有 `onCanvasContextMenu` / `autoAddLines` 开关；正文内有选区时右键仍是原来的手动注释浮栏，无选区时改为独立的原文复制工具条（当前段 / 全文），不再走浏览器系统右键
 - **工具**：无手画工具、无模式切换；「清空全部红线标记」按钮已并入左侧工具条按钮组（悬停展开）。无样式切换控件、色板
 - **下划线样式固定为红色波浪线 + 红色背景**（参考 `下划线.html` 的 `.wavy-bg` 组合效果）：细密波浪（振幅 `WAVY_AMP=2`、波长 `WAVY_WAVELEN=12`）用浅红 `#e06c75`；背景块是覆盖文字行盒的半透明红底 `rgba(224,108,117,0.15)`。SVG 覆盖层在正文之上且根元素 `pointer-events:none`，红底半透明让文字透出（文字仍可选中）；高度取笔迹 `h`（`Range.getClientRects()` 行高），左右各外扩 2px，波浪线仍落在行盒下方 `LINE_GAP` 处。笔迹固定带 `style:'redWavyBg'`；旧格式笔迹加载时直接丢弃，不再渲染
 - **渲染**：`renderedStrokes` computed 按 `_strokeGeom(s)`（内部 `_textLineGeom(t)` 用 Range 按文本区间重测）生成每条线的红底 `<rect>` 与波浪 `<path>`（cos 采样复刻原 canvas 曲线）；`renderTick` 在布局变化（字号 / 折行 / 侧栏 / 切文章 / ResizeObserver）后强制重测。`strokes` 数组是唯一数据源，不再有 canvas 位图与 dataURL 快照
