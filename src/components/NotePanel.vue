@@ -51,7 +51,7 @@
 
         <!-- 笔记列表 -->
         <div v-if="notes.length" class="notes-container">
-          <!-- 卡片内右键 = 进入「重新录入」；词汇项上的右键（复制）用 .stop 阻止冒泡，二者互不干扰 -->
+          <!-- 悬停卡片按 Enter 或卡片内右键 = 进入「重新录入」；词汇项上的右键（复制）用 .stop 阻止冒泡，二者互不干扰 -->
           <div
             v-for="(n, i) in notes"
             :key="i"
@@ -115,7 +115,7 @@
                     v-for="(v, vi) in editVocabItems"
                     :key="vi"
                     :class="{ 'vocab-marked': isMarked(i, v) }"
-                    :title="'删除：' + v"
+                    :aria-label="'删除：' + v"
                     @click.stop="removeEditVocab(vi)"
                   ><span v-html="highlight(v, i)"></span></li>
                 </ul>
@@ -1218,6 +1218,36 @@ export default {
         const tag = ((e.target && e.target.tagName) || '').toLowerCase()
         if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return
         if (e.key !== 'Enter') return
+        const onButton = !!(
+          e.target && e.target.closest && e.target.closest('button, a, [role="button"]')
+        )
+        // 编辑态：悬停正在编辑的卡片范围时 Enter 即保存，无需把焦点移回 textarea。
+        // e.repeat 防止长按 Enter 保存后立刻又进入编辑；按钮上的 Enter 交给按钮自身。
+        if (
+          !e.repeat &&
+          !onButton &&
+          this.editingIndex >= 0 &&
+          this.hoveredCardIndex === this.editingIndex
+        ) {
+          e.preventDefault()
+          this.saveCardEdit()
+          return
+        }
+        // 编辑态下其它位置的 Enter 不做匹配跳转，避免误操作
+        if (this.editingIndex >= 0) return
+        // 悬停普通笔记卡片时：Enter 直接进入该卡片的重新录入（编辑区里的 Enter 由 onEditEnterKey 保存）。
+        // 优先于匹配跳转；集中卡片为只读视图，不在此触发。
+        if (
+          !e.repeat &&
+          !onButton &&
+          !this.markedPanelVisible &&
+          this.hoveredCardIndex >= 0 &&
+          this.hoveredCardIndex < this.notes.length
+        ) {
+          e.preventDefault()
+          this.startEdit(this.hoveredCardIndex)
+          return
+        }
         // 优先处理反向联动：正文存在高亮命中 → 回车在正文命中间循环跳转
         if (this.nextReaderHit()) {
           e.preventDefault()
@@ -1730,8 +1760,17 @@ export default {
         return
       }
       this.notes = next
+      // 判断本次是否只是删掉几条词汇：英文 / 中文未变，且新词汇都是原词汇的子集。
+      // 这种「顺手清理」不算重新录入，下面只同步删除被移除词条的标记，其余红色重点保留。
+      const original = backup[i] || {}
+      const originalVocab = (original.vocabItems || []).slice()
+      const nextVocab = (parsed[0].vocabItems || []).slice()
+      const onlyVocabRemoved =
+        (parsed[0].english || '') === (original.english || '') &&
+        (parsed[0].chinese || '') === (original.chinese || '') &&
+        nextVocab.every((v) => originalVocab.includes(v))
       // 重建重点标记：
-      // - 当前重新录入的这张卡片：其原有重点标记全部清空（内容已换，旧标记不再有意义）
+      // - 当前卡片：真正重新录入时清空旧标记；只删词汇时保留仍在的词汇标记
       // - 其余卡片：标记原样保留，仅按卡片增减数量整体位移索引
       // - 重建后的结果会随 saveMarked 落库，清空与保留都会持久化
       const added = parsed.length - 1
@@ -1742,7 +1781,12 @@ export default {
         const idx = Number(key.slice(0, sep))
         const vocab = key.slice(sep + 2)
         if (Number.isNaN(idx)) return
-        if (idx === i) return // 本卡片：清空，不再保留
+        if (idx === i) {
+          // 仅删词汇：保留仍存在的词条的标记，被删词条的标记自然丢弃；
+          // 真正重新录入（英文 / 中文变了或新增了词汇）：整卡旧标记清空。
+          if (onlyVocabRemoved && nextVocab.includes(vocab)) marks[key] = true
+          return
+        }
         if (idx < i) {
           marks[key] = true // 前面的卡片索引不变
         } else {
@@ -2443,6 +2487,9 @@ export default {
 }
 .edit-vocab-list li {
   padding-left: 26px;
+  padding-right: 10px;
+  border-radius: 999px;
+  transition: background 0.15s, box-shadow 0.15s;
 }
 .edit-vocab-list li::before {
   content: '×';
@@ -2452,11 +2499,10 @@ export default {
 .edit-vocab-list li.vocab-marked::before {
   color: #ff1f1f;
 }
+/* 悬停删除项：容器用 #eebe77 静态高亮；词条本身不变红（红色仍只表示重点标记） */
 .edit-vocab-list li:hover {
-  color: #f56c6c;
-}
-.edit-vocab-list li.vocab-marked:hover {
-  color: #ff1f1f;
+  background: rgba(238, 190, 119, 0.14);
+  box-shadow: 0 0 10px 2px rgba(238, 190, 119, 0.5), inset 0 0 6px rgba(238, 190, 119, 0.2);
 }
 
 /* 重点集中卡片：顶部「重点」按钮弹出的只读卡片（与输入区同为 fixed 弹出、不随滚动），
