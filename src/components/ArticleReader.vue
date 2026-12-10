@@ -1274,6 +1274,15 @@ function onWheel() {
   emit('scrollAway')
 }
 
+// 红线镜像给笔记面板：覆盖层内部 strokes 是响应式 ref，暴露后由 computed 持续跟踪
+const redlines = computed(() => overlayRef.value?.strokes || [])
+function addRedLineRange(pos) {
+  return overlayRef.value?.addRedLineRange?.(pos) || false
+}
+function deleteRedLineGroup(groupId) {
+  return overlayRef.value?.deleteGroup?.(groupId) || false
+}
+defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
 
 </script>
 

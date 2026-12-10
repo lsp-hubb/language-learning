@@ -240,6 +240,7 @@ async function annotateFromClipboard(type, color) {
   if (note) closeWordCard()
 }
 const annotationBridge = inject('annotationBridge', null)
+const readerRef = ref(null) // 阅读器实例：红线镜像需要读写覆盖层 strokes
 if (annotationBridge) {
   annotationBridge.value = {
     annotations,
@@ -291,6 +292,10 @@ if (annotationBridge) {
     onAnnotMouseEnter: (e, a) => onAnnotMouseEnter(e, a),
     onAnnotMouseLeave: () => onAnnotMouseLeave(),
     onAnnotClick: (e, a) => onAnnotClick(e, a),
+    // 红线镜像：笔记侧读取同一份 strokes，并复用覆盖层的增 / 删入口（仍走原写入器落库）
+    redlines: computed(() => readerRef.value?.redlines || []),
+    addRedLineRange: (pos) => readerRef.value?.addRedLineRange?.(pos) || false,
+    deleteRedLineGroup: (groupId) => readerRef.value?.deleteRedLineGroup?.(groupId) || false,
   }
 }
 onUnmounted(() => {
@@ -771,6 +776,7 @@ onUnmounted(() => {
       <template v-if="article">
         <ArticleReader
           v-if="!isEditing"
+          ref="readerRef"
           :article="article"
           :paragraph-segments="paragraphSegments"
           :draw-mode="drawMode"

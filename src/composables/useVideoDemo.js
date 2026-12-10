@@ -43,6 +43,9 @@ const VOCAB_PANEL_GAP = 48
 const VOCAB_PANEL_X = DEMO_WIDTH - VOCAB_PANEL_W
 const BODY_MAX_WIDTH = VOCAB_PANEL_X - VOCAB_PANEL_GAP - BODY_LEFT
 const VOCAB_FONT_SIZE = 30
+// 右栏词汇：只有英文字母用粗体，中文等非英文字符用常规字重
+const VOCAB_FONT_BOLD = `700 ${VOCAB_FONT_SIZE}px ${FONT_FAMILY}`
+const VOCAB_FONT_REGULAR = `400 ${VOCAB_FONT_SIZE}px ${FONT_FAMILY}`
 const VOCAB_MARK_COLOR = '#ff1f1f'
 // 右侧词汇栏与左侧正文同为白底，仅用浅灰分隔线与卡片边框区分层级
 const VOCAB_PANEL_BG = '#ffffff'
@@ -558,10 +561,10 @@ function drawVocabPanel(ctx, vocabCues, annotationCues, tMs) {
   const annLayouts = (annotCue ? annotCue.items : []).map((item) =>
     layoutAnnotationItem(ctx, item, innerW),
   )
-  const vocabFont = `700 ${VOCAB_FONT_SIZE}px ${FONT_FAMILY}`
+  // 换行仍按粗体测量：英文字母以最宽状态排布，绘制时非英文改用常规字重不会溢出
   const vocabLineH = Math.round(VOCAB_FONT_SIZE * 1.55)
   const vocabLayouts = (vocabCue ? vocabCue.items : []).map((item) => {
-    ctx.font = vocabFont
+    ctx.font = VOCAB_FONT_BOLD
     const lines = wrapSubtitle(ctx, item.text, innerW)
     return { item, lines, cardH: lines.length * vocabLineH + 24 }
   })
@@ -627,10 +630,17 @@ function drawVocabPanel(ctx, vocabCues, annotationCues, tMs) {
     ctx.roundRect(cardX, top, cardW, cardH, 8)
     ctx.fill()
     ctx.stroke()
-    ctx.font = vocabFont
     ctx.fillStyle = item.marked ? VOCAB_MARK_COLOR : BODY_COLOR
     lines.forEach((line, li) => {
-      ctx.fillText(line, cardX + 16, top + 12 + li * vocabLineH)
+      const y = top + 12 + li * vocabLineH
+      let x = cardX + 16
+      // 按「连续英文字母 / 非英文字母」分段切换字重，中文等字符保持常规
+      const segments = line.match(/[A-Za-z]+|[^A-Za-z]+/g) || []
+      segments.forEach((seg) => {
+        ctx.font = /^[A-Za-z]/.test(seg) ? VOCAB_FONT_BOLD : VOCAB_FONT_REGULAR
+        ctx.fillText(seg, x, y)
+        x += ctx.measureText(seg).width
+      })
     })
   }
 

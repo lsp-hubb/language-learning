@@ -138,15 +138,19 @@
                 @contextmenu="onEnglishContextMenu($event)"
               >
                 <template v-for="seg in englishSegments(n, i)" :key="seg.key"
-                  ><span v-if="!seg.anns.length" v-html="pieceHtml(seg)"></span
+                  ><span v-if="!seg.anns.length && !seg.redGroups.length" v-html="pieceHtml(seg)"></span
                   ><span
                     v-else
                     class="annotated"
-                    :class="seg.match ? [] : annotClasses(seg.anns)"
-                    :style="seg.match ? {} : annotStyle(seg.anns)"
+                    :class="[
+                      ...(seg.match ? [] : annotClasses(seg.anns)),
+                      ...(seg.redGroups.length ? ['note-redline'] : []),
+                    ]"
+                    :style="seg.match ? {} : annotStyle(seg.anns, seg.redGroups.length > 0)"
                     :data-annot-id="annotIds(seg.anns)"
-                    @mouseenter="onAnnotEnter($event, annotPrimary(seg.anns))"
-                    @mouseleave="onAnnotLeave()"
+                    :data-red-group-id="seg.redGroups.join(' ')"
+                    @mouseenter="onAnnotEnter($event, annotPrimary(seg.anns)); onNoteRedEnter(seg.redGroups)"
+                    @mouseleave="onAnnotLeave(); onNoteRedLeave()"
                     @click.stop="onAnnotClick($event, annotPrimary(seg.anns))"
                     ><span v-html="pieceHtml(seg)"></span></span
                 ></template>
@@ -504,6 +508,7 @@ export default {
       favEditIndex: -1, // 收藏集中视图中处于「编辑」态（显出删除按钮）的卡片下标，-1 表示无
       markedExporting: false, // 批注 / 重点 / 句子图片导出进行中
       hoveredCardIndex: -1, // 当前鼠标悬停的笔记卡片下标（供 Z 逐句循环该句 / C 从句循环该段，-1 表示无）
+      hoveredRedGroupId: null, // 当前悬停的笔记红线组（q 整组删除，与正文红线共用同一份 strokes）
     }
   },
   computed: {
@@ -689,6 +694,32 @@ export default {
         e.preventDefault()
         e.stopPropagation()
         this.toggleCardParaLoop(this.hoveredCardIndex)
+        return
+      }
+      // r：笔记英文行选区 → 正文坐标加红线（跨行截断只画第一行），与正文 r 同源落库
+      if (k === 'r') {
+        if (!this.selectionInEnglishRow()) return
+        e.preventDefault()
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation()
+        else e.stopPropagation()
+        const pos = this.selectionRangeInEnglishRow()
+        const b = this.bridge()
+        if (pos && b && b.addRedLineRange) {
+          b.addRedLineRange(pos)
+          window.getSelection?.()?.removeAllRanges()
+        }
+        return
+      }
+      // q：悬停笔记红线时整组删除，优先消费，避免文章页再按批注删一条
+      if (k === 'q') {
+        if (!this.hoveredRedGroupId) return
+        const b = this.bridge()
+        if (!b || !b.deleteRedLineGroup) return
+        e.preventDefault()
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation()
+        else e.stopPropagation()
+        b.deleteRedLineGroup(this.hoveredRedGroupId)
+        this.hoveredRedGroupId = null
         return
       }
       if (k !== 'e' && k !== 'w') return
@@ -1843,6 +1874,36 @@ export default {
       const a = b.annotations
       return Array.isArray(a) ? a : a.value || []
     },
+    // 红线列表：与批注共用一座桥，但数据是覆盖层的 strokes（按 groupId 分组）
+    bridgeRedLines() {
+      const b = this.bridge()
+      if (!b || !b.redlines) return []
+      const r = b.redlines
+      return Array.isArray(r) ? r : r.value || []
+    },
+    // 同一 groupId 可能对应正文多个视觉行，按约定只取第一行（段序 / 字符序最小者）
+    firstRedLineByGroup() {
+      const map = new Map()
+      for (const s of this.bridgeRedLines()) {
+        if (!s || !s.groupId || !s.t) continue
+        const cur = {
+          groupId: s.groupId,
+          paragraphIndex: Number(s.t.pIdx) - 1,
+          startOffset: Number(s.t.start),
+          endOffset: Number(s.t.end),
+        }
+        if (!Number.isFinite(cur.paragraphIndex) || !Number.isFinite(cur.startOffset) || !Number.isFinite(cur.endOffset)) continue
+        const prev = map.get(cur.groupId)
+        if (
+          !prev ||
+          cur.paragraphIndex < prev.paragraphIndex ||
+          (cur.paragraphIndex === prev.paragraphIndex && cur.startOffset < prev.startOffset)
+        ) {
+          map.set(cur.groupId, cur)
+        }
+      }
+      return Array.from(map.values())
+    },
     // 当前选区是否落在笔记英文行内（e / w 快捷键与右键工具栏据此生效）
     selectionInEnglishRow() {
       const sel = window.getSelection && window.getSelection()
@@ -1929,8 +1990,9 @@ export default {
       const text = n && n.english ? n.english : ''
       if (!text) return []
       const anns = this.bridgeAnns()
-      // 本行批注覆盖区间（投影到本行）
+      // 本行批注 / 红线覆盖区间（投影到本行）
       const hits = []
+      const redHits = []
       // 本行在正文中的落点（normKey 只做等长替换，偏移可直接用）
       const anchor = this.lineAnchor(text)
       if (anchor) {
@@ -1942,6 +2004,14 @@ export default {
           const e = Math.min(text.length, a.endOffset - base)
           if (e <= s) continue
           hits.push({ ann: a, start: s, end: e })
+        }
+        // 红线镜像：只取每组第一视觉行，按正文坐标投影到本行
+        for (const r of this.firstRedLineByGroup()) {
+          if (r.paragraphIndex !== anchor.paragraphIndex) continue
+          const s = Math.max(0, r.startOffset - base)
+          const e = Math.min(text.length, r.endOffset - base)
+          if (e <= s) continue
+          redHits.push({ red: r, start: s, end: e })
         }
       }
       if (!anchor && !hits.length) {
@@ -1966,12 +2036,16 @@ export default {
       if (q) {
         matchRanges.push(...findWholeWordMatches(this.normKey(text), q))
       }
-      if (!hits.length && !matchRanges.length) {
-        return [{ text, anns: [], match: false, start: 0, key: 't0' }]
+      if (!hits.length && !redHits.length && !matchRanges.length) {
+        return [{ text, anns: [], redGroups: [], match: false, start: 0, key: 't0' }]
       }
-      // 合并批注边界与搜索命中边界，统一切分（一段可同时既属于批注又命中搜索）
+      // 合并批注 / 红线边界与搜索命中边界，统一切分（一段可同时命中多种标记）
       const pts = new Set([0, text.length])
       for (const h of hits) {
+        pts.add(h.start)
+        pts.add(h.end)
+      }
+      for (const h of redHits) {
         pts.add(h.start)
         pts.add(h.end)
       }
@@ -1986,16 +2060,19 @@ export default {
         const end = sorted[i + 1]
         if (start >= end) continue
         const covering = hits.filter((h) => h.start <= start && h.end >= end)
+        const coveringReds = redHits.filter((h) => h.start <= start && h.end >= end)
         const match = matchRanges.some(([s, e]) => s <= start && e >= end)
         const current = match && cardIndex === this.currentCardIndex
-        // key 编码覆盖本段的全部批注 id 与是否命中：叠加 / 删除批注、或搜索词变化都会改变 key，
-        // 强制重建 DOM，避免沿用旧节点导致高亮 / 批注样式不刷新（要刷新页面才显示）
-        const key = covering.length
-          ? 'a' + start + '_' + covering.map((h) => h.ann.id).join(',') + (match ? '_m' : '')
+        // key 编码覆盖本段的全部批注 / 红线 id 与是否命中：叠加 / 删除标记都会改变 key，
+        // 强制重建 DOM，避免沿用旧节点导致高亮 / 红线样式不刷新（要刷新页面才显示）
+        const ids = covering.map((h) => h.ann.id).concat(coveringReds.map((h) => h.red.groupId))
+        const key = ids.length
+          ? 'a' + start + '_' + ids.join(',') + (match ? '_m' : '')
           : 't' + start + (match ? '_m' : '')
         segs.push({
           text: text.slice(start, end),
           anns: covering.map((h) => h.ann),
+          redGroups: coveringReds.map((h) => h.red.groupId),
           match,
           current,
           start,
@@ -2009,12 +2086,19 @@ export default {
       return [...new Set((anns || []).map((a) => a.type))]
     },
     // 高亮取批注自身颜色（与正文一致）
-    annotStyle(anns) {
+    annotStyle(anns, hasRed = false) {
       const h = (anns || []).find((a) => a.type === 'highlight')
       // 黄色高亮用纯色，取原渐变 #fff9b0→#fff176 的中段色，与正文 ArticleReader 一致。
-      // 高亮 span 绝不能有左右 padding / 圆角，否则 ::selection 只覆盖字形区，
+      // 与红线叠加时先把红色半透明底铺在上层，再保留黄色高亮底色。
+      // span 绝不能有左右 padding / 圆角，否则 ::selection 只覆盖字形区，
       // padding 区会露出底色或留白，把连续选区切断。
-      return h ? { background: '#fff593' } : {}
+      return h
+        ? {
+            background: hasRed
+              ? 'linear-gradient(rgba(224,108,117,0.15), rgba(224,108,117,0.15)), #fff593'
+              : '#fff593',
+          }
+        : {}
     },
     // 一处叠了多个批注时高亮优先（与正文 pMap 一致），用于卡片弹出
     annotPrimary(anns) {
@@ -2068,6 +2152,14 @@ export default {
     onAnnotClick(e, a) {
       const b = this.bridge()
       if (b && b.onAnnotClick && a) b.onAnnotClick(e, a)
+    },
+    // 悬停笔记红线 span：记录当前组，q 键整组删除（与正文红线共用 strokes）
+    onNoteRedEnter(groups) {
+      if (!groups || !groups.length) return
+      this.hoveredRedGroupId = groups[0]
+    },
+    onNoteRedLeave() {
+      this.hoveredRedGroupId = null
     },
     // 循环播放该句英文：复用正文逐句循环。再次点当前卡片 = 停止（置 -1 发请求，
     // ArticleReader watch 到后 stopReading）；点其它卡片 = 切换目标并循环。
@@ -2424,16 +2516,16 @@ export default {
   font-family: 'Microsoft YaHei', '微软雅黑', sans-serif;
   text-align: justify;
 }
-/* 英文/中文区域内鼠标选中文本时，选中态颜色用匹配高亮同款蓝色（#409eff） */
+/* 英文/中文区域内鼠标选中文本：与正文 .reader-body ::selection 同款粉色，避免两侧选中态不一致 */
 .english-text::selection,
 .chinese-text::selection {
-  background: #409eff;
-  color: #fff;
+  background: #fce4ec;
+  color: #333;
 }
-/* 高亮 span 内被选中的文字同样用蓝色覆盖，避免黄色渐变从字形区透出 */
+/* 高亮 span 内被选中的文字同样用粉色覆盖，避免黄色渐变从字形区透出 */
 .annotated.highlight::selection {
-  background: #409eff;
-  color: #fff;
+  background: #fce4ec;
+  color: #333;
 }
 
 .vocab-section {
@@ -2997,5 +3089,24 @@ export default {
 }
 .annotated.underline:hover {
   text-decoration-color: #c0392b;
+}
+/* 红线镜像：红底 + 直接复刻正文 SVG 的 cos 采样波（振幅 2 / 波长 12 / 圆头圆角）。
+   不用 text-decoration：浏览器 wavy 两端生硬，且选中时会跟着 currentColor 变黑。 */
+.annotated.note-redline {
+  position: relative;
+  background: rgba(224, 108, 117, 0.15);
+  text-decoration: none;
+}
+.annotated.note-redline::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* 波高 6px，中心距顶 3px：bottom -8px 使波纹中心落在文字下方 5px */
+  bottom: -8px;
+  height: 6px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6' viewBox='0 0 12 6'%3E%3Cpath d='M0 5 L1 4.7 L2 4 L3 3 L4 2 L5 1.3 L6 1 L7 1.3 L8 2 L9 3 L10 4 L11 4.7 L12 5' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    repeat-x left center / 12px 6px;
+  pointer-events: none;
 }
 </style>

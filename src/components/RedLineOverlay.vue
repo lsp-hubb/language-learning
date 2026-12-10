@@ -673,6 +673,94 @@ function applySelectionLines() {
   window.getSelection?.()?.removeAllRanges()
 }
 
+// ===== 供笔记英文行镜像调用：按正文坐标加 / 删红线 =====
+// 笔记侧选区已换算成正文段落坐标；这里只取其第一视觉行（跨行选区截断），
+// 生成与正文选中加线同格式的 stroke，仍走同一份 strokes 与写入器。
+function _rangeForTextAnchor(t) {
+  const block = _blocks()[t.pIdx]
+  if (!block) return null
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false)
+  let node
+  let nodeStart = 0
+  let startNode
+  let startOff
+  let endNode
+  let endOff
+  while ((node = walker.nextNode())) {
+    const len = node.nodeValue.length
+    if (!len) continue
+    if (!startNode && t.start >= nodeStart && t.start <= nodeStart + len) {
+      startNode = node
+      startOff = t.start - nodeStart
+    }
+    if (t.end >= nodeStart && t.end <= nodeStart + len) {
+      endNode = node
+      endOff = t.end - nodeStart
+      break
+    }
+    nodeStart += len
+  }
+  if (!startNode || !endNode) return null
+  const r = document.createRange()
+  try {
+    r.setStart(startNode, startOff)
+    r.setEnd(endNode, endOff)
+  } catch {
+    return null
+  }
+  return r
+}
+function _firstLineTextRange(t) {
+  const blocks = _blocks()
+  if (!blocks[t.pIdx]) return null
+  const range = _rangeForTextAnchor(t)
+  const cr = overlayEl.value?.getBoundingClientRect()
+  if (!range || !cr) return null
+  const chars = _selectionCharRects(range, blocks, cr).filter((c) => c.pIdx === t.pIdx)
+  if (!chars.length) return null
+  const firstTop = chars[0].top
+  const line = chars.filter((c) => Math.abs(c.top - firstTop) <= 3)
+  return {
+    start: Math.min(...line.map((c) => c.start)),
+    end: Math.max(...line.map((c) => c.end)),
+  }
+}
+function addRedLineRange(pos) {
+  if (_switching || _disposed || !pos) return false
+  const pIdx = Number(pos.paragraphIndex) + 1 // ArticlePage.paragraphs 无标题，overlay blocks 含标题
+  const start = Number(pos.startOffset)
+  const end = Number(pos.endOffset)
+  if (!Number.isInteger(pIdx) || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false
+  const line = _firstLineTextRange({ pIdx, start, end })
+  if (!line || line.end <= line.start) return false
+  const t = { pIdx, start: line.start, end: line.end }
+  const same = (s) => s.t && s.t.pIdx === t.pIdx && s.t.start === t.start && s.t.end === t.end
+  // 同一区间再次按 r：整组取消（本入口每组只有一条首行 stroke）
+  const existing = strokes.value.find((s) => s.origin === 'selection' && same(s))
+  if (existing) {
+    deleteGroup(existing.groupId)
+    return true
+  }
+  const geom = _textLineGeom(t)
+  const groupId = _newSelectionGroupId()
+  strokes.value.push({
+    type: 'double',
+    origin: 'selection',
+    groupId,
+    style: 'redWavyBg',
+    color: RED_WAVY_COLOR,
+    h: geom?.h || 24,
+    x1: geom?.x1 || 0,
+    y1: geom?.y || 0,
+    x2: geom?.x2 || 0,
+    y2: geom?.y || 0,
+    t,
+  })
+  _redrawAll()
+  _commitStrokes()
+  return true
+}
+
 // ===== 悬停命中 =====
 // document 级 mousemove 做几何命中：不依赖 SVG 子元素 pointer-events
 // （根元素 pointer-events:none 时子路径事件不可靠），也不吞正文选区 / 批注 hover。
@@ -746,8 +834,8 @@ function doNew() {
   _redrawAll()
   _commitStrokes() // 清空立即入库（写入空数组）
 }
-// 暴露给 ArticleReader：清空标记，以及收藏句加粗等「字重变化但段盒不变」时主动重绘
-defineExpose({ clearCanvas: doNew, redraw: _redrawAll })
+// 暴露给 ArticleReader：清空 / 主动重绘，以及笔记侧镜像所需的红线数据与增删入口
+defineExpose({ strokes, clearCanvas: doNew, redraw: _redrawAll, addRedLineRange, deleteGroup })
 </script>
 
 <template>
