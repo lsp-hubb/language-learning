@@ -53,6 +53,10 @@
             <input type="checkbox" v-model="burnSubtitles" />
             烧录中文字幕到画面（默认只写独立字幕轨）
           </label>
+          <label class="check-label">
+            <input type="checkbox" v-model="burnVocabPanel" />
+            烧录右侧词汇栏到画面（取消后正文铺满全宽）
+          </label>
         </div>
 
         <button
@@ -77,6 +81,7 @@
             <strong>大小 {{ fileSizeText }}</strong>
             <span>{{ result.wordCount }} 词 · {{ result.sentenceCount }} 句 · {{ result.paragraphCount }} 段</span>
             <span>中文字幕 {{ result.subtitleCount }}/{{ result.subtitleTotal }} 条（{{ result.burnedIn ? '已烧录进画面 + 独立轨' : '独立字幕轨' }}）</span>
+            <span>右侧词汇栏 {{ result.vocabPanelBurnedIn ? '已烧录' : '未烧录' }}</span>
             <span v-if="result.vocabCount">烧录词汇 {{ result.vocabCount }} 句</span>
             <span v-if="result.annotationCount">标注 {{ result.annotationCount }} 句</span>
           </p>
@@ -105,9 +110,10 @@
           <li>高亮与音频逐词同步（Edge TTS WordBoundary）</li>
           <li>段间静音 300ms，音画不错位</li>
           <li>中文字幕按当前朗读句匹配笔记卡片，默认写入 MP4 独立 WebVTT 字幕轨（浏览器预览不显示内嵌轨，可下载 SRT / ASS / LRC / VTT 外挂）；勾选「烧录」后额外画进画面，任何播放器都可见</li>
+          <li>右侧词汇栏可勾选烧录到画面（默认开启）；取消后不画右栏，正文铺满全宽</li>
           <li>纯前端：不依赖 FFmpeg、不依赖页面 DOM</li>
         </ul>
-        <p class="hint">这是样片原型，默认取文章全部段落（可下调），参数固定（1920×1080 / 30fps / H.264 + AAC）。字幕字号记忆在本机，段数上限自动跟随当前文章。</p>
+        <p class="hint">这是样片原型，默认取文章全部段落（可下调），参数固定（1920×1080 / 30fps / H.264 + AAC）。字幕字号与两个烧录开关记忆在本机，段数上限自动跟随当前文章。</p>
       </section>
     </div>
   </div>
@@ -120,9 +126,10 @@ import { READ_VOICES, currentVoice } from '@/composables/useReadAloud'
 import { buildSubtitleFile, SUBTITLE_FORMATS } from '@/utils/subtitleFormats'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
 
-// 本机记忆键：字幕字号 + 是否烧录字幕。localStorage 不可用时静默回退默认值。
+// 本机记忆键：字幕字号 + 两个烧录开关。localStorage 不可用时静默回退默认值。
 const FONT_SIZE_KEY = 'videoDemoFontSize'
 const BURN_SUBTITLES_KEY = 'videoDemoBurnSubtitles'
+const BURN_VOCAB_PANEL_KEY = 'videoDemoBurnVocabPanel'
 
 function readStorage(key, fallback) {
   try {
@@ -144,6 +151,7 @@ export default {
   data() {
     const savedSize = Number(readStorage(FONT_SIZE_KEY, 69))
     const savedBurn = readStorage(BURN_SUBTITLES_KEY, 'false')
+    const savedBurnPanel = readStorage(BURN_VOCAB_PANEL_KEY, 'true')
     return {
       articleId: new URLSearchParams(window.location.search).get('article') || '',
       article: null,
@@ -158,6 +166,7 @@ export default {
       maxParagraphs: 3,
       fontSize: savedSize >= 42 && savedSize <= 108 ? savedSize : 69,
       burnSubtitles: savedBurn === 'true',
+      burnVocabPanel: savedBurnPanel === 'true',
       generating: false,
       stage: '',
       progress: 0,
@@ -205,6 +214,9 @@ export default {
     },
     burnSubtitles(v) {
       writeStorage(BURN_SUBTITLES_KEY, v ? 'true' : 'false')
+    },
+    burnVocabPanel(v) {
+      writeStorage(BURN_VOCAB_PANEL_KEY, v ? 'true' : 'false')
     },
     maxParagraphs(v) {
       const cap = this.paragraphCount || 10
@@ -294,6 +306,7 @@ export default {
           maxParagraphs: this.maxParagraphs,
           fontSize: this.fontSize,
           burnSubtitles: this.burnSubtitles,
+          burnVocabPanel: this.burnVocabPanel,
           onStage: (stage, pct, detail) => {
             this.stage = stage
             this.progress = pct

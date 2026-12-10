@@ -70,8 +70,11 @@
 |------|------|
 | `server/pdf_export.py` | **核心**：reportlab 排版 + PyMuPDF 写注释（两阶段）—— 只管正文 + 批注 |
 | `server/notes_pdf_export.py` | 笔记单独排版成 PDF，并提供 `merge_pdfs()` 与正文 PDF 合并 |
-| `server/pdf_service.py` | FastAPI 服务，端口 **5057**，负责「正文 + 笔记」两份 PDF 的合并 |
+| `server/pdf_service.py` | FastAPI 服务，端口 **5057**，负责「正文 + 笔记」两份 PDF 的合并，并封装收藏图片导出接口 |
+| `server/favorites_png_export.py` | 集中视图「批注（含 note）→ 重点 → 句子」PDF 片段 → 每页 PNG → ZIP（复用笔记排版，不新增依赖） |
+| `src/utils/pdfService.js` | 共享的 5057 服务地址与 `Content-Disposition` 文件名解析 |
 | `src/components/PdfExportButton.vue` | 前端导出按钮，含服务状态指示灯 |
+| `src/components/NotePanel.vue` | 收藏集中视图头部「导出图片」按钮，调 5057 新接口按顺序下载四块 ZIP（末块为正文原文） |
 
 接入点：
 - `src/components/ArticleToolbar.vue` — 工具栏「笔记」按钮后挂载 `PdfExportButton`
@@ -470,7 +473,7 @@ CJK_RUN_RE.sub(lambda m: f'<font name="{cjk_font}">{m.group(0)}</font>', escaped
 - `set_pagemode("UseOutlines")` 让书签栏默认展开；老版本 PyMuPDF 没有该方法时
   用 `hasattr` 跳过，不影响大纲写入。
 - 写大纲需要重新 `tobytes(garbage=3, deflate=True)`，与 `merge_pdfs()` 用同一组参数；
-  实测正文的 Highlight / Underline 与三栏的 Highlight 注释及其 `/AP` 外观流均保留。
+  实测正文的 Highlight / Underline 与三栏统一黄色 Highlight 注释及其 `/AP` 外观流均保留。
 
 ---
 
@@ -587,7 +590,7 @@ CJK_RUN_RE.sub(lambda m: f'<font name="{cjk_font}">{m.group(0)}</font>', escaped
 
 ```
 notes+marks+annotations+favorites ─> export_note_parts()
-       ├─ 批注.pdf（三栏 Table，每条挂 PDF Highlight 注释）
+       ├─ 批注.pdf（三栏 Table，所有类型统一挂黄色 Highlight 注释）
        ├─ 重点.pdf
        ├─ 句子.pdf
        └─ 笔记全文.pdf
@@ -672,13 +675,13 @@ PdfExportButton.handleExport()
 - 三列 `Table`，列优先填充（`per = ceil(N / 3)`，第 1 列 `items[0:per]`、第 2 列
   `items[per:2per]`、第 3 列 `items[2per:]`），按正文出现顺序「从上到下、从左到右」，
   与 `NotePanel.annotationColumns` 一致；列间有淡竖线，跨页自动按行拆分。
-- 每格**只放被标注原文**（`underline` 类型保留 `<u>`）；页面不再铺黄色底色，
-  高亮视觉统一由 PDF 注释提供，避免双层叠加。
+- 每格**只放被标注原文**；页面不铺底色、也不画 `<u>`，高亮视觉统一由 PDF 注释提供，避免双层叠加。
 - **注释内容全部写进 PDF 注释**：`_TaggedParagraph.draw()` 用 `canv.absolutePosition()`
-  记录每个单元格的矩形与页号，`_attach_highlight_notes()` 对每条挂一条
-  `add_highlight_annot()`，`set_info(content=note)` 写入 `/Contents`，
-  阅读器悬停即可看到（英 / 美音标、词性、释义等）。无注释写「（暂无注释）」。
-  坐标锚定比事后 `search_for` 文本可靠：重复原文、跨页表格都能各挂一条
+  记录每个单元格的矩形与页号；`_attach_highlight_notes()` 在该矩形内按**文字 span** 取
+  quad（不是整格矩形），所有类型（含 underline）统一挂黄色 `add_highlight_annot()`，
+  因此黄底只覆盖被标注文字，不会拉满单元格，也不再挂 Underline 注释。
+  `set_info(content=note)` 写入 `/Contents`，阅读器悬停即可看到（英 / 美音标、词性、释义等）。
+  无注释写「（暂无注释）」。坐标锚定比事后 `search_for` 文本可靠：重复原文、跨页表格都能各挂一条
   （实测 120 条 / 2 页全部命中，2 条同文本批注各得自己的注释）。
 - **音标不再乱码**：`note` 先前被 reportlab 画到页面上，而内置 Helvetica /
   `STSong-Light` 与系统常见字体都缺 IPA 字形（实测 `Vera.ttf` 只覆盖 24 个常用 IPA
@@ -687,8 +690,8 @@ PdfExportButton.handleExport()
 
 | 片段 | 数据来源 | 排序 | 每条内容 |
 |----|----------|------|----------|
-| 批注（N） | `payload.annotations` | `paragraphIndex → startOffset → createdAt` | 三栏里只有原文；该条 `note` 在 PDF 高亮注释中 |
-| 重点（N） | `payload.marks` 值为 `true` 的键 | `noteIndex` → 键插入顺序 | `#N 词汇文本`（N = noteIndex + 1，与界面徽章一致），红色 |
+| 批注（N） | `payload.annotations` | `paragraphIndex → startOffset → createdAt` | 三栏里只有原文；`note` 写在统一黄色 Highlight 注释中，不再区分下划线样式 |
+| 重点（N） | `payload.marks` 值为 `true` 的键 | `noteIndex` → 键插入顺序 | `#N 词汇文本`（N = noteIndex + 1，与界面徽章一致），红色；编号列按 `#999` 宽度预留，长文本换行后续行不占用编号列 |
 | 句子（N） | `payload.favorites`（收藏的笔记卡片内容拷贝） | 收藏顺序 | 英文句子 + 中文译文（不列词汇）；数据来自 `GET /api/articles/:id/note-favorites` |
 | 文章正文 | `payload.content` | 原样 | `pdf_export.py` 的正文 + 原批注 |
 | 笔记全文 | `payload.notes` | 原样整篇 | 原有英文 / 中文 / 词汇行排版（marks 标红） |
@@ -751,3 +754,59 @@ curl -s -D - -o out.pdf -X POST http://127.0.0.1:5057/api/export-pdf ^
 3. **依赖未装时整体不可用**：`pdf_service.py` 首次导入时同时 `import fitz` 与 `from pdf_export import ...`，
    PyMuPDF 缺失时 `/health` 返回 `ok:false`、导出接口返回 500，**不存在「只导出正文且不报错」的降级**；
    只有「PyMuPDF 已装、笔记模块导入失败」时才降级为只导出正文并回 `X-Include-Notes: 0`。
+
+---
+
+## 十一、集中视图图片导出（ZIP）
+
+收藏集中视图（顶部「收藏」按钮弹出面板）头部「导出图片」按钮，把四块内容**按界面顺序**导出为多张 PNG 并打包 ZIP：
+
+1. **批注**：页面分**左右双栏**，按正文顺序**列优先**铺开（先填满左栏再进右栏，满页翻页继续），每张卡片本身不跨栏：上半是**被标注内容**（粗体，所有类型统一淡黄底高亮，不再画下划线），下半是**注释卡片内容**（`annotation.note`，空则「暂无注释」）——纯黑字、无高亮底色，保留原 note 换行；
+2. **重点**：`marks` 中为 true 的词汇，带 `#N` 编号（编号列按三位数预留，长文本续行悬挂缩进、不占用编号列）；
+3. **句子**：收藏的笔记卡片内容拷贝，只显示英文 + 中文；
+4. **原文**：文章正文原文（前端经批注桥 `paragraphs` 按 `\n` 分段取到），按最终视频正文画面样式排版：白底、深灰 `#333`、两端对齐、行高 1.8、段间 0.6 行空行；并按视频 `buildMarkRanges` 的规则把标注投影到文字上：`highlight` → 红色 `#dc2626` 粗体，`underline` → 红色下划线（不画句末标点），收藏句 → 粗体 + 浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`，手画红线按 `groupId` 聚合并按覆盖词数判定（1 词 → 红粗，多词 → 下划线），多个维度可叠加；原文为空时跳过该片段。
+
+### 设计选择：PDF 排版 → PNG，而不是 DOM 截图
+
+三个视图都是一次性全量 `v-for` 渲染在滚动容器中的，直接截图只能拿到视口内容，长列表必然漏项。因此复用 `notes_pdf_export` 的排版能力，让 reportlab 负责分页：单条很长或条目很多都会自动流到后续页，每个 PDF 页再用 PyMuPDF 栅格化为一张 PNG。**片段顺序与页序即内容顺序，不存在滚动区外漏项**。批注片段另做了一份双栏排版：左右各一个 frame，由 reportlab 自动「左栏填满→右栏→翻页」，每张卡片用 `KeepTogether` 包住，能整条放下就不拆栏；卡片内部单列表格，原文在上、note 在下。note 必须画进页面像素，不能只写进 PDF 注释 `/Contents`，否则栅格化后的 PNG 看不到卡片内容。原文片段走独立的 `_layout_source_text()`：按视频正文样式（两端对齐 / 行高 1.8 / 段间空行）排版，由 `_source_segments()` 把 `annotations` / `redLines` / `favorites` 按段内字符偏移切成带样式原子区间并合并相邻同样式段，最后用内联 `<font>` / `<u>` 画进页面像素；不使用正文 PDF 的批注注释机制。
+
+### 接口 `POST /api/export-marked-images`（主接口）
+
+```json
+{
+  "title": "集中卡片_123",
+  "annotations": [
+    {"paragraphIndex": 0, "startOffset": 4, "endOffset": 18,
+     "type": "highlight", "text": "被标注原文", "note": "注释卡片内容", "createdAt": "..."}
+  ],
+  "marks": {"0__词组": true},
+  "favorites": [
+    {"english": "被收藏的英文句子", "chinese": "对应中文", "vocabItems": ["一般不导出"]}
+  ],
+  "content": "第一段正文原文\n第二段正文原文",
+  "redLines": [
+    {"groupId": "g_xxx", "paragraphIndex": 0, "startOffset": 10, "endOffset": 15, "type": "redLine"}
+  ],
+  "options": {"imageScale": 2}
+}
+```
+
+- 四块数据都由前端在点击时实时取当前界面状态发送；前三块任一为空时仍会输出「标题页」以保留顺序，`content` 为空则跳过原文片段。`redLines` 由 `NotePanel.vue` 调 `GET /canvas-strokes/:id` 取得，把 `t.pIdx`（含标题）转成 0-based `paragraphIndex` 后随 payload 发送；接口失败时退化为无红线，不影响其余内容。
+- `imageScale`（1~3，默认 2）是 PDF 页到 PNG 的缩放倍数；A4 默认约 `1190 × 1684` 像素。
+- 其它排版选项（`fontSize` / `lineHeight` / `pageSize` / `showTitle` 等）沿用 PDF 的白名单与驼峰别名。
+
+**响应**：`200` + `application/zip`，文件名按片段与局部页码命名：`01_批注_第01页.png`、`02_重点_第01页.png`、`03_句子_第01页.png`、`04_原文_第01页.png` …，跨页时局部页码递增；页脚是整份产物的连续页码「第 x / y 页」。响应头 `X-Sections: annotations,marked,favorites,source`。文件名经 RFC 5987 双写，中文安全。
+
+### 兼容接口 `POST /api/export-favorites-images`
+
+保留原「只导句子」接口，请求体只需 `favorites` + `options`，ZIP 内文件名仍为 `收藏_第01页.png` …；新界面已改用 `/api/export-marked-images`，旧接口供既有调用方 / 排错使用。
+
+失败：`400` 请求体非对象 / 四块内容全空（旧接口为没有收藏）；`500` PyMuPDF 未安装或导出异常（body 同 PDF 接口，含 `ok:false` 与 `error`）。
+
+### 注意事项
+
+- 与 PDF 导出共用 5057 端口和同一份依赖（PyMuPDF + reportlab），**没有新增前端依赖**；改了 `server/*.py` 后必须重启 5057（见第十节排错）。
+- 前端地址统一放在 `src/utils/pdfService.js`，`PdfExportButton.vue` 与 `NotePanel.vue` 共用；改端口时同步 `PORT-04`。
+- 所有字节都在内存（`BytesIO` + `zipfile`），不写临时文件；浏览器下载用 `Blob` + `URL.createObjectURL`，2 秒后 `revokeObjectURL`。
+- 句子片段只导英文 + 中文；词汇行不画（收藏副本无原 `noteIndex`，无法可靠映射重点态）。重点词汇在「重点」片段中单独输出。
+- 批注卡片因为要把 `note` 画进 PNG 像素，非中文段改用系统 Arial：被标注内容用 `arialbd.ttf`（粗体），note 用 `arial.ttf`（常规），Linux 回退 DejaVuSans / -Bold，覆盖 `/miːk/` 等 IPA；中文段仍走 CID。note 里的换行会按 `<br/>` 保留，与网页卡片一致；新机若字体缺失会回退 Helvetica 并再次出现音标黑框（见 DISK_INTERFACES `FILE-06`）。原文片段同样用这套字体：常规段 `#333`、红粗 / 收藏句显式切到已注册的 `arialbd.ttf`（`<b>` 在 ArialMT 没有粗体映射，不生效），中文段仍由 CID 字体承载、只变色不加粗。

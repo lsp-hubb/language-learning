@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import pdfIcon from './icons/pdf文件.svg'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
+import { PDF_SERVICE_URL, parseHeaderFilename } from '@/utils/pdfService'
 
 const props = defineProps({
   article: { type: Object, default: null },
@@ -11,7 +12,7 @@ const props = defineProps({
 })
 
 // Python 导出服务（server/pdf_service.py：reportlab 排版 + PyMuPDF 写注释）
-const PDF_SERVICE = 'http://127.0.0.1:5057'
+const PDF_SERVICE = PDF_SERVICE_URL
 
 // 导出策略：高亮批注 -> PDF Highlight 注释，下划线批注 -> PDF Underline 注释，
 // 颜色与注释内容（note）都取自批注自身；
@@ -57,21 +58,6 @@ defineExpose({ handleExport })
 function safeFileName(title) {
   const name = String(title || 'article').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim()
   return (name || 'article').slice(0, 80) + '.pdf'
-}
-
-// RFC 5987: attachment; filename="a.pdf"; filename*=UTF-8''%E4%B8%AD.pdf
-function parseHeaderFilename(header) {
-  if (!header) return ''
-  const m = /filename\*=UTF-8''([^;]+)/i.exec(header)
-  if (m) {
-    try {
-      return decodeURIComponent(m[1])
-    } catch {
-      /* 忽略，退回普通 filename */
-    }
-  }
-  const m2 = /filename="?([^";]+)"?/i.exec(header)
-  return m2 ? m2[1].trim() : ''
 }
 
 // 重点标记 GET /api/articles/:id/marks：article 对象里没有 marks（NotePanel 单独读写），

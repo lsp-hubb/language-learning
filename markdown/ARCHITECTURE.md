@@ -93,7 +93,7 @@ Language-learning/
 │   ├── ANNOTATION_MIRROR.md            # 正文 / 笔记英文行批注镜像实现说明
 │   ├── GIT_GUIDE.md                    # Git 使用指南
 │   ├── TXT_IMPORT.md                   # TXT 文章批量导入指南
-│   └── PDF_EXPORT.md                   # PDF 导出功能（reportlab + PyMuPDF）
+│   └── PDF_EXPORT.md                   # PDF 导出 + 集中视图 PNG 导出（reportlab + PyMuPDF）
 ├── docs/
 │   ├── MySQL连接配置说明.md             # 数据库配置文档
 │   ├── recycle-bin.md                  # 回收站功能说明
@@ -112,7 +112,8 @@ Language-learning/
 │   ├── folderBundle.js                 # 文件夹数据包导出/校验/事务导入（P0 + P1，100 MB 前置解析）
 │   ├── pdf_export.py                   # PDF 导出核心：reportlab 排版 + PyMuPDF 写注释
 │   ├── notes_pdf_export.py             # 笔记单独排版成 PDF + 与正文 PDF 合并
-│   ├── pdf_service.py                  # PDF 导出服务（FastAPI，端口 5057）
+│   ├── pdf_service.py                  # PDF / 收藏图片导出服务（FastAPI，端口 5057）
+│   ├── favorites_png_export.py         # 集中视图「批注(含 note)→重点→句子」逐页栅格化为 PNG 并打包 ZIP
 │   └── tts_synth.py                    # 逐段朗读合成：单进程 asyncio.gather 并发 edge-tts Andrew + WordBoundary，stdin 文本数组 → stdout 多段 base64 音频+词边界
 │   └── .tts-cache/                     # 逐段朗读音频磁盘缓存（sha256.json，跨重启/刷新常驻，gitignore 忽略）
 │
@@ -148,7 +149,7 @@ Language-learning/
 │   ├── views/
 │   │   ├── ArticlePage.vue             # 文章阅读/编辑页（编排层：composables + 快捷键 + 面板联动）
 │   │   ├── ReviewPage.vue              # 复习页面（挂载 NotePanel reviewMode：直接展示收藏全屏面板）
-│   │   └── VideoDemoPage.vue           # 全文朗读视频样片原型（选文章/参数、进度、预览下载；重点标记传给画面右侧烧录词汇栏；纯前端生成）
+│   │   └── VideoDemoPage.vue           # 全文朗读视频样片原型（选文章/参数、进度、预览下载；可勾选烧录画面右侧词汇栏并传重点标记；纯前端生成）
 │   └── components/
 │       ├── FileExplorer.vue            # 文件管理器主组件
 │       ├── FolderTree.vue              # 左侧文件夹树
@@ -166,7 +167,7 @@ Language-learning/
 │       ├── WordCard.vue                # 浮动单词查询卡片（选中查词）
 │       ├── ManualWordCard.vue          # 手动查词卡片（Ctrl+Shift+Z，含联想词）
 │       ├── AnnotationCard.vue          # 浮动批注卡片
-│       ├── NotePanel.vue               # 结构化笔记面板（解析生文本 → 英文/中文/词汇卡片；收藏句共享给正文/视频加粗）
+│       ├── NotePanel.vue               # 结构化笔记面板（解析生文本 → 英文/中文/词汇卡片；收藏句共享给正文/视频加粗；集中视图可导出三块多张 PNG）
 │       ├── BookmarksPanel.vue         # 书签面板（左侧工具栏，同文件夹文章导航）
 │       ├── CodeGate.vue               # 无 UI 的空组件（挂载即 emit verified 放行）
 │       ├── RedLineOverlay.vue              # 红线标记 SVG 覆盖层（选中加线 / 悬停删除）
@@ -188,10 +189,12 @@ Language-learning/
                                                                     ↓
                                                             有道词典 (服务端代理)
 
-PDF 导出（独立链路，不经 Vite 代理）：
+PDF / 收藏图片导出（独立链路，不经 Vite 代理）：
 PdfExportButton.vue ──直连──> pdf_service.py :5057
                                   ├── pdf_export.py（正文 + 批注）
                                   └── notes_pdf_export.py（笔记 + 重点词汇标红）──PyMuPDF 合并──> PDF 文件
+NotePanel.vue ──直连──> pdf_service.py :5057
+                                  └── favorites_png_export.py（批注含 note → 重点 → 句子）──逐页栅格化──> ZIP(多张 PNG)
 ```
 
 **服务端口一览**
@@ -201,12 +204,12 @@ PdfExportButton.vue ──直连──> pdf_service.py :5057
 | 3306 | MySQL80      | 数据库（`datadir` 指向项目内 `mysql-data/`，随项目目录迁移）               |
 | 3000 | Express 后端 | `app.listen(PORT)` 未指定 host，监听所有网卡；前端经 Vite 代理 `/api` 转发 |
 | 5173 | Vite 前端    | 监听 `0.0.0.0`，局域网可访问                                               |
-| 5057 | PDF 导出服务 | FastAPI，仅本机 `127.0.0.1`；前端**直连不经代理**                          |
+| 5057 | PDF / 收藏图片导出服务 | FastAPI，仅本机 `127.0.0.1`；前端**直连不经代理**                      |
 
 - **前端**：`localhost:5173` / LAN: `192.168.x.x:5173`（Vite Dev Server，监听 `0.0.0.0`）
 - **后端**：`localhost:3000`（Express，通过 Vite 代理转发；未显式绑定 `127.0.0.1`，Node 默认监听所有网卡）
 - **前后端通信**：前端使用 `/api` 相对路径，Vite 代理转发至后端
-- **PDF 导出**：前端直连 `http://127.0.0.1:5057`（地址硬编码在 `PdfExportButton.vue`）。
+- **PDF / 收藏图片导出**：前端直连 `http://127.0.0.1:5057`（地址统一放在 `src/utils/pdfService.js`，`PdfExportButton.vue` 与 `NotePanel.vue` 共用）。
   因为导出返回的是二进制流且不需要走数据库，没必要绕一层代理；
   服务未启动时按钮显示红灯并提示，不影响其他功能
 - **局域网访问**：其他设备通过 `http://<主机IP>:5173` 访问。
@@ -563,8 +566,8 @@ App.vue
 批注落成 PDF 标准标记注释（Highlight / Underline），在阅读器里悬浮即可看到批注内容。
 产物由 5 个**独立 PDF 片段**整页拼接，**每个都从新的一页开始**：
 ①「批注」——照网页三栏模式（三列、按正文坐标排序），格内只放被标注原文，
-每条 `note`（含英 / 美音标）写入 PDF Highlight 注释的 `/Contents`，由阅读器悬停显示，
-避免 reportlab 缺 IPA 字形导致的黑框；②「重点」（`marks` 值为 true 的词汇，带 `#N` 编号）；③「句子」（收藏的笔记卡片内容拷贝，仅英文 + 中文，无词汇列表）；
+每条 `note`（含英 / 美音标）写入 PDF 黄色 Highlight 注释的 `/Contents`（所有类型统一高亮，不再用下划线），由阅读器悬停显示，
+避免 reportlab 缺 IPA 字形导致的黑框；②「重点」（`marks` 值为 true 的词汇，带 `#N` 编号，编号列按三位数预留、续行悬挂缩进不占编号列）；③「句子」（收藏的笔记卡片内容拷贝，仅英文 + 中文，无词汇列表）；
 ④ 文章正文；⑤ 笔记全文。只有有内容的片段才生成，正文片段始终存在。
 笔记里被单击标记为重点的词汇在 PDF 中同步渲染成红色：`PdfExportButton.vue` 导出前实时读
 `GET /api/articles/:id/marks`（`article` 对象不含 `marks`），随 payload 交给 `notes_pdf_export.py`
@@ -589,12 +592,24 @@ ArticleToolbar.vue
         │     ③ 按「非空白字符序列」把字符对齐到 (段号, 段内偏移)
         │     ④ 按批注偏移量取字符 → 按 (页码, 基线) 合并 → add_highlight_annot / add_underline_annot
         └── server/notes_pdf_export.py（批注 / 重点 / 句子 / 笔记全文，各有内容才生成）
-              → export_note_parts() 返回独立片段；_layout_part() 排版三栏并挂 Highlight 注释
+              → export_note_parts() 返回独立片段；_layout_part() 排版三栏并统一挂黄色 Highlight 注释
         ▼  merge_pdfs()：1 批注 → 2 重点 → 3 句子 → 4 文章正文 → 5 笔记全文（每份从新页开始）
         ▼  _add_navigation()：set_toc 按片段顺序写 5 个一级书签 + PageMode=UseOutlines
         ▼
    application/pdf（Content-Disposition 用 RFC 5987 双写，支持中文文件名；
                     响应头 X-Include-Notes：1=已附带笔记侧片段，0=未附带）
+
+集中视图图片导出（同一 5057 服务，另一条支线）：
+NotePanel.vue 头部「导出图片」──POST /api/export-marked-images──> favorites_png_export.py
+  ├─ 批注：_annotation_items() + 页面双栏列优先卡片流（左栏满→右栏→翻页，卡片不跨栏；卡内上=粗体被标注内容统一淡黄底高亮、不画下划线，下=note 纯黑字无高亮，全量画进页面像素）
+  ├─ 重点：_marked_items(marks) + _layout_part()（#N 列按三位数预留，续行悬挂缩进）
+  ├─ 句子：_favorite_items() + _layout_part()
+  └─ 原文：payload.content（前端经 annotationBridge.paragraphs 按 \n 拼接）+ payload.redLines（GET /canvas-strokes/:id）+ _layout_source_text()
+       └─ 白底深灰 #333 / 两端对齐 / 行高 1.8 / 段间 0.6 行；_source_segments() 按段内偏移投影
+          highlight→红粗 / underline→红下划线 / 收藏句→粗体浅蓝底深蓝字 / 红线按组聚合1词红粗多词下划线
+       └─ 四段 PDF 合并 → fitz 逐页 get_pixmap(scale) → PNG → zipfile 内存打包 → application/zip
+          （01_批注 / 02_重点 / 03_句子 / 04_原文 + 局部页码；页脚连续「第 x / y 页」；不截图 DOM，滚动区外内容不丢；
+            旧 /api/export-favorites-images 仅导句子，保留兼容）
 ```
 
 ### 与批注数据模型的关系
@@ -608,6 +623,8 @@ ArticleToolbar.vue
 | 文件                                 | 改动                                                           |
 | ------------------------------------ | -------------------------------------------------------------- |
 | `src/components/PdfExportButton.vue` | 导出按钮；`onMounted` 探测 `/health`，未连通时点击只提示不请求 |
+| `src/components/NotePanel.vue`       | 集中视图头部「导出图片」按钮；把批注 / 重点 / 句子 / 原文四块发给 5057 新接口下载 ZIP |
+| `src/utils/pdfService.js`            | 5057 地址与 RFC 5987 文件名解析，两个导出入口共用                |
 | `src/components/ArticleToolbar.vue`  | 「笔记」按钮后挂载；新增 `article` / `annotations` 两个 props  |
 | `src/views/ArticlePage.vue`          | 向工具栏传 `:article` 与 `:annotations`（当前文章与全部批注）  |
 
@@ -792,7 +809,7 @@ ArticleToolbar.vue
 > PDF 导出按钮同样直接 `fetch` 只读 `GET /api/articles/:id/marks`（`article` 对象不含 `marks`），
 > 保证刚标记完、未刷新页面时也能同步标红，见 [PDF_EXPORT.md](./PDF_EXPORT.md)「重点词汇标红（marks）」。
 
-**收藏句加粗（正文 + 视频）**：收藏卡片的英文行经 `favoriteState`（App 用 `reactive` 提供）共享给 `ArticleReader`，用 `annotationBridge.findTextInParagraphs` 投影成段内字符区间，`applyFavoriteBold` 按区间切 `renderParts` 并加 `favorite` 标志，模板渲染 `.favorite-bold`（`font-weight:700`），可与批注色 / 下划线 / 朗读高亮叠加。字重变化不改变段盒尺寸，`RedLineOverlay` 的 `ResizeObserver` 不会触发，故 `ArticleReader` watch `favoriteState.englishList`，在 `nextTick()` 后调用 `RedLineOverlay.redraw()` 按文本锚点重算红线像素位置，避免收藏切换后红线底纹偏移。视频样片 `VideoDemoPage` 加载时并行 `fetchNoteFavorites`，`useVideoDemo.generate({ favorites })` 用同一 `findTextInParagraphs` 定位后并入 `buildMarkRanges` 的 `favorite` + `bold` 维度，按笔记面板「蓝 Blue」样式画浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`；底色优先级当前词黄底 > 收藏蓝底，字色优先级红粗 > 收藏深蓝 > 当前词深色 > 正文色。Canvas 测量与绘制都按 `bold` 选 700/600 字重，避免粗体实际更宽吃掉后面空格造成词粘连。后端接口不变，新增前端封装 `fetchNoteFavorites` 与 `fetchNoteMarks`；生成结果的 `subtitleCues` 额外携带 `noteIndex`，`buildVocabCues` 据此取同下标笔记卡片的 `vocabRaw` 并按 `\` 切成词汇项，`drawVocabPanel` 每帧把当前句词汇烧录到画面右侧贴满上下右边缘的固定栏：每项为浅灰边框 + 白底 + 圆角卡片（无前导点、无标题），卡片左右贴栏边、文字留内边距；单句过多时按卡片边界分页，每页显示时间 = 当前句 cue 时长 / 页数，到点整页跳转、下一句回第一页；已重点词 `#ff1f1f` 红色加粗、不写回 `marks`；正文宽度同步压缩避免遮挡。`subtitleCues` 另携带段内字符区间，`buildAnnotationCues` 把当前句重叠的 `highlight` / `underline` 标注（含原文 + `note`）投影到右栏上方独立「标注」卡片组：高亮黄系 / 下划线红系边框与更淡的浅底、标注与词汇之间只留白不画分割线，当前句开始时一次性全部展示，批注 `note` 中的 `\n` 保留为独立行；标注与词汇卡片一起参与分页、共用每页显示时间，下一句重置。
+**收藏句加粗（正文 + 视频）**：收藏卡片的英文行经 `favoriteState`（App 用 `reactive` 提供）共享给 `ArticleReader`，用 `annotationBridge.findTextInParagraphs` 投影成段内字符区间，`applyFavoriteBold` 按区间切 `renderParts` 并加 `favorite` 标志，模板渲染 `.favorite-bold`（`font-weight:700`），可与批注色 / 下划线 / 朗读高亮叠加。字重变化不改变段盒尺寸，`RedLineOverlay` 的 `ResizeObserver` 不会触发，故 `ArticleReader` watch `favoriteState.englishList`，在 `nextTick()` 后调用 `RedLineOverlay.redraw()` 按文本锚点重算红线像素位置，避免收藏切换后红线底纹偏移。视频样片 `VideoDemoPage` 加载时并行 `fetchNoteFavorites`，`useVideoDemo.generate({ favorites })` 用同一 `findTextInParagraphs` 定位后并入 `buildMarkRanges` 的 `favorite` + `bold` 维度，按笔记面板「蓝 Blue」样式画浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`；底色优先级当前词黄底 > 收藏蓝底，字色优先级红粗 > 收藏深蓝 > 当前词深色 > 正文色。Canvas 测量与绘制都按 `bold` 选 700/600 字重，避免粗体实际更宽吃掉后面空格造成词粘连。后端接口不变，新增前端封装 `fetchNoteFavorites` 与 `fetchNoteMarks`；生成结果的 `subtitleCues` 额外携带 `noteIndex`，`buildVocabCues` 据此取同下标笔记卡片的 `vocabRaw` 并按 `\` 切成词汇项，`drawVocabPanel` 在 `burnVocabPanel` 开启时每帧把当前句词汇烧录到画面右侧贴满上下右边缘的固定栏（关闭时正文排版宽度由 1356px 扩至 1728px）：每项为浅灰边框 + 白底 + 圆角卡片（无前导点、无标题），卡片左右贴栏边、文字留内边距；单句过多时按卡片边界分页，每页显示时间 = 当前句 cue 时长 / 页数，到点整页跳转、下一句回第一页；已重点词 `#ff1f1f` 红色加粗、不写回 `marks`；正文宽度同步压缩避免遮挡。`subtitleCues` 另携带段内字符区间，`buildAnnotationCues` 把当前句重叠的 `highlight` / `underline` 标注（含原文 + `note`）投影到右栏上方独立「标注」卡片组：高亮黄系 / 下划线红系边框与更淡的浅底、标注与词汇之间只留白不画分割线，当前句开始时一次性全部展示，批注 `note` 中的 `\n` 保留为独立行；标注与词汇卡片一起参与分页、共用每页显示时间，下一句重置。
 
 **英文行批注渲染（与正文互为镜像）**：`englishSegments()` 用批注文本在英文行中的命中区间做**边界点切分**，
 每个片段携带**全部覆盖它的批注**（`anns`），从而实现高亮与下划线**在同一处叠加**：

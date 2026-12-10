@@ -47,10 +47,12 @@ articles.marks 是 JSON 对象，键 `noteIndex__词汇文本`，值 true。它�
   5. 「笔记全文」：原有笔记排版（marks 标红）。
 只有有内容的片段才生成；正文片段始终存在。本模块产出 1/2/3/5，服务层插入 4。
 
-音标 / PDF 高亮注释
+音标 / PDF 标记注释
 -------------------
-三栏里每条被标注原文都挂一条 **PDF Highlight 注释**，注释内容（/Contents）是该条的
-note（查词结果里的英 / 美音标、词性、释义等）。note 不再由 reportlab 渲染到页面上：
+三栏里每条被标注原文都挂一条 **PDF 黄色 Highlight 注释**，注释内容（/Contents）是该条的
+note（查词结果里的英 / 美音标、词性、释义等）。所有类型（含 underline）统一高亮、
+不画下划线；高亮按文字 span 取 quad，只覆盖被标注文字，不拉满整格。
+note 不再由 reportlab 渲染到页面上：
 reportlab 内置 Helvetica / STSong-Light 以及系统常见字体都缺少 IPA 音标字形
 （实测 Vera 仅覆盖 2/24 个常用 IPA 码位），画出来就是一行黑框；
 改由阅读器在注释框里显示 Unicode 文本，音标既不乱码也不丢失。
@@ -417,8 +419,10 @@ class _TaggedParagraph(Paragraph):
 
 def _attach_highlight_notes(pdf: bytes, boxes: list, color: Any) -> bytes:
     """
-    给三栏里每条被标注原文挂 PDF Highlight 注释，note 写入 /Contents。
+    给三栏里每条被标注原文挂 PDF 黄色 Highlight 注释，note 写入 /Contents。
 
+    所有类型（含 underline）统一用高亮样式，不再挂 Underline 注释、不画下划线；
+    高亮按文字 span 取 quad，只覆盖被标注文字，不拉满整格宽度。
     note 含 IPA 音标等 Unicode，由阅读器注释框渲染，排版层不再碰这些字符，
     从根上避开 reportlab 内置字体缺字形导致的黑框（实测 Vera 仅覆盖 2/24 个常用 IPA）。
     """
@@ -431,12 +435,26 @@ def _attach_highlight_notes(pdf: bytes, boxes: list, color: Any) -> bytes:
         for pno, rect, it in boxes:
             if not 1 <= pno <= len(pages):
                 continue
-            annot = pages[pno - 1].add_highlight_annot(fitz.Rect(*rect))
+            page = pages[pno - 1]
+            target = fitz.Rect(*rect)
+            # 按文字 span 取 quad，高亮 / 下划线都只覆盖被标注文字本身，
+            # 不用整格矩形（否则黄底 / 红线会拉满单元格宽度）
+            quads = []
+            for block in page.get_text("dict")["blocks"]:
+                for line in block.get("lines", []):
+                    for span in line.get("spans", []):
+                        r = fitz.Rect(span["bbox"])
+                        if r.intersects(target):
+                            quads.append(r)
+            quads = quads or [target]
+            # 批注章节统一高亮：underline 类型也挂黄色 Highlight，不再用下划线注释
+            annot = page.add_highlight_annot(quads)
+            annot_color = tuple(float(c) for c in color)
             annot.set_info(
                 content=str(it.get("note") or "").strip() or "（暂无注释）",
                 title=str(it.get("type") or "批注"),
             )
-            annot.set_colors(stroke=tuple(float(c) for c in color))
+            annot.set_colors(stroke=annot_color)
             annot.update()
         return doc.tobytes(garbage=3, deflate=True)
     finally:
@@ -499,9 +517,17 @@ def _layout_part(part: Dict[str, Any], opt: Dict[str, Any], marks: Any = None) -
     section_style = ParagraphStyle(
         "ns", fontName=opt["bold_font"], fontSize=opt["section_font_size"],
         leading=opt["section_font_size"] * 1.35, spaceAfter=14)
-    marked_item_style = ParagraphStyle("nmi", parent=vocab_marked_style, spaceBefore=2)
-    # 三栏单元格：正文顺序、每格只放被标注原文；黄色高亮由 PDF 注释提供，
-    # 页面不再铺底色以避免双层叠加；underline 类型保留下划线以区分原标注类型
+    # 重点条目：#数字列按三位数（#999）预留宽度。leftIndent + 负 firstLineIndent
+    # 形成悬挂缩进，跨行后的续行从预留列之后开始，不会占用 #数字列。
+    _mark_font = opt["body_font"]
+    _mark_size = opt["vocab_font_size"]
+    _space_w = pdfmetrics.stringWidth(" ", _mark_font, _mark_size)
+    _num_col_w = pdfmetrics.stringWidth("#999", _mark_font, _mark_size) + 2 * _space_w
+    marked_item_style = ParagraphStyle(
+        "nmi", parent=vocab_marked_style, spaceBefore=2,
+        leftIndent=_num_col_w, firstLineIndent=-_num_col_w)
+    # 三栏单元格：正文顺序、每格只放被标注原文；高亮 / 下划线均由 PDF 注释提供，
+    # 页面不再铺底色或画 <u>，避免双层叠加与两种颜色的线并存
     cell_style = ParagraphStyle(
         "nac", parent=body_style, fontSize=fs - 1, leading=(fs - 1) * 1.5)
 
@@ -519,8 +545,8 @@ def _layout_part(part: Dict[str, Any], opt: Dict[str, Any], marks: Any = None) -
             if not it:
                 return ""
             body = markup(_normalize_text(it.get("text") or ""))
-            text = f"<u>{body}</u>" if it.get("type") == "underline" else body
-            return _TaggedParagraph(text, cell_style, it, boxes, page_h)
+            # 下划线交给 PDF Underline 注释（红色），页面层不再画黑色 <u>
+            return _TaggedParagraph(body, cell_style, it, boxes, page_h)
 
         rows = [[cell(cols[c][r]) if r < len(cols[c]) else "" for c in range(3)]
                 for r in range(per)]
@@ -537,8 +563,13 @@ def _layout_part(part: Dict[str, Any], opt: Dict[str, Any], marks: Any = None) -
         story.append(table)
     elif kind == "marked":
         for it in items:
-            label = f"#{int(it['noteIndex']) + 1}  {_normalize_text(it.get('vocab') or '')}"
-            story.append(Paragraph(markup(label), marked_item_style))
+            num = f"#{int(it['noteIndex']) + 1}"
+            # 编号用不换行空格补齐到 #999 宽度，首行正文与悬挂缩进后的续行同列
+            pad = max(0, int(round(
+                (pdfmetrics.stringWidth("#999", _mark_font, _mark_size)
+                 - pdfmetrics.stringWidth(num, _mark_font, _mark_size)) / _space_w)))
+            label = num + "&nbsp;" * (pad + 2) + markup(_normalize_text(it.get("vocab") or ""))
+            story.append(Paragraph(label, marked_item_style))
     elif kind == "favorites":
         # 收藏的句子：每条只展示英文 + 中文，按 block_gap 分隔；词汇列表不输出
         for it in items:

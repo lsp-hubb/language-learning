@@ -222,6 +222,17 @@
           </div>
         </div>
         <div class="marked-header-actions">
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :loading="markedExporting"
+            :disabled="
+              !annotationItems.length && !markedItems.length && !favoriteList.length
+            "
+            title="按顺序导出批注 / 重点 / 句子 / 原文为多张 PNG（ZIP 打包）"
+            @click="exportMarkedImages"
+          >导出图片</el-button>
           <el-button v-if="reviewMode" size="small" @click="openOriginalArticle">查看原文</el-button>
           <el-button size="small" @click="closeMarkedPanel">{{
             reviewMode ? '返回' : '关闭'
@@ -370,7 +381,9 @@ import { splitRawBlocks as splitRawBlocksUtil, parseNoteCards } from '@/utils/no
 import { useWordTts } from '@/composables/useWordTts'
 import AnnotToolbar from '@/components/AnnotToolbar.vue'
 import AnnotationCard from '@/components/AnnotationCard.vue'
-import { notifySuccess, notifyError, askConfirm } from '@/utils/feedback'
+import { notify, notifySuccess, notifyError, notifyWarning, askConfirm } from '@/utils/feedback'
+import { PDF_SERVICE_URL, parseHeaderFilename } from '@/utils/pdfService'
+import { fetchCanvasStrokes } from '@/api'
 
 // 笔记体积上限：服务端 express.json({ limit: '2mb' }) 先于数据库生效；
 // articles.notes 已升级为 MEDIUMTEXT（16MB - 1 字节），仅作第二道兜底校验
@@ -489,6 +502,7 @@ export default {
       pendingAnnotateText: '', // 右击弹出工具栏时记录的待标注文本
       favoriteList: [], // 已收藏的笔记卡片内容拷贝（{english, chinese, vocabItems} 数组，服务端持久化）
       favEditIndex: -1, // 收藏集中视图中处于「编辑」态（显出删除按钮）的卡片下标，-1 表示无
+      markedExporting: false, // 批注 / 重点 / 句子图片导出进行中
       hoveredCardIndex: -1, // 当前鼠标悬停的笔记卡片下标（供 Z 逐句循环该句 / C 从句循环该段，-1 表示无）
     }
   },
@@ -934,6 +948,92 @@ export default {
     // 切换某张卡片的「编辑」态：编辑态下才显出删除按钮（同一时刻仅一张进入编辑态）
     toggleFavEdit(idx) {
       this.favEditIndex = this.favEditIndex === idx ? -1 : idx
+    },
+    // 集中视图图片导出：按界面顺序「批注 → 重点 → 句子 → 原文」生成多张 PNG，ZIP 打包下载。
+    // 批注卡片同时画出注释内容（note）；走 PDF 分页而不是 DOM 截图，滚动区外内容不会漏。
+    async exportMarkedImages() {
+      if (this.markedExporting) return
+      // 正文原文经批注桥拿到（ArticlePage 已按 \n 切段并完成引号归一）
+      const bridge = this.bridge()
+      const rawParas = bridge ? bridge.paragraphs : null
+      const paragraphs = Array.isArray(rawParas) ? rawParas : (rawParas && rawParas.value) || []
+      const content = paragraphs.join('\n')
+      if (
+        !this.annotationItems.length &&
+        !this.markedItems.length &&
+        !this.favoriteList.length &&
+        !content.trim()
+      ) {
+        notifyWarning('批注 / 重点 / 句子 / 原文均为空，无法导出图片')
+        return
+      }
+
+      this.markedExporting = true
+      const loadingMsg = notify('正在生成集中卡片图片…', 'info', { duration: 0 })
+      try {
+        // 手画红线按视频同一口径投影到原文：t.pIdx 含标题，转成 0-based paragraphIndex；
+        // 获取失败不影响其余三块导出。
+        const strokeRes = await fetchCanvasStrokes(this.articleId).catch(() => ({ data: [] }))
+        const strokes = (strokeRes && strokeRes.data) || []
+        const redLines = strokes
+          .filter((s) => s && s.t && Number.isFinite(s.t.pIdx) && Number.isFinite(s.t.start))
+          .map((s) => ({
+            groupId: s.groupId || `${s.id || ''}_${s.t.pIdx}_${s.t.start}_${s.t.end}`,
+            paragraphIndex: Number(s.t.pIdx) - 1,
+            startOffset: Number(s.t.start),
+            endOffset: Number(s.t.end || s.t.start),
+            type: 'redLine',
+          }))
+        const res = await fetch(`${PDF_SERVICE_URL}/api/export-marked-images`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: `集中卡片${this.articleId ? '_' + this.articleId : ''}`,
+            annotations: this.annotationItems.map((a) => ({
+              paragraphIndex: a.paragraphIndex,
+              startOffset: a.startOffset,
+              endOffset: a.endOffset,
+              type: a.type,
+              text: a.text || '',
+              note: a.note || '',
+              createdAt: a.createdAt || '',
+            })),
+            marks: this.marked || {},
+            favorites: this.favoriteList.map((f) => ({
+              english: (f && f.english) || '',
+              chinese: (f && f.chinese) || '',
+              vocabItems: (f && f.vocabItems) || [],
+            })),
+            content,
+            redLines,
+            options: { imageScale: 2 },
+          }),
+        })
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}))
+          throw new Error((d && d.error) || `服务返回 ${res.status}`)
+        }
+
+        const url = URL.createObjectURL(await res.blob())
+        const a = document.createElement('a')
+        a.href = url
+        a.download = parseHeaderFilename(
+          res.headers.get('Content-Disposition'),
+          `集中卡片_${this.articleId || '当前文章'}.zip`
+        )
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 2000)
+
+        loadingMsg.close()
+        notifySuccess('已导出批注 / 重点 / 句子 / 原文（ZIP，多张 PNG）')
+      } catch (e) {
+        loadingMsg.close()
+        notifyError('导出集中图片失败：' + ((e && e.message) || e))
+      } finally {
+        this.markedExporting = false
+      }
     },
     // ===== 三栏批注集中：悬停查看只读注释（含单单词自动发音）=====
     // 悬停整行即在该行下方立即弹出只读注释卡片，无需点击；

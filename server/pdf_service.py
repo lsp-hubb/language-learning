@@ -11,8 +11,9 @@ pdf_service.py — 文章导出 PDF 的本地服务（FastAPI，端口 5057）
      知道字符坐标，等于在浏览器里重写一遍 reportlab。
 
 对外接口：
-  GET  /health           -> { ok, engine: "pymupdf" }
-  POST /api/export-pdf   -> application/pdf
+  GET  /health                      -> { ok, engine: "pymupdf" }
+  POST /api/export-pdf              -> application/pdf
+  POST /api/export-favorites-images -> application/zip（收藏句子每页一张 PNG）
 
 导出产物 = 各独立 PDF 片段按顺序合并（每份整页搬移，**每个片段都从新页开始**）：
   1. 批注（三栏表格，条目挂 PDF Highlight 注释，note 写入 /Contents）
@@ -83,6 +84,14 @@ except Exception as _e2:
     merge_pdfs = None
     _NOTES_IMPORT_ERROR = _e2
 
+# 收藏句子图片导出：复用「句子」PDF 排版后逐页栅格化（独立 try，失败不影响 PDF 导出）
+try:
+    from favorites_png_export import export_favorites_png_zip, export_marked_png_zip
+except Exception as _e3:
+    export_favorites_png_zip = None
+    export_marked_png_zip = None
+    _FAV_PNG_IMPORT_ERROR = _e3
+
 app = FastAPI(title="PDF Export Service (PyMuPDF)")
 # expose_headers：前端需要读 X-Include-Notes 来自定义提示语，默认不会暴露给 JS
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
@@ -102,6 +111,7 @@ _ALLOWED_OPTIONS = {
     "underline_width",
     "include_notes",      # 是否把笔记一并导出（默认开）
     "annotations_landscape",  # 批注章节独立横版（其余章节仍竖版）
+    "scale",              # 收藏图片导出：PDF 页 → PNG 的缩放倍数（1~3）
 }
 
 # 前端 JS 使用驼峰命名，需映射到 pdf_export 的下划线键名
@@ -117,6 +127,7 @@ _OPTION_ALIASES = {
     "underlineWidth": "underline_width",
     "includeNotes": "include_notes",
     "annotationsLandscape": "annotations_landscape",
+    "imageScale": "scale",
 }
 
 
@@ -132,9 +143,9 @@ def _normalize_options(raw: Any) -> dict:
     return out
 
 
-def _safe_filename(title: str) -> str:
+def _safe_filename(title: str, ext: str = "pdf") -> str:
     name = "".join(ch for ch in (title or "article") if ch not in r'\/:*?"<>|' + "\r\n")
-    return (name.strip() or "article")[:80] + ".pdf"
+    return (name.strip() or "article")[:80] + "." + ext.lstrip(".")
 
 
 def _ascii_filename(name: str) -> str:
@@ -254,6 +265,85 @@ async def api_export_pdf(request: Request):
             "X-Export-Engine": "pymupdf",
             # 前端据此提示「含笔记」；集中节或笔记全文任一有内容即为 1
             "X-Include-Notes": "1" if note_parts else "0",
+        },
+    )
+
+
+@app.post("/api/export-favorites-images")
+async def api_export_favorites_images(request: Request):
+    """收藏句子 → 每页一张 PNG → ZIP（复用「句子」PDF 排版，避免漏掉滚动区外内容）。"""
+    if fitz is None:
+        return JSONResponse(status_code=500, content={"ok": False, "error": f"PyMuPDF 未安装：{_IMPORT_ERROR}"})
+    if export_favorites_png_zip is None:
+        return JSONResponse(status_code=500, content={"ok": False, "error": f"收藏图片导出模块不可用：{_FAV_PNG_IMPORT_ERROR}"})
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = None
+    if not isinstance(payload, dict):
+        return JSONResponse(status_code=400, content={"ok": False, "error": "请求体必须是 JSON 对象"})
+
+    favorites = payload.get("favorites")
+    if not isinstance(favorites, list) or not favorites:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "没有可导出的收藏句子"})
+
+    options = _normalize_options(payload.get("options"))
+    try:
+        zip_data = export_favorites_png_zip(payload, options)
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"ok": False, "error": f"导出收藏图片失败：{e}"})
+
+    filename = _safe_filename(payload.get("title") or "收藏句子", "zip")
+    quoted = urllib.parse.quote(filename)
+    return Response(
+        content=zip_data,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition":
+                f"attachment; filename=\"{_ascii_filename(filename)}\";"
+                f" filename*=UTF-8''{quoted}",
+            "X-Export-Engine": "pymupdf",
+            "X-Favorites": str(len(favorites)),
+        },
+    )
+
+
+@app.post("/api/export-marked-images")
+async def api_export_marked_images(request: Request):
+    """集中视图按顺序导出「批注 → 重点 → 句子 → 原文」：每页一张 PNG，ZIP 打包。"""
+    if fitz is None:
+        return JSONResponse(status_code=500, content={"ok": False, "error": f"PyMuPDF 未安装：{_IMPORT_ERROR}"})
+    if export_marked_png_zip is None:
+        return JSONResponse(status_code=500, content={"ok": False, "error": f"集中图片导出模块不可用：{_FAV_PNG_IMPORT_ERROR}"})
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = None
+    if not isinstance(payload, dict):
+        return JSONResponse(status_code=400, content={"ok": False, "error": "请求体必须是 JSON 对象"})
+
+    if not any(payload.get(k) for k in ("annotations", "marks", "favorites", "content")):
+        return JSONResponse(status_code=400, content={"ok": False, "error": "没有可导出的内容"})
+
+    options = _normalize_options(payload.get("options"))
+    try:
+        zip_data = export_marked_png_zip(payload, options)
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"ok": False, "error": f"导出集中图片失败：{e}"})
+
+    filename = _safe_filename(payload.get("title") or "集中卡片", "zip")
+    quoted = urllib.parse.quote(filename)
+    return Response(
+        content=zip_data,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition":
+                f"attachment; filename=\"{_ascii_filename(filename)}\";"
+                f" filename*=UTF-8''{quoted}",
+            "X-Export-Engine": "pymupdf",
+            "X-Sections": "annotations,marked,favorites,source",
         },
     )
 

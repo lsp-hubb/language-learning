@@ -330,41 +330,68 @@ function layoutParagraph(ctx, text, words, maxWidth, fontSize, ranges = []) {
     if (items.length) lines.push(normalizeLine(items, isLast ? 0 : maxWidth))
     items = []
   }
+  // 开括号不能留在行末：推迟到换行判断后与后面的词一起落到下一行；
+  // 闭括号 / 逗号 / 句号等仍悬挂在前词行末。
+  const isOpening = (s) => /^[([{（【「『《‘“]+$/.test(s)
+  let pendingOpens = []
+  const pushPlain = (s, start, end) => {
+    if (!s) return
+    items.push({
+      kind: 'plain',
+      text: s,
+      w: measure(s, false),
+      charStart: start,
+      charEnd: end,
+    })
+  }
+  const addSpaces = (s, start) => {
+    if (!s) return
+    const sw = measure(s, false)
+    if (curWidth() + sw > maxWidth && items.length) flush(false)
+    pushPlain(s, start, start + s.length)
+  }
   words.forEach((w) => {
-    // 词前原文间隙：标点紧跟前一个词留在行末（悬挂标点），只有空白参与换行判断，
-    // 否则逗号 / 句号会被单独挤到下一行开头。
+    // 词前原文间隙拆成「前空白 + 标点 + 后空白」：英文 " (" 里的开括号
+    // 之前会被当成 spaces 留在上一行，这里改为与后面的词绑定。
     const gap = text.slice(pos, w.start)
     if (gap) {
-      const punct = gap.match(/^\S+/)?.[0] || ''
-      const spaces = punct ? gap.slice(punct.length) : gap
+      const m = gap.match(/^(\s*)(\S*)(\s*)$/)
+      const lead = m?.[1] || ''
+      const punct = m?.[2] || ''
+      const trail = m?.[3] || ''
+      const pStart = pos + lead.length
+      addSpaces(lead, pos)
       if (punct) {
-        items.push({
-          kind: 'plain',
-          text: punct,
-          w: measure(punct, false),
-          charStart: pos,
-          charEnd: pos + punct.length,
-        })
+        if (isOpening(punct)) {
+          pendingOpens.push({
+            text: punct,
+            w: measure(punct, false),
+            charStart: pStart,
+            charEnd: pStart + punct.length,
+          })
+        } else {
+          pushPlain(punct, pStart, pStart + punct.length)
+        }
       }
-      const spaceW = measure(spaces, false)
-      if (curWidth() + spaceW > maxWidth && items.length) flush(false)
-      if (spaces) {
-        items.push({
-          kind: 'plain',
-          text: spaces,
-          w: spaceW,
-          charStart: pos + punct.length,
-          charEnd: w.start,
-        })
-      }
+      addSpaces(trail, pStart + punct.length)
     }
     const wordText = text.slice(w.start, w.end) || w.text
     const bold = ranges.some((r) => r.bold && w.start < r.end && w.end > r.start)
     const wW = measure(wordText, bold)
-    if (curWidth() + wW > maxWidth && items.length) flush(false)
+    // TTS 有时把 "(" 单独切成词，同样按开括号处理
+    if (isOpening(wordText)) {
+      pendingOpens.push({ text: wordText, w: wW, charStart: w.start, charEnd: w.end })
+      pos = w.end
+      return
+    }
+    const openW = pendingOpens.reduce((s, it) => s + it.w, 0)
+    if (curWidth() + openW + wW > maxWidth && items.length) flush(false)
+    pendingOpens.forEach((it) => items.push({ kind: 'plain', ...it }))
+    pendingOpens = []
     items.push({ kind: 'word', text: wordText, w: wW, ref: w, charStart: w.start, charEnd: w.end })
     pos = w.end
   })
+  pendingOpens.forEach((it) => items.push({ kind: 'plain', ...it }))
   const tail = text.slice(pos)
   if (tail) {
     items.push({
@@ -625,7 +652,7 @@ function drawVocabPanel(ctx, vocabCues, annotationCues, tMs) {
   ctx.restore()
 }
 
-function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, lineHeight, subtitleCues = [], vocabCues = [], annotationCues = []) {
+function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, lineHeight, subtitleCues = [], vocabCues = [], annotationCues = [], bodyMaxWidth = BODY_MAX_WIDTH, burnVocabPanel = true) {
   // 对齐正文 .reader 的白底与 .reader-body 深字
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, DEMO_WIDTH, DEMO_HEIGHT)
@@ -749,13 +776,13 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
       ctx.font = `600 ${subFont}px ${FONT_FAMILY}`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'middle'
-      // 字幕只能在左侧正文区内居中，避免被右侧贴边的烧录词汇栏盖住
-      const bodyCenterX = BODY_LEFT + BODY_MAX_WIDTH / 2
-      const maxTextW = BODY_MAX_WIDTH - 96
+      // 字幕在正文区内居中；关闭右栏时正文区铺满全宽
+      const bodyCenterX = BODY_LEFT + bodyMaxWidth / 2
+      const maxTextW = bodyMaxWidth - 96
       const lines = wrapSubtitle(ctx, cue.text, maxTextW)
       const lineH = Math.round(subFont * 1.35)
       const textW = Math.max(...lines.map((ln) => ctx.measureText(ln).width))
-      const boxW = Math.min(BODY_MAX_WIDTH, textW + 48)
+      const boxW = Math.min(bodyMaxWidth, textW + 48)
       const boxH = lines.length * lineH + 24
       const boxTop = DEMO_HEIGHT - 60 - boxH
       const boxX = bodyCenterX - boxW / 2
@@ -772,8 +799,8 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
     }
   }
 
-  // 右侧栏：烧录进像素，词汇 + 当前句全部高亮 / 下划线标注，按内容高度分页显示
-  drawVocabPanel(ctx, vocabCues, annotationCues, tMs)
+  // 右侧栏：可选烧录进像素，词汇 + 当前句全部高亮 / 下划线标注，按内容高度分页显示
+  if (burnVocabPanel) drawVocabPanel(ctx, vocabCues, annotationCues, tMs)
 
   // 进度条
   const p = Math.min(1, tMs / (timeline.totalMs || 1))
@@ -798,6 +825,7 @@ export function useVideoDemo() {
     maxParagraphs = 3,
     fontSize = 69,
     burnSubtitles = false,
+    burnVocabPanel = true,
     onStage = () => {},
   }) {
     // 段落切分必须与 ArticlePage 完全一致（normalizeQuotes + 不 trim），
@@ -807,6 +835,10 @@ export function useVideoDemo() {
       .filter((l) => l.trim())
       .slice(0, maxParagraphs)
     if (!paragraphs.length) throw new Error('文章没有正文')
+    // 关闭右侧栏时正文铺满全宽（左右各留 96px 页边距）
+    const bodyMaxWidth = burnVocabPanel
+      ? BODY_MAX_WIDTH
+      : DEMO_WIDTH - BODY_LEFT * 2
 
     // 阶段权重：准备 0~15% → 渲染 15~95% → 封装 95~100%，避免阶段切换时进度回退到 0
     onStage('prepare', 0, `准备 ${paragraphs.length} 段音频…`)
@@ -888,7 +920,7 @@ export function useVideoDemo() {
         ctx,
         text,
         timeline.words.filter((w) => w.paraIndex === i),
-        BODY_MAX_WIDTH,
+        bodyMaxWidth,
         fontSize,
         markRanges.get(i) || [],
       ),
@@ -914,7 +946,7 @@ export function useVideoDemo() {
     // 中文字幕走独立 WebVTT 轨（MP4 内为 wvtt），不烧录进 Canvas 像素。
     // 只有匹配到中文才建轨，避免生成空字幕轨。
     const subtitleCues = buildSubtitleCues(notes, timeline, paragraphs)
-    // 右侧词汇栏直接烧进 Canvas；marks 只用于恢复重点红粗，不写回数据库。
+    // 右侧词汇栏（可选）烧进 Canvas；marks 只用于恢复重点红粗，不写回数据库。
     const vocabCues = buildVocabCues(notes, subtitleCues, marks)
     // 当前句高亮 / 下划线标注独立投影到右栏，按句内字符区间匹配。
     const annotationCues = buildAnnotationCues(annotations, subtitleCues)
@@ -951,6 +983,8 @@ export function useVideoDemo() {
         burnSubtitles ? subtitleCues : [],
         vocabCues,
         annotationCues,
+        bodyMaxWidth,
+        burnVocabPanel,
       )
       // 关键：必须 await。add() 返回 Promise，在编码器 dequeue / muxer 背压解除后才 resolve。
       // 不 await 会让 1800 帧的 VideoSample + 编码任务全部排队，直接导致内存暴涨。
@@ -981,8 +1015,9 @@ export function useVideoDemo() {
       paragraphCount: paragraphs.length,
       subtitleCount: subtitleCues.length,
       subtitleTotal,
-      vocabCount: vocabCues.length,
-      annotationCount: annotationCues.length,
+      vocabCount: burnVocabPanel ? vocabCues.length : 0,
+      annotationCount: burnVocabPanel ? annotationCues.length : 0,
+      vocabPanelBurnedIn: burnVocabPanel,
       subtitleCues,
       subtitleVtt,
       burnedIn: burnSubtitles,

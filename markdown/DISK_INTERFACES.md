@@ -21,11 +21,11 @@
 | Python 解释器 | 3 处独立探测              | `<父目录>\.venv\Scripts\python.exe` / `pythonw.exe`、`PATH`、`ProgramFiles` |
 | 数据表        | MySQL 8.0 服务            | `datadir` = `<项目根>\mysql-data\`，随项目走                                |
 | 磁盘缓存      | Edge TTS 音频             | `server\.tts-cache\<sha256>.json`，跨重启常驻                               |
-| 文档产物      | PDF 导出                  | **全内存** `BytesIO` → HTTP 响应字节，不落盘                                |
+| 文档产物      | PDF / 集中视图图片导出    | **全内存** `BytesIO` → HTTP 响应字节，不落盘                                |
 | 日志          | 启动 / 重启脚本           | `<项目根>\logs\*.log`（运行时创建，已 gitignore）                           |
 | 配置          | `.env`                    | 项目根，需自行新建，已 gitignore                                            |
-| 浏览器下载    | 文件夹包 / PDF            | `Blob` + `URL.createObjectURL` + `<a download>.click()`                     |
-| 本地状态      | `localStorage`            | 13 个键，见 §6.5                                                            |
+| 浏览器下载    | 文件夹包 / PDF / 收藏 ZIP | `Blob` + `URL.createObjectURL` + `<a download>.click()`                     |
+| 本地状态      | `localStorage`            | 14 个键，见 §6.5                                                            |
 | 端口          | 3306 / 3000 / 5173 / 5057 | 启停脚本用 `netstat -ano` + `taskkill` 管理                                 |
 
 ---
@@ -37,13 +37,13 @@
 | 3306 | MySQL 8.0    | `mysqld.exe` + 服务                       | 本机                                       | `start-all.py` / `net start MySQL80`  | `datadir=<项目根>\mysql-data`         |
 | 3000 | Express 后端 | `node server/index.js`                    | 所有网卡（`app.listen(PORT)` 未指定 host） | `start-all.py` / `restart-backend.py` | 加载 `.env`；写 TTS 磁盘缓存、日志    |
 | 5173 | Vite 前端    | `node node_modules/vite/bin/vite.js`      | `0.0.0.0`（LAN 可达）                      | `start-all.py`                        | 探测编辑器 EXE / pythonw；打印 LAN IP |
-| 5057 | PDF 服务     | `<venv>\python.exe server/pdf_service.py` | `127.0.0.1`（仅本机）                      | `start-all.py` / `restart-pdf.py`     | 全内存处理，不写盘                    |
+| 5057 | PDF / 集中视图图片服务 | `<venv>\python.exe server/pdf_service.py` | `127.0.0.1`（仅本机）              | `start-all.py` / `restart-pdf.py`     | 全内存处理，不写盘                    |
 
 - 端口常量：`scripts/start-all.py:39-42`（`BACKEND_PORT=3000 / FRONTEND_PORT=5173 / MYSQL_PORT=3306 / PDF_PORT=5057`）。
 - 端口占用判定统一为：`netstat -ano` 中匹配 `:<port> ` + `LISTENING`，取行末 PID。证据：`scripts/start-all.py:101-103`、`scripts/stop-all.py:69-81`、`scripts/restart-backend.py:83-99`、`scripts/restart-pdf.py:92-108`。
 - 后端监听：`server/index.js:38` `const PORT = process.env.SERVER_PORT || 3000`；`:1370` `app.listen(PORT)`。
 - 前端代理：`vite.config.js:203-208` `/api → http://localhost:3000`（`changeOrigin:true`）。
-- 5057 绑定：`server/pdf_service.py:91` `PORT = 5057`；`:264` `uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")`。
+- 5057 绑定：`server/pdf_service.py:99` `PORT = 5057`；`:314` `uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")`。
 - 局域网地址：由 Vite 启动横幅输出（如 `Network: http://192.168.1.23:5173`）；`README.md:218` 给出 `ipconfig | findstr /i "IPv4"` 手动查法。防火墙放行：`README.md:221-227` 的 `netsh advfirewall firewall add rule name="Vite5173" ... localport=5173`。
 
 ---
@@ -83,7 +83,7 @@
 | `scripts/restart-pdf.py:30-31,52-78`                   | 同 `start-all.py`，PDF 服务用 `python.exe` + `CREATE_NO_WINDOW`                                                                                                           |
 | `scripts/bat/start-all.bat:46,50-52`                   | `set PYTHONUTF8=1`；`VENV_PY=D:\PythonFiles\.venv\Scripts\python.exe`，不存在回退 `python`；`:20-21` 注释警告不要改成 pythonw                                             |
 | `scripts/bat/stop-all.bat:50-56`                       | 同上                                                                                                                                                                      |
-| `server/pdf_service.py:47-60`                          | 文档给出启动命令 `"D:\PythonFiles\.venv\Scripts\python.exe" server\pdf_service.py`；`:57-60` `sys.stdout/stderr is None` 时用 `open(os.devnull,'w')` 兜底（pythonw 场景） |
+| `server/pdf_service.py:48,58-61`                       | 文档给出启动命令 `"D:\PythonFiles\.venv\Scripts\python.exe" server\pdf_service.py`；`:58-61` `sys.stdout/stderr is None` 时用 `open(os.devnull,'w')` 兜底（pythonw 场景） |
 
 ### 2.5 其它硬编码 Python 相关路径
 
@@ -126,16 +126,17 @@
 | 命中顺序       | `ARCHITECTURE.md:942`                                                                                                                                                          | 内存 → 磁盘（回填内存）→ 合成（写回两级）；响应头 `X-Cache: HIT/DISK/DEDUP/MISS`                                                                                                                                                                                                                                                                                       |
 | Git 忽略       | `.gitignore:58-59`                                                                                                                                                             | `.tts-cache/`                                                                                                                                                                                                                                                                                                                                                          |
 
-### 3.3 PDF 导出：全内存，不落盘
+### 3.3 PDF / 集中视图图片导出：全内存，不落盘
 
 | 项         | 证据                                                                                                                                                             |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 服务       | `server/pdf_service.py:154-173, 235-239` `fitz.open(stream=data)` / `doc.set_toc()` / `doc.tobytes(garbage=3, deflate=True)`                                     |
+| 服务       | `server/pdf_service.py:164-183, 239-244` `fitz.open(stream=data)` / `doc.set_toc()` / `doc.tobytes(garbage=3, deflate=True)`                                     |
 | 排版       | `server/pdf_export.py:35-42,177,473-476,571` `import fitz` / `reportlab`、`io.BytesIO()`、`fitz.open(stream=...)` + `tobytes(...)`                               |
-| 笔记片段   | `server/notes_pdf_export.py:425-441,478,632-640` 同样 `BytesIO` / `fitz.open(stream=...)`                                                                        |
-| 响应       | `server/pdf_service.py:244-257` `Content-Disposition: attachment; filename=...; filename*=UTF-8''...`（RFC 5987 双写，支持中文文件名），PDF 字节直接进 HTTP 响应 |
-| 文件名清洗 | `server/pdf_service.py:135-145` `_safe_filename()` 清 `\/:*?"<>\|` 并截断 80 字符；`_ascii_filename()` 生成 latin-1 回退名                                       |
-| CLI 例外   | 手动执行时 `server/pdf_export.py:577-601`、`server/notes_pdf_export.py:646-674` 接受 `--input` / `--out`，用 `open(...,'wb')` 写盘；服务运行路径**不写盘**       |
+| 笔记片段   | `server/notes_pdf_export.py:465,496,623-638` `_layout_part()` 同样 `BytesIO` / `fitz.open(stream=...)`                                                           |
+| 图片导出   | `server/favorites_png_export.py:141,265,335,409,433` `_layout_annotations_with_notes()`（页面双栏列优先卡片流：卡内上=粗体被标注内容统一淡黄底高亮、不画下划线，下=note 纯黑无高亮）、`_source_segments()`（按段内字符偏移把批注 / 红线 / 收藏句投影成视频样式区间）、`_layout_source_text()`（原文片段：白底深灰 #333 / 两端对齐 / 行高 1.8 / 段间 0.6 行 + 内联标注）、`export_favorites_png_zip()`（旧仅句子）、`export_marked_png_zip()`（四块：批注 / 重点 / 句子 / 原文）→ `page.get_pixmap()` → `zipfile.ZipFile(BytesIO)`，不写临时文件 |
+| 响应       | `server/pdf_service.py:262-267, 303-307, 342-346` `Content-Disposition` RFC 5987 双写；PDF / ZIP 字节直接进 HTTP 响应，旧接口带 `X-Favorites`、新接口带 `X-Sections` |
+| 文件名清洗 | `server/pdf_service.py:145-147` `_safe_filename(title, ext)` 清 `\/:*?"<>\|` 并截断 80 字符；`_ascii_filename()` 生成 latin-1 回退名                             |
+| CLI 例外   | 手动执行时 `server/pdf_export.py:577-601`、`server/notes_pdf_export.py:677-706` 接受 `--input` / `--out`，用 `open(...,'wb')` 写盘；服务运行路径**不写盘**       |
 
 > 服务路径下未发现 `tempfile` 或显式 PyMuPDF 临时文件；前端下载见 §6.1。
 
@@ -247,7 +248,8 @@
 
 | 产物                         | 证据                                            | 流程                                                                                                                                                                                            |
 | ---------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PDF                          | `src/components/PdfExportButton.vue:14,177,187` | `PDF_SERVICE='http://127.0.0.1:5057'` 直连 → `fetch` → `URL.createObjectURL(await res.blob())` → 动态 `<a download>` + `a.click()` → 2s 后 `revokeObjectURL`；文件名取自 `Content-Disposition` |
+| PDF                          | `src/utils/pdfService.js:3`、`src/components/PdfExportButton.vue:15,171` | `PDF_SERVICE_URL` 直连 → `fetch` → `URL.createObjectURL(await res.blob())` → 动态 `<a download>` + `a.click()` → 2s 后 `revokeObjectURL`；文件名由共享 `parseHeaderFilename()` 解析 |
+| 集中视图 ZIP                 | `src/components/NotePanel.vue:954,987`          | 头部「导出图片」→ `POST /api/export-marked-images`（正文原文经批注桥 `paragraphs`、红线经 `GET /canvas-strokes/:id` 并入 payload）→ `application/zip` → 同一套 `Blob` + `<a download>` 下载，2s 后 revoke；文件名来自 `Content-Disposition` |
 | 文件夹包（`.llfolder.json`） | `src/utils/folderBundle.js:70-79`               | `new Blob([text], {type:'application/json;charset=utf-8'})` → `createObjectURL` → `a.download='…llfolder.json'` + `a.click()` → 1s 后 revoke                                                    |
 
 ### 6.2 文件上传 / 100 MB 限制
@@ -265,7 +267,7 @@
 
 `src/composables/useReadAloud.js:50,61,63`、`useWordTts.js:21,32,59`、`useAnnotations.js:68,80,506`：`URL.createObjectURL(blob)` / `revokeObjectURL`，均为**内存**缓存，不写盘（持久化靠服务端 `.tts-cache`）。`useWordTts` / `useAnnotations` 另有预加载代次守卫：快速切换单词时旧请求回包直接丢弃，不覆盖新词 URL，也不在卸载后重建缓存。
 
-### 6.5 `localStorage` 键全量（13 个）
+### 6.5 `localStorage` 键全量（14 个）
 
 | 键                         | 位置                                                                                     | 用途                                                  |
 | -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -280,8 +282,9 @@
 | `read-aloud-voice`         | `src/composables/useReadAloud.js:15,19,30`                                               | 当前朗读音色 ShortName                                |
 | `wordLookupSettings`       | `src/composables/useWordLookup.js:7,10,33`                                               | 查词开关 `{auto,manual}`（自动 / 手动查词）           |
 | `wordAutoPronounce`        | `src/composables/useWordTts.js:5,8,14,16`                                                | 查词后自动发音统一开关（自动 / 手动共用，默认 false，记住上次状态） |
-| `videoDemoFontSize`        | `src/views/VideoDemoPage.vue:121,142,155,199`                                            | 视频样片页字幕字号 42–108（默认 69，watch 持久化）                 |
-| `videoDemoBurnSubtitles`   | `src/views/VideoDemoPage.vue:122,143,155,201`                                            | 视频样片页是否烧录中文字幕到画面（默认 false，watch 持久化）       |
+| `videoDemoFontSize`        | `src/views/VideoDemoPage.vue:130,152,213`                                                | 视频样片页字幕字号 42–108（默认 69，watch 持久化）                 |
+| `videoDemoBurnSubtitles`   | `src/views/VideoDemoPage.vue:131,153,216`                                                | 视频样片页是否烧录中文字幕到画面（默认 false，watch 持久化）       |
+| `videoDemoBurnVocabPanel`  | `src/views/VideoDemoPage.vue:132,154,219`                                                | 视频样片页是否烧录右侧词汇栏到画面（默认 true，watch 持久化）      |
 
 > 历史遗留键：`_canvas_strokes_<articleId>`（`src/components/RedLineOverlay.vue:241`）代码中只剩 `getItem` 兜底回退，**已无 `setItem` 写入方**，等价于只读残留；`note_marks_<articleId>` 已彻底废弃（重点改入库 `articles.marks`）。
 
@@ -361,7 +364,7 @@
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 项目内**没有** `requirements.txt` / `requirements-dev.txt` | 全仓搜索 `requirements*.txt` → 0 个文件                                                                                                                                                        | 新机没有自动化安装依据，只能照文档手工 `pip install`，漏装即静默失效                                                                                      |
 | 唯一的 pip 安装说明                                        | `docs/python-env.md:29-34` `pip install fastapi "uvicorn[standard]" PyMuPDF reportlab` / `pywin32` / `edge-tts`                                                                                | 无版本锁定，新机装到不兼容版本（如 PyMuPDF 新版 `import fitz` 弃用）行为不一致                                                                            |
-| Python 侧依赖分布                                          | `server/pdf_service.py:65-67,70,80,262`（fastapi/fitz/uvicorn）、`server/pdf_export.py:35-42`（fitz/reportlab 全套）、`server/notes_pdf_export.py:80-87`、`server/tts_synth.py:20`（edge_tts） | 缺包时 PDF `/health` 返回 `ok:false`、导出 500；缺 edge_tts 时朗读每次 spawn 失败                                                                         |
+| Python 侧依赖分布                                          | `server/pdf_service.py:66,71,89,312`（fastapi/fitz/收藏图片模块/uvicorn）、`server/pdf_export.py:35-42`（fitz/reportlab 全套）、`server/notes_pdf_export.py:80-87`、`server/tts_synth.py:20`（edge_tts） | 缺包时 PDF `/health` 返回 `ok:false`、导出 500；缺 edge_tts 时朗读每次 spawn 失败 |
 | Python 脚本**不读** `.env`                                 | 全仓 `*.py` 无 `import dotenv`；dotenv 只在 Node 侧 `server/db.js:2`                                                                                                                           | 别以为 `.env` 里的 Python 变量会自动生效，Python 环境变量须由父进程注入                                                                                   |
 | npm 侧                                                     | `package.json:15-24` 运行时依赖、`:25-35` devDeps 含 `@playwright/test`、`:36-38` `engines.node: ^20.19.0 \|\| >=22.12.0`                                                                      | Node 版本不满足时 Vite 直接退出；`node_modules`（`.gitignore:10`）不会随 Git 迁移，须 `npm install`                                                       |
 | Playwright 浏览器二进制                                    | `playwright.config.js:48-65` 定义 chromium/firefox/webkit；全仓无 `npx playwright install` / `PLAYWRIGHT_BROWSERS_PATH`                                                                        | 浏览器装在 `%LOCALAPPDATA%\ms-playwright`（用户目录，不在项目内），新机 `npm run test:e2e` 报 "Executable doesn't exist"，须手动 `npx playwright install` |
@@ -376,12 +379,12 @@
 
 ### 10.3 PDF 中文字体依赖阅读器 CID 替换（非嵌入）
 
-- `server/pdf_export.py:56` 与 `server/notes_pdf_export.py:94` 用 `"cjk_font": "STSong-Light"`（reportlab 内置 CID 中文字体，**不嵌入字形**）。
+- `server/pdf_export.py:56` 与 `server/notes_pdf_export.py:96` 用 `"cjk_font": "STSong-Light"`（reportlab 内置 CID 中文字体，**不嵌入字形**）。
 - `server/pdf_export.py:80-89` `_ensure_cjk()` 注册失败时静默降级（`cjk_ok=False`），中文不套字体、排版退化但不报错；`:97-108` `_markup_cjk()` 注释指出该字体宽度度量与渲染不一致（实测 ASCII：Helvetica 111.87pt vs STSong-Light 95.25pt）。
 - `server/pdf_export.py:111-124` `_normalize_text()` 把特殊连字符换成 ASCII，注释明确「只有导出 PDF 才会变黑框」。
-- `server/notes_pdf_export.py:54-56` 注释：reportlab 内置字体和系统常见字体**都缺 IPA 音标字形**（Vera 仅覆盖 2/24 常用码位），故音标被移到 PDF 注释 `/Contents` 而非页面文字；`:151-158`、`:471-491` 注册失败时 `wordWrap="CJK"` 关闭，长中文行溢出单元格。
-- 全仓**无** `TTFont` 调用、无 `C:\Windows\Fonts\...` 绝对路径、无 `msyh/simsun/simhei` 引用——中文完全靠阅读器做 CID 字体替换。
-- 迁移后果：新机 PDF 阅读器/系统缺对应中文字形时，中文显示空白或方框（tofu），混排右边界与下划线位置漂移。**这是唯一无法靠「改配置文件」解决、只能靠换字体文件/换阅读器缓解的项。**
+- `server/notes_pdf_export.py:56-58` 注释：reportlab 内置字体和部分系统字体**缺 IPA 音标字形**（Vera 仅覆盖 2/24 常用码位），所以**常规 PDF** 的音标移到 PDF 注释 `/Contents` 而非页面文字；`:153-160`、`:488-509` 注册失败时 `wordWrap="CJK"` 关闭，长中文行溢出单元格。
+- 例外：集中视图图片导出 `server/favorites_png_export.py:68-84` 用 `TTFont` 注册系统 Arial 常规 / 粗体（`C:\Windows\Fonts\arial.ttf` / `arialbd.ttf`，Linux 回退 DejaVuSans / DejaVuSans-Bold）作为非中文段字体，实测覆盖 `/miːk/` 等常用 IPA；中文段仍走 `STSong-Light` CID。这是**全仓唯一** `TTFont` / 系统字体绝对路径调用，仅影响 PNG 导出的批注卡片（卡内被标注内容用粗体）。
+- 迁移后果：常规 PDF 的中文仍依赖阅读器 CID 替换，缺字形时显示空白或方框（tofu），混排右边界漂移；PNG 导出在新机若 Arial / DejaVuSans 都不存在，会回退 Helvetica 并再次出现音标黑框。两者都需确认字体，不能靠改配置解决。
 
 ### 10.4 网络 / 外部服务可达性
 
@@ -401,7 +404,7 @@
 - `server/index.js:1126` 只给 TTS 子进程注入 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`；PDF 服务等其它 Python 进程未覆盖，GBK locale 新机上中文参数/错误回传可能乱码。
 - `server/tts_synth.py:27-34,91-95` 已做 UTF-8 + `ensure_ascii=True` + `reconfigure` 防护，但依赖父进程注入。
 - `scripts/bat/start-all.bat:42,46` `chcp 65001` + `set PYTHONUTF8=1`；`:44-45` 注释说明日志重定向按控制台代码页（中文 Windows 为 GBK）输出。`stop-all.bat:9-10` 明确「bat 故意纯英文，中文注释在某些代码页会破坏 cmd 解析」。
-- `server/pdf_export.py:585`、`notes_pdf_export.py:653` 从 stdin 读时未指定编码，GBK 控制台下中文文章内容可能解码错误。
+- `server/pdf_export.py:585`、`notes_pdf_export.py:684` 从 stdin 读时未指定编码，GBK 控制台下中文文章内容可能解码错误。
 - `server/db.js:4-13` 连接池**未设 `charset`/`timezone`**；`db/language_learning.sql:10-12` 备份导入时强制 `SET NAMES utf8mb4` + `TIME_ZONE='+00:00'`，但运行期会话不设时区 → 新机系统时区不同则 `TIMESTAMP` 显示值整体偏移。
 - `src/stores/fileExplorer.js:173` `localeCompare` 中文排序依赖浏览器/OS locale。
 
@@ -428,7 +431,7 @@
 | 端口 | 重复位置                                                                                                                                          |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 3000 | `vite.config.js:205`（proxy）、`scripts/start-all.py:39`、`scripts/stop-all.py:61`、`scripts/restart-backend.py:42`、`server/index.js:38`         |
-| 5057 | `src/components/PdfExportButton.vue:14`（前端）、`server/pdf_service.py:91,264`、`scripts/start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
+| 5057 | `src/utils/pdfService.js:3`（前端共用）、`server/pdf_service.py:99,314`、`scripts/start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
 | 5173 | `vite.config.js:202`、`playwright.config.js:37,107`、`scripts/start-all.py:40,357`、`scripts/stop-all.py:60`                                      |
 | 3306 | `server/db.js:6`、`scripts/start-all.py:41`、`scripts/stop-all.py:122`、`reimport_all.cjs:25`                                                     |
 
@@ -447,9 +450,9 @@
 
 1. **venv / pip 依赖**（§10.1–10.2）：必须在新机 `python -m venv` + `pip install`，无法用“改配置”代替；除非引入 `requirements.txt` 并在启动脚本里自动建 venv/装包。
 2. **MySQL 服务 / datadir / ACL**（§10.6）：服务名、`my.ini`、`icacls` 授权是 OS 层设置，不是应用配置能覆盖的。
-3. **PDF 中文字体**（§10.3）：CID 非嵌入字形，取决于阅读器/系统，改配置无效。
+3. **PDF / PNG 字体**（§10.3）：中文 CID 非嵌入字形取决于阅读器；PNG 批注 IPA 音标另依赖系统 Arial / DejaVuSans，改配置无效。
 4. **前端两处硬编码**：
-   - `src/components/PdfExportButton.vue:14` `PDF_SERVICE = 'http://127.0.0.1:5057'` 是**打包进产物的字符串**；
+   - `src/utils/pdfService.js:3` `PDF_SERVICE_URL = 'http://127.0.0.1:5057'` 是**打包进产物的字符串**；
    - `src/api/index.js:2` `BASE_URL` 用 `import.meta.env.VITE_API_BASE_URL`（**构建期**变量）。
      改这两处**必须重新 `npm run build`**。除非改造成运行时下发配置（例如同源 `GET /api/config` 或启动时注入 `window.__CONFIG__`），那属于架构改造，不是“编辑配置文件”。
 
@@ -459,7 +462,7 @@
 
 1. **低成本、立即做**：新建 `requirements.txt`（锁版本）+ `.env.example`（含全部端口 / 路径 / DB 变量），把 `markdown/DISK_INTERFACES.md` 作为“字段含义 + 新机取值”的唯一说明文档。此时“改一个文件”= 改 `.env`，但**仍需**手工装依赖和改 bat。
 2. **中等改造**：让 4 个 Python 启停脚本读 `.env`，bat 改相对路径；把前端 `PDF_SERVICE` 与 API base 改为运行时从后端 `/api/config` 拉取。做完这步才能真正“一份 `.env` 走天下、无需 rebuild”。
-3. **可选加固**：启动脚本自动建 venv + `pip install -r requirements.txt`；PDF 中文字体改为嵌入 TTF（需随项目带字体文件，注意授权）。
+3. **可选加固**：启动脚本自动建 venv + `pip install -r requirements.txt`；PDF 中文字体与 PNG 批注 IPA 字体改为随项目嵌入 TTF（需带字体文件，注意授权）。
 
 > 文档定位建议：`markdown/DISK_INTERFACES.md` 继续作为**接口语义的唯一权威说明**（每个接口是什么、在哪定义、移植时要填什么）；真正被程序读取的“值”收敛到 `.env`。两者一一对应，避免文档与配置两套真相。
 
@@ -488,11 +491,11 @@
 | 换数据库连接（密码 / 端口 / 库名） | `ENV-01` `PORT-01`                      | 项目根 `.env`（新建）、`server/db.js:5-9`                                                                      |
 | 改后端端口                         | `PORT-02` `ENV-02`                      | `.env` 的 `SERVER_PORT` + `vite.config.js:205` 代理 target                                                     |
 | 改前端端口                         | `PORT-03`                               | `vite.config.js:202`、`start-all.py:40,357`、`stop-all.py:60`、`playwright.config.js:37,107`                   |
-| 改 PDF 端口                        | `PORT-04` `FE-01`                       | `server/pdf_service.py:91`、`PdfExportButton.vue:14`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
+| 改 PDF 端口                        | `PORT-04` `FE-01`                       | `server/pdf_service.py:99`、`src/utils/pdfService.js:3`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
 | 换 MySQL 数据目录 / 服务名         | `FILE-01` `PROC-08` `PATH-11` `PATH-12` | `my.ini` 的 `datadir` + ACL 授权 + `start-all.py:66-86,214-222`                                                |
 | 换编辑器（VS Code→Cursor 等）      | `EXE-01` `EXE-02` `EXE-03`              | `vite.config.js:26-31`、`focus_editor.py:207`                                                                  |
 | 装依赖 / 补 pip 包                 | `DEP-01` `DEP-02` `DEP-03` `DEP-04`     | 新机 `python -m venv` + `pip install`、`npm install`、`npx playwright install`                                 |
-| 解决 PDF 中文方框                  | `PATH-12` `FILE-06`                     | `pdf_export.py:56`/`notes_pdf_export.py:94` 字体 + 阅读器                                                      |
+| 解决 PDF 中文方框 / PNG 音标方框  | `PATH-12` `FILE-06`                     | `pdf_export.py:56`/`notes_pdf_export.py:96` 字体 + 阅读器；`favorites_png_export.py:68-83` Arial/DejaVuSans   |
 | 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1126`                                                             |
 | 无外网时哪些功能失效               | `NET-01`~`NET-05`                       | 有道 / edge-tts / AI 站点 URL（通常不动，只需放通网络）                                                        |
 | 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-10`               | 需架构改造，见 §11 可行性评估                                                                                  |
@@ -659,12 +662,12 @@
 
 | 字段     | 内容                                                                                                                              |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | `server/pdf_service.py:91,264`、`src/components/PdfExportButton.vue:14`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
-| 作用     | FastAPI PDF 服务（仅 `127.0.0.1`）+ 前端直连地址                                                                                  |
+| 位置     | `server/pdf_service.py:99,314`、`src/utils/pdfService.js:3`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
+| 作用     | FastAPI PDF / 集中视图图片服务（仅 `127.0.0.1`）+ 前端直连地址                                                                 |
 | 当前值   | `5057`                                                                                                                            |
 | 覆盖方式 | ❌ 全硬编码；前端那处还需**重新构建**（见 `FE-01`）                                                                               |
 | 移植动作 | 改端口要改 5 处；一般保持默认，确保 5057 未被占用                                                                                 |
-| 失败症状 | PDF 按钮红灯「服务未启动」；导出无反应                                                                                            |
+| 失败症状 | PDF 按钮红灯「服务未启动」；PDF / 集中视图图片导出无反应                                                                       |
 
 #### `PORT-05` 预览端口 4173
 
@@ -846,16 +849,16 @@
 | 移植动作 | 不随项目拷；跨机 Python 版本不同可能需删旧缓存        |
 | 失败症状 | 极少数情况因旧 pyc 与新源码不符导致行为异常，删除即可 |
 
-#### `FILE-06` PDF 字体（隐式依赖）
+#### `FILE-06` PDF / PNG 字体（隐式依赖）
 
 | 字段     | 内容                                                                                                                        |
 | -------- | --------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | `server/pdf_export.py:56`、`notes_pdf_export.py:94` `"cjk_font": "STSong-Light"`（reportlab 内置 CID 字体，**不嵌入字形**） |
-| 作用     | 中文 PDF 排版                                                                                                               |
-| 当前值   | `STSong-Light`（无外部字体文件，全仓无 `TTFont` 调用）                                                                      |
-| 覆盖方式 | ❌ 需改代码换字体                                                                                                           |
-| 移植动作 | 确认新机 PDF 阅读器有中文字形；缺字时改嵌入 TTF（见 §10.3）                                                                 |
-| 失败症状 | 中文显示空白或方框（tofu），混排右边界漂移                                                                                  |
+| 位置     | 中文：`server/pdf_export.py:56`、`notes_pdf_export.py:96` `"cjk_font": "STSong-Light"`（内置 CID，**不嵌入字形**）；IPA / 粗体：`server/favorites_png_export.py:68-84` `TTFont` 注册 `C:\Windows\Fonts\arial.ttf` / `arialbd.ttf`（或 DejaVuSans / -Bold） |
+| 作用     | 中文 PDF 排版 + 集中视图 PNG 批注卡片的 IPA 音标渲染                                                                        |
+| 当前值   | `STSong-Light` + 系统 Arial（PNG 专用；注册失败回退 Helvetica）                                                             |
+| 覆盖方式 | ❌ 需改代码换字体或改字体候选路径                                                                                           |
+| 移植动作 | 确认新机 PDF 阅读器有中文字形，并有 Arial / DejaVuSans；缺字时改嵌入 TTF（见 §10.3）                                        |
+| 失败症状 | 中文空白或方框（tofu）；PNG 批注音标变黑框（Arial / DejaVuSans 都不存在时）                                                 |
 
 #### `FILE-07` Playwright 浏览器二进制
 
@@ -1010,29 +1013,29 @@
 
 | 字段     | 内容                                                                                                   |
 | -------- | ------------------------------------------------------------------------------------------------------ |
-| 位置     | `src/components/PdfExportButton.vue:14` `const PDF_SERVICE = 'http://127.0.0.1:5057'`；消费 `:102,162` |
-| 作用     | 前端直连 PDF 服务（不经 Vite 代理，因为返回二进制流）                                                  |
+| 位置     | `src/utils/pdfService.js:3` `export const PDF_SERVICE_URL = 'http://127.0.0.1:5057'`；消费 `PdfExportButton.vue:15,171`、`NotePanel.vue:953,963` |
+| 作用     | 前端直连 PDF / 集中视图图片服务（不经 Vite 代理，因为返回二进制流）                                  |
 | 当前值   | `http://127.0.0.1:5057`                                                                                |
 | 覆盖方式 | ❌ **硬编码 + 构建期产物**，改后必须 `npm run build`                                                   |
-| 移植动作 | 改 `PORT-04` 时同步此处并重新构建；LAN 设备用不了 PDF（仅 127.0.0.1）                                  |
-| 失败症状 | 地址错 → 按钮红灯「请先运行 scripts/start-all.py」                                                     |
+| 移植动作 | 改 `PORT-04` 时同步此处并重新构建；LAN 设备用不了 PDF / 集中视图图片导出（仅 127.0.0.1）              |
+| 失败症状 | 地址错 → PDF 按钮红灯 / 集中视图图片导出报错「请先运行 scripts/start-all.py」                         |
 
 #### `FE-02` 浏览器下载（Blob）
 
 | 字段     | 内容                                                                         |
 | -------- | ---------------------------------------------------------------------------- |
-| 位置     | `PdfExportButton.vue:177,187`、`src/utils/folderBundle.js:70-79`             |
-| 作用     | PDF / 文件夹包导出：`Blob` → `createObjectURL` → 动态 `<a download>.click()` |
-| 当前值   | PDF 2s 后 revoke；文件夹包 1s 后 revoke                                      |
+| 位置     | `PdfExportButton.vue:171`、`NotePanel.vue:991`、`src/utils/folderBundle.js:70-79` |
+| 作用     | PDF / 集中视图 ZIP / 文件夹包导出：`Blob` → `createObjectURL` → 动态 `<a download>.click()` |
+| 当前值   | PDF / ZIP 2s 后 revoke；文件夹包 1s 后 revoke                                 |
 | 覆盖方式 | 无（纯前端）                                                                 |
 | 移植动作 | 无需改                                                                       |
 | 失败症状 | 下载无反应时检查浏览器下载权限 / Content-Disposition                         |
 
-#### `FE-03` localStorage 键（13 个）
+#### `FE-03` localStorage 键（14 个）
 
 | 字段     | 内容                                                                                                                                                                                                              |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`/`videoDemoFontSize`/`videoDemoBurnSubtitles`） |
+| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`/`videoDemoFontSize`/`videoDemoBurnSubtitles`/`videoDemoBurnVocabPanel`） |
 | 作用     | 浏览器本地状态（重启恢复、面板偏好、滚动位置等）                                                                                                                    |
 | 当前值   | 存于浏览器 profile，随浏览器走不随项目走                                                                                                                            |
 | 覆盖方式 | 无（浏览器本地）                                                                                                                                                    |
@@ -1168,7 +1171,7 @@
 
 | 字段     | 内容                                                                              |
 | -------- | --------------------------------------------------------------------------------- |
-| 位置     | `server/pdf_export.py:585`、`notes_pdf_export.py:653`（CLI stdin 读取未指定编码） |
+| 位置     | `server/pdf_export.py:585`、`notes_pdf_export.py:684`（CLI stdin 读取未指定编码） |
 | 作用     | CLI 模式读文章正文                                                                |
 | 当前值   | 依赖控制台编码                                                                    |
 | 覆盖方式 | 无                                                                                |
