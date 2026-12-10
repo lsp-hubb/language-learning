@@ -246,6 +246,8 @@ if (annotationBridge) {
     annotations,
     recentAnnotId,
     paragraphs,
+    // 导出 ZIP 用文章标题命名（与 PDF 导出同源；NotePanel 读取时兼容 ref / 普通值）
+    title: computed(() => article.value?.title || ''),
     findTextInParagraphs,
     // 首选入口：笔记侧已把选区换算成正文坐标，直接在正文标注（无文本匹配）
     annotateRange(pos, type, color, autoFill = false, note = null) {

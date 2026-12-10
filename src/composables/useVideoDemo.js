@@ -52,8 +52,9 @@ const VOCAB_PANEL_BG = '#ffffff'
 const VOCAB_BORDER = '#e5e7eb'
 const VOCAB_CARD_BG = '#ffffff'
 // 标注卡片：高亮用黄色系、下划线用红色系，和正文批注色一致
-const ANNOT_TEXT_FONT = 26
-const ANNOT_NOTE_FONT = 24
+// 被标注原文用更大字号 + 800 加粗，批注用略小字号 + 400 常规，二者拉开粗细层级
+const ANNOT_TEXT_FONT = 32
+const ANNOT_NOTE_FONT = 28
 const ANNOT_HIGHLIGHT_BORDER = '#e6b800'
 const ANNOT_HIGHLIGHT_BG = 'rgba(255, 245, 147, 0.10)'
 const ANNOT_UNDERLINE_BORDER = '#e74c3c'
@@ -527,9 +528,9 @@ function annotationColors(types) {
 }
 
 function layoutAnnotationItem(ctx, item, maxW) {
-  ctx.font = `700 ${ANNOT_TEXT_FONT}px ${FONT_FAMILY}`
+  ctx.font = `800 ${ANNOT_TEXT_FONT}px ${FONT_FAMILY}`
   const textLines = wrapTextPreserveBreaks(ctx, item.text, maxW)
-  ctx.font = `500 ${ANNOT_NOTE_FONT}px ${FONT_FAMILY}`
+  ctx.font = `400 ${ANNOT_NOTE_FONT}px ${FONT_FAMILY}`
   const noteLines = item.note ? wrapTextPreserveBreaks(ctx, item.note, maxW) : []
   const textLineH = Math.round(ANNOT_TEXT_FONT * 1.35)
   const noteLineH = Math.round(ANNOT_NOTE_FONT * 1.35)
@@ -617,13 +618,13 @@ function drawVocabPanel(ctx, vocabCues, annotationCues, tMs) {
     ctx.roundRect(cardX, top, cardW, l.cardH, 8)
     ctx.fill()
     ctx.stroke()
-    ctx.font = `700 ${ANNOT_TEXT_FONT}px ${FONT_FAMILY}`
+    ctx.font = `800 ${ANNOT_TEXT_FONT}px ${FONT_FAMILY}`
     ctx.fillStyle = BODY_COLOR
     l.textLines.forEach((line, i) => {
       ctx.fillText(line, cardX + 16, top + 12 + i * l.textLineH)
     })
     if (l.noteLines.length) {
-      ctx.font = `500 ${ANNOT_NOTE_FONT}px ${FONT_FAMILY}`
+      ctx.font = `400 ${ANNOT_NOTE_FONT}px ${FONT_FAMILY}`
       ctx.fillStyle = '#4b5563'
       const noteY = top + 12 + l.textLines.length * l.textLineH + 8
       l.noteLines.forEach((line, i) => {

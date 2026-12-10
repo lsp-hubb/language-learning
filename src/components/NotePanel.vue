@@ -986,6 +986,8 @@ export default {
       if (this.markedExporting) return
       // 正文原文经批注桥拿到（ArticlePage 已按 \n 切段并完成引号归一）
       const bridge = this.bridge()
+      // ZIP 文件名用文章标题；桥里是 computed/普通值两种形态，统一在这里取字符串
+      const exportTitle = this.bridgeTitle() || `集中卡片_${this.articleId || '当前文章'}`
       const rawParas = bridge ? bridge.paragraphs : null
       const paragraphs = Array.isArray(rawParas) ? rawParas : (rawParas && rawParas.value) || []
       const content = paragraphs.join('\n')
@@ -1019,7 +1021,7 @@ export default {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            title: `集中卡片${this.articleId ? '_' + this.articleId : ''}`,
+            title: exportTitle,
             annotations: this.annotationItems.map((a) => ({
               paragraphIndex: a.paragraphIndex,
               startOffset: a.startOffset,
@@ -1050,7 +1052,7 @@ export default {
         a.href = url
         a.download = parseHeaderFilename(
           res.headers.get('Content-Disposition'),
-          `集中卡片_${this.articleId || '当前文章'}.zip`
+          `${exportTitle}.zip`
         )
         document.body.appendChild(a)
         a.click()
@@ -1866,6 +1868,13 @@ export default {
     // 不能再取 .value（桥内部的 annotations 仍是 ref，故需 .value）
     bridge() {
       return this.annotationBridge || null
+    },
+    // 文章标题：文章页 / 复习页经批注桥提供，兼容 ref 与普通值两种形态
+    bridgeTitle() {
+      const b = this.bridge()
+      if (!b || !b.title) return ''
+      const t = b.title
+      return String((t && t.value !== undefined ? t.value : t) || '').trim()
     },
     // 批注列表：兼容 ref 与已解包两种形态（不同环境下 inject 的解包深度不同）
     bridgeAnns() {

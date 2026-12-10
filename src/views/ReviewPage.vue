@@ -45,7 +45,13 @@ function findTextInParagraphs(text) {
   }
   return null
 }
-provide('annotationBridge', { annotations, paragraphs, findTextInParagraphs })
+provide('annotationBridge', {
+  annotations,
+  paragraphs,
+  // 与文章页同形状：导出 ZIP 用文章标题命名（NotePanel 读取时兼容 ref / 普通值）
+  title: computed(() => article.value?.title || ''),
+  findTextInParagraphs,
+})
 
 onMounted(async () => {
   try {

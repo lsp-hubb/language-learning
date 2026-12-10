@@ -610,6 +610,7 @@ NotePanel.vue 头部「导出图片」──POST /api/export-marked-images──
           highlight→红粗 / underline→红下划线 / 收藏句→粗体浅蓝底深蓝字 / 红线按组聚合1词红粗多词下划线
        └─ 四段 PDF 合并 → fitz 逐页 get_pixmap(scale) → PNG → zipfile 内存打包 → application/zip
           （01_批注 / 02_重点 / 03_句子 / 04_原文 + 局部页码；页脚连续「第 x / y 页」；不截图 DOM，滚动区外内容不丢；
+            ZIP 文件名 = payload.title + .zip，前端经 bridgeTitle() 取批注桥的文章标题（无标题回退 集中卡片_<文章ID>），与 PDF 导出同源；
             旧 /api/export-favorites-images 仅导句子，保留兼容）
 ```
 

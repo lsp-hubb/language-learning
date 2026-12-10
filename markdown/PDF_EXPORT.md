@@ -774,7 +774,7 @@ curl -s -D - -o out.pdf -X POST http://127.0.0.1:5057/api/export-pdf ^
 
 ```json
 {
-  "title": "集中卡片_123",
+  "title": "文章标题",
   "annotations": [
     {"paragraphIndex": 0, "startOffset": 4, "endOffset": 18,
      "type": "highlight", "text": "被标注原文", "note": "注释卡片内容", "createdAt": "..."}
@@ -795,7 +795,7 @@ curl -s -D - -o out.pdf -X POST http://127.0.0.1:5057/api/export-pdf ^
 - `imageScale`（1~3，默认 2）是 PDF 页到 PNG 的缩放倍数；A4 默认约 `1190 × 1684` 像素。
 - 其它排版选项（`fontSize` / `lineHeight` / `pageSize` / `showTitle` 等）沿用 PDF 的白名单与驼峰别名。
 
-**响应**：`200` + `application/zip`，文件名按片段与局部页码命名：`01_批注_第01页.png`、`02_重点_第01页.png`、`03_句子_第01页.png`、`04_原文_第01页.png` …，跨页时局部页码递增；页脚是整份产物的连续页码「第 x / y 页」。响应头 `X-Sections: annotations,marked,favorites,source`。文件名经 RFC 5987 双写，中文安全。
+**响应**：`200` + `application/zip`，文件名按片段与局部页码命名：`01_批注_第01页.png`、`02_重点_第01页.png`、`03_句子_第01页.png`、`04_原文_第01页.png` …，跨页时局部页码递增；页脚是整份产物的连续页码「第 x / y 页」。响应头 `X-Sections: annotations,marked,favorites,source`。**下载的 ZIP 文件名取请求体 `title`（前端传当前文章标题，无标题时回退 `集中卡片_<文章ID>`），经 `_safe_filename()` 清洗非法字符并截断 80 字符后加 `.zip`**；文件名经 RFC 5987 双写，中文安全。
 
 ### 兼容接口 `POST /api/export-favorites-images`
 
