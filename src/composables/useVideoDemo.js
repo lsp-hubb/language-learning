@@ -259,8 +259,16 @@ function buildSubtitleCues(notes, timeline, paragraphs) {
   return cues
 }
 
+// 右栏展示用格式化：只处理 `"英文"意为"中文"` 这一种形式 → `英文：中文`。
+// 其它说明句（「是固定表达」「是让步倒装结构」「did not 省略了…」等）保持原样。
+function formatVocabText(text) {
+  const s = String(text == null ? '' : text).trim()
+  const m = s.match(/^"([^"]+)"意为"([^"]+)"$/)
+  return m ? m[1] + '：' + m[2] : s
+}
+
 // 烧录词汇栏：沿用字幕 cue 的 noteIndex 找同一张笔记卡片的 vocabItems，
-// 并直接用 articles.marks 的 `noteIndex__词汇` 键恢复重点态（只读，不改库）。
+// 并直接用 articles.marks 的 `noteIndex__词汇` 键恢复重点态（只读，不改库、不改原文）。
 function buildVocabCues(notes, subtitleCues, marks = {}) {
   const cards = parseNoteCards(notes)
   return subtitleCues
@@ -277,7 +285,8 @@ function buildVocabCues(notes, subtitleCues, marks = {}) {
         startMs: cue.startMs,
         endMs: cue.endMs,
         items: items.map((text) => ({
-          text,
+          // marks 键按笔记原文匹配；格式化只影响画面文字，不回写 notes/marks
+          text: formatVocabText(text),
           marked: !!marks[`${cue.noteIndex}__${text}`],
         })),
       }
@@ -630,14 +639,16 @@ function drawVocabPanel(ctx, vocabCues, annotationCues, tMs) {
     ctx.roundRect(cardX, top, cardW, cardH, 8)
     ctx.fill()
     ctx.stroke()
-    ctx.fillStyle = item.marked ? VOCAB_MARK_COLOR : BODY_COLOR
     lines.forEach((line, li) => {
       const y = top + 12 + li * vocabLineH
       let x = cardX + 16
-      // 按「连续英文字母 / 非英文字母」分段切换字重，中文等字符保持常规
+      // 按「连续英文字母 / 非英文字母」分段切换字重；
+      // 重点词只把英文字母画成红色加粗，中文、标点等非英文字符保持常规深灰。
       const segments = line.match(/[A-Za-z]+|[^A-Za-z]+/g) || []
       segments.forEach((seg) => {
-        ctx.font = /^[A-Za-z]/.test(seg) ? VOCAB_FONT_BOLD : VOCAB_FONT_REGULAR
+        const isEnglish = /^[A-Za-z]/.test(seg)
+        ctx.font = isEnglish ? VOCAB_FONT_BOLD : VOCAB_FONT_REGULAR
+        ctx.fillStyle = item.marked && isEnglish ? VOCAB_MARK_COLOR : BODY_COLOR
         ctx.fillText(seg, x, y)
         x += ctx.measureText(seg).width
       })
