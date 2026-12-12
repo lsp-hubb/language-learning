@@ -128,8 +128,8 @@
 红线与高亮 / 下划线一样只有一份数据（`RedLineOverlay.strokes` → `canvas_strokes`），笔记侧不另建副本：
 
 - **共享**：文章页在 `annotationBridge` 上追加 `redlines`（`computed` 转发 `ArticleReader` 暴露的 `strokes`）、`addRedLineRange(pos)`、`deleteRedLineGroup(groupId)`；`ArticlePage` / `ArticleReader` / `RedLineOverlay` 逐层透传，仍由覆盖层原有 `strokeWriter` 即时落库。
-- **投影**：`NotePanel.firstRedLineByGroup()` 按 `groupId` 聚合 stroke，只取段序 / 字符序最小的一条，即用户确认的「跨行选区只关注第一行」。`t.pIdx` 含标题，转成 `paragraphIndex = pIdx - 1` 后复用 `lineAnchor()` 把区间投到英文行，`englishSegments()` 与批注 / 搜索命中统一切段，span 加 `note-redline` 类（红底 `rgba(224,108,117,.15)` + 细波浪线 `#e06c75`），与正文 SVG 视觉同款；与黄色高亮叠加时 inline 背景叠两层，不互相覆盖。
-- **创建**：笔记英文行选区按 `r` → `selectionRangeInEnglishRow()` 换成正文坐标 → `addRedLineRange()` 在覆盖层内把区间截到第一视觉行，按正文同格式追加 stroke 并清选区；同一区间再次按 `r` 整组取消。笔记选区不进入 `collectSelectionLines()`（其明确排除 `.note-root`），两套 `r` 入口互不干扰。
+- **投影**：`NotePanel.redLineStrokes()` 按 `groupId` 保留同一次跨行选区的全部 stroke，并按 `(groupId, pIdx, start, end)` 去重（此前只取第一视觉行，正文跨行红线在笔记里被合并成一行时会漏标后半段）。`t.pIdx` 含标题，转成 `paragraphIndex = pIdx - 1` 后复用 `lineAnchor()` 把每条区间投到英文行，`englishSegments()` 与批注 / 搜索命中统一切段，span 加 `note-redline` 类（红底 `rgba(224,108,117,.15)` + 细波浪线 `#e06c75`），与正文 SVG 视觉同款；与黄色高亮叠加时 inline 背景叠两层，不互相覆盖。同组多条 stroke 落在同一片段时 `redGroups` 去重，避免 `data-red-group-id` / 片段 key 出现重复 id。
+- **创建**：笔记英文行选区按 `r` → `selectionRangeInEnglishRow()` 换成正文坐标 → `addRedLineRange()` 按当前布局把区间拆成多条视觉行 stroke，共用 `groupId` 后追加并清选区（此前只截到第一视觉行，正文跨行内容被截断）；同组所有行锚点与本次选区完全一致时再次按 `r` 整组取消。笔记选区不进入 `collectSelectionLines()`（其明确排除 `.note-root`），两套 `r` 入口互不干扰。
 - **删除**：悬停 span 记 `hoveredRedGroupId`，`q` 键在 `NotePanel._noteAnnotKeyHandler` 优先 `stopImmediatePropagation()` 消费并整组删除，避免文章页仲裁继续删一条批注；正文悬停 `q` 仍走原 `deleteArbiter`。两条路径都改同一 `strokes`，两侧同步消失。
 - **差异**：红线数据模型是「一次选区 = 一个 groupId + 多条视觉行 stroke」，无法像批注那样直接塞进 `seg.anns`，故以 `redGroups` 字段独立投影；它不参与 `annotClasses/annotStyle/annotIds` 与 `data-annot-id` 卡片协议，也不进入集中卡片三栏批注列表。
 

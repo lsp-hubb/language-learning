@@ -1,9 +1,9 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import pdfIcon from './icons/pdf文件.svg'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
-import { PDF_SERVICE_URL, parseHeaderFilename } from '@/utils/pdfService'
+import { PDF_SERVICE_URL } from '@/utils/pdfService'
 
 const props = defineProps({
   article: { type: Object, default: null },
@@ -32,9 +32,6 @@ const exporting = ref(false)
 const checking = ref(false)
 const serviceUp = ref(null) // null=未检测，true/false=检测结果
 const checked = ref(false)
-// 导出产生的 blob URL 与延迟 revoke 定时器：组件卸载时立即清理，避免大 PDF 短时堆积
-const objectUrls = new Set()
-const revokeTimers = new Set()
 
 // 指示灯：绿=服务已连接，红=服务未启动，黄闪=检测中
 const dotClass = computed(() => {
@@ -149,6 +146,8 @@ async function handleExport() {
         note: a.note || '',
       })),
       options: { ...EXPORT_OPTIONS, annotationsLandscape: props.annotationsLandscape },
+      // 由后端直接写 PDF 到固定目录，不再走浏览器下载
+      save: true,
     }
 
     const res = await fetch(`${PDF_SERVICE}/api/export-pdf`, {
@@ -161,32 +160,16 @@ async function handleExport() {
       throw new Error((d && d.error) || `服务返回 ${res.status}`)
     }
 
-    // 服务回写：1 = 已附带笔记侧片段（笔记全文或批注/重点节任一有内容；全空时为 0）
-    const withNotes = res.headers.get('X-Include-Notes') === '1'
-    const url = URL.createObjectURL(await res.blob())
-    objectUrls.add(url)
-    const a = document.createElement('a')
-    a.href = url
-    a.download =
-      parseHeaderFilename(res.headers.get('Content-Disposition')) ||
-      safeFileName(props.article.title)
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    const timer = setTimeout(() => {
-      revokeTimers.delete(timer)
-      objectUrls.delete(url)
-      URL.revokeObjectURL(url)
-    }, 2000)
-    revokeTimers.add(timer)
-
+    const saved = await res.json()
+    const withNotes = !!(saved && saved.includeNotes)
     loadingMsg.close()
     const parts = []
     if (markCount.value) parts.push(`${markCount.value} 处批注`)
     if (favorites.length) parts.push('句子')
     if (withNotes) parts.push('笔记')
     ElMessage.success(
-      parts.length ? `已导出 PDF（正文 + ${parts.join(' + ')}）` : '已导出 PDF（纯正文）'
+      (parts.length ? `已导出 PDF（正文 + ${parts.join(' + ')}）` : '已导出 PDF（纯正文）') +
+        ` · ${(saved && saved.file) || safeFileName(props.article.title)} → ${(saved && saved.dir) || ''}`
     )
   } catch (err) {
     loadingMsg.close()
@@ -197,12 +180,6 @@ async function handleExport() {
 }
 
 onMounted(checkService)
-onUnmounted(() => {
-  for (const timer of revokeTimers) clearTimeout(timer)
-  revokeTimers.clear()
-  for (const url of objectUrls) URL.revokeObjectURL(url)
-  objectUrls.clear()
-})
 </script>
 
 <template>

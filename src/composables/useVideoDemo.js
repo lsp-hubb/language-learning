@@ -773,7 +773,9 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
       const x2 = BODY_LEFT + charToX(line.items, to)
       if (x2 > x1) {
         ctx.fillStyle = MARK_COLOR
-        ctx.fillRect(x1, y + fontSize + 2, x2 - x1, 3)
+        // 红线画在收藏蓝底之外（蓝底底边 y-3+fontSize+10 = y+fontSize+7），
+        // 与图片导出一致：蓝底整条不被红线横切打断；仍在行间空白内不碰下一行。
+        ctx.fillRect(x1, y + fontSize + 11, x2 - x1, 3)
       }
     })
   })

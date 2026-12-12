@@ -6,7 +6,7 @@
 ## 一、入口与使用
 
 - 路由：`/video-demo`（独立页面，不显示文章侧栏）。文章页顶部工具栏「导出」下拉 →「生成视频」会在新标签打开 `/video-demo?article=<当前文章ID>`，自动带参并加载该文章。
-- 使用：输入文章 ID（文章页地址 `/article/<id>` 中的 id）→ 选音色与段数（**默认全量导出当前文章全部段落**，可手动下调）→ 点「生成样片 MP4」→ 预览 / 下载。加载文章时并行读取该文章的批注、红线、笔记卡片收藏与重点标记，画面文字会呈现标注，被收藏的句子以粗体显示；文章详情自带的笔记原文会解析为按句中文字幕（独立轨道），画面右侧可勾选烧录当前句对应笔记卡片的词汇列表（无标题，英文字母粗体、其余常规字重，已标重点的词红色；默认开启，取消后正文铺满全宽），可单独下载 SRT / ASS / LRC / VTT 外挂字幕。若希望下载的视频在任意播放器都直接显示中文，勾选「烧录中文字幕到画面」（独立轨仍保留）。
+- 使用：输入文章 ID（文章页地址 `/article/<id>` 中的 id）→ 选音色与段数（**默认全量导出当前文章全部段落**，可手动下调）→ 点「生成样片 MP4」→ 预览；MP4 生成完成后由后端自动保存到 `D:\EdgeDownload\外刊内容导出`，文件名取文章标题（非法字符替换为 `_`），字幕点格式按钮以同名前缀保存到同一目录（不走浏览器下载）；生成后落盘失败只提示不清预览，可点「保存到文件夹」重试，页面显示已保存文件列表。加载文章时并行读取该文章的批注、红线、笔记卡片收藏与重点标记，画面文字会呈现标注，被收藏的句子以粗体显示；文章详情自带的笔记原文会解析为按句中文字幕（独立轨道），画面右侧可勾选烧录当前句对应笔记卡片的词汇列表（无标题，英文字母粗体、其余常规字重，已标重点的词红色；默认开启，取消后正文铺满全宽），可单独保存 SRT / ASS / LRC / VTT 外挂字幕到同一目录。若希望导出的视频在任意播放器都直接显示中文，勾选「烧录中文字幕到画面」（独立轨仍保留）。
 - 记忆：字幕字号（`videoDemoFontSize`）与两个烧录开关——「烧录中文字幕到画面」（`videoDemoBurnSubtitles`，默认 false）、「烧录右侧词汇栏到画面」（`videoDemoBurnVocabPanel`，默认 true）——存 localStorage；文章 ID 不记忆，仅从 URL `?article=<id>` 带参进入时自动加载；localStorage 不可用时静默回退默认值（字号 69、字幕不烧录、右栏烧录）。
 - 浏览器要求：Chrome / Edge（需 WebCodecs 的 `VideoEncoder` / `AudioEncoder`）；页面会检测并在不支持时禁用按钮。
 
@@ -26,7 +26,7 @@
 | 独立字幕 | WebVTT 轨（MP4 内 `wvtt`），语言 `zho`、轨名「中文翻译」；内容取当前朗读句对应的笔记卡片中文，默认不进 Canvas 像素 |
 | 字幕烧录 | UI 可选项，默认关闭；开启后把中文字幕按正文字号画在左侧正文区底部并居中（不进入右侧贴边词汇栏，任意播放器可见），独立字幕轨仍同时写入 |
 | 右侧词汇栏烧录 | UI 可选项，默认开启；开启时右侧 420px 贴边栏烧录词汇 / 当前句标注，正文排版宽度 1356px；关闭后不画右栏，正文宽度扩为 1728px（左右页边距各 96px） |
-| 外挂字幕下载 | SRT / ASS / LRC / VTT 四种格式，由 `src/utils/subtitleFormats.js` 从同一份 cue 生成 |
+| 外挂字幕落盘 | SRT / ASS / LRC / VTT 四种格式，由 `src/utils/subtitleFormats.js` 从同一份 cue 生成，经 `POST /api/save-export-file` 写入 `D:\EdgeDownload\外刊内容导出` |
 
 ## 三、实现链路
 
@@ -34,14 +34,14 @@
 2. **拼音轨**：`fetch(url).arrayBuffer()` → `AudioContext.decodeAudioData()` 得 `AudioBuffer`；按采样拼成单条 buffer，段间插 300ms 静音，记录每段真实时长（不用末词时间推算）。
 3. **时间轴**：段起点 = 前几段真实时长 + 静音累计；词全局 `startMs = 段起点 + timeMs`。句子按句末标点（`.!?`）切分：Edge TTS 的 `WordBoundary.text` 只有词、不带标点（实测如 `The|99|Percent|Accuracy|Paradox`），故优先读正文中该词结束后的字符判断句末，兼容词文本自带标点的情况；段末兜底成句。此前只读词文本导致整段永远判不出句末、整段被当成一句，字幕自然只出一条。词后还可能先有右括号 / 引号再有句末标点（如 `(...collection).`），正则须允许这些前缀，否则该句会与下一句合并，后句字幕会被前句笔记卡片顶掉；句点后紧跟数字则视为小数不切。
 4. **绘制**：Canvas 按段文字切行，行内词按自然宽度铺满行宽（两端对齐，每段末行不拉满）；全文所有行拼成连续序列，段与段之间插入占 0.6 行高的空行（模拟正文 `.article-para` 的段间距），每行带累计滚动单位 `scrollPos`。每帧按 `tMs` 找当前词与当前行，当前行固定在画面约 42% 高度、其余行按 `scrollPos` 差上下排布，形成「从下往上逐行滚动、读到哪行滚到哪行」，跨段时上一段文字继续留在画面上方、中间隔一空行。视觉样式**映射正文 `ArticleReader.vue`**（Canvas 无法直接挂 CSS 类）：白底、正文深字 `#333`、字体族 `'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif`、行高 1.8、当前词 `#fde047` 黄底 + `#111` 深字 + 3px 圆角。字号由 UI 传入（42–108px，默认 69）；底部画进度条。
-5. **编码**：Mediabunny `Output(Mp4OutputFormat + BufferTarget)`，`CanvasSource(codec:'avc')` + `AudioBufferSource(codec:'aac')`，逐帧 `videoSource.add(t, 1/30)`，再 `audioSource.add(joinedBuffer)`，`finalize()` 后取 `target.buffer` 封装 Blob 下载。
-6. **独立中文字幕**：`parseNoteCards(article.notes)` 解析笔记卡片，**以卡片作为句子边界**（笔记导入时已校验英文行能在正文定位到）。用 `findTextInParagraphs` 把卡片英文映射到正文段内区间，再取覆盖该区间的词：首词 `startMs` → 末词 `endMs` 作为 cue 时间。不依赖 TTS 标点切句，避免括号 / 缩写误切导致句子合并、后句字幕被前句卡片顶掉；结果区显示「有中文卡片数 / 成功生成 cue 数」。用 cue 时间生成 WebVTT（`hh:mm:ss.mmm`，尖括号转义）。`output.addSubtitleTrack(new TextSubtitleSource('webvtt'), { languageCode: 'zho', name: '中文翻译' })`，`output.start()` 后 `subtitleSource.add(vtt)` 写入独立轨；匹配不到中文则不建轨。同一份 cue 随结果返回（额外带 `noteIndex` 供播放器右侧词汇面板定位，字幕导出只读 `startMs/endMs/text`，不受影响），用于导出 SRT / ASS / LRC / VTT 外挂字幕。`burnSubtitles` 开启时，同一份 cue 也在 `drawFrame` 里按帧画到左侧正文区底部并在该区居中（黑底白字，字号随正文字号联动；长句按中文单字 / 英文整词换行，不用 `maxWidth` 压缩字形；字幕框宽度限制在正文区宽度内（开启右栏为 `BODY_MAX_WIDTH`，关闭为 1728px），不会进入右侧贴边词汇栏），任何播放器都可见。外挂字幕由 `src/utils/subtitleFormats.js` 从 cue 生成 SRT / ASS / LRC / VTT 四种文本供下载。
+5. **编码**：Mediabunny `Output(Mp4OutputFormat + BufferTarget)`，`CanvasSource(codec:'avc')` + `AudioBufferSource(codec:'aac')`，逐帧 `videoSource.add(t, 1/30)`，再 `audioSource.add(joinedBuffer)`，`finalize()` 后取 `target.buffer` 封装 Blob，生成完成即经 `saveExportFile()` 上传后端落盘，不再走浏览器下载。
+6. **独立中文字幕**：`parseNoteCards(article.notes)` 解析笔记卡片，**以卡片作为句子边界**（笔记导入时已校验英文行能在正文定位到）。用 `findTextInParagraphs` 把卡片英文映射到正文段内区间，再取覆盖该区间的词：首词 `startMs` → 末词 `endMs` 作为 cue 时间。不依赖 TTS 标点切句，避免括号 / 缩写误切导致句子合并、后句字幕被前句卡片顶掉；结果区显示「有中文卡片数 / 成功生成 cue 数」。用 cue 时间生成 WebVTT（`hh:mm:ss.mmm`，尖括号转义）。`output.addSubtitleTrack(new TextSubtitleSource('webvtt'), { languageCode: 'zho', name: '中文翻译' })`，`output.start()` 后 `subtitleSource.add(vtt)` 写入独立轨；匹配不到中文则不建轨。同一份 cue 随结果返回（额外带 `noteIndex` 供播放器右侧词汇面板定位，字幕导出只读 `startMs/endMs/text`，不受影响），用于导出 SRT / ASS / LRC / VTT 外挂字幕。`burnSubtitles` 开启时，同一份 cue 也在 `drawFrame` 里按帧画到左侧正文区底部并在该区居中（黑底白字，字号随正文字号联动；长句按中文单字 / 英文整词换行，不用 `maxWidth` 压缩字形；字幕框宽度限制在正文区宽度内（开启右栏为 `BODY_MAX_WIDTH`，关闭为 1728px），不会进入右侧贴边词汇栏），任何播放器都可见。外挂字幕由 `src/utils/subtitleFormats.js` 从 cue 生成 SRT / ASS / LRC / VTT 四种文本，经后端接口保存到同一目录。
 
 **烧录词汇栏（可选）**：`VideoDemoPage` 加载时并行 `fetchNoteMarks`（`GET /articles/:id/marks`，失败退化为无标记），按键 `noteIndex__词汇` 读取重点态并传给 `generate({ marks })`。`buildVocabCues` 用字幕 cue 的 `noteIndex` 找同下标笔记卡片的 `vocabRaw`，按 `\` 切成词汇项；`drawVocabPanel` 每帧按当前时间查找命中 cue，在画面右侧 420px 宽、贴满上下右边缘的固定栏内逐项绘制：右栏底色与左侧正文同为纯白 `#ffffff`，仅以 2px 浅灰 `#e5e7eb` 分隔线分区；每项是一张浅灰边框 + 白色底 + 圆角的卡片（无前导点、无标题），卡片左右贴右栏边缘、文字留内边距；单句词汇过多时不再滚动，改为按卡片边界分页（单卡不跨页），每页显示时间 = 当前句 cue 时长 / 页数，到点整页跳转，下一句 cue 从第一页重新开始；展示前仅对 `"英文"意为"中文"` 这一种形式做画面格式化为 `英文：中文`（「是固定表达 / 是让步倒装结构」「did not 省略了…」等说明句保持原样，且格式化只作用于画面文字，不写回 `notes` / `marks`）；词汇项只有英文字母用 700 粗体，中文等非英文字符用 400 常规字重（换行仍按 700 测量避免粗体英文溢出，绘制时按英文 / 非英文分段显式切换字重，避免同一句多卡片沿用最后一项字重）；已重点词只把英文字母画成 NotePanel 同款红色 `#ff1f1f` 加粗，中文、标点等非英文字符仍用正文深灰 `#333` 常规字重。是否烧录右栏由 UI 开关 `burnVocabPanel` 传入 `generate()`（默认 true）：开启时正文排版宽度压缩到 `BODY_MAX_WIDTH`（左边距 96px + 正文 1356px + 间隙 48px + 右栏 420px = 1920px），正文与词汇栏互不遮挡；关闭时 `drawFrame` 不调用 `drawVocabPanel`，正文宽度改为 `DEMO_WIDTH - BODY_LEFT * 2 = 1728px`（左右页边距各 96px），烧录字幕的居中区域同步扩宽，结果区显示「右侧词汇栏未烧录」且词汇 / 标注计数归零；句间或无词汇卡片时右栏留白。
 
 **当前句标注投影**：字幕 cue 额外携带 `paragraphIndex` / `startOffset` / `endOffset`，`buildAnnotationCues` 只取 `highlight` / `underline` 两类标注，与当前句区间重叠匹配，同区间合并成一张卡片。右栏在词汇卡片上方用「标注」小标题独立成组：高亮用黄色系边框 + 更淡的浅黄底（`rgba(255,245,147,0.10)`），下划线用红色系边框 + 更淡的浅红底（`rgba(231,76,60,0.05)`），卡片内先画英文原文、再画批注 `note`：被标注的英文原文深灰 `#333`、**32px / 800 加粗**突出，批注 `#4b5563` 为 28px / 400 常规字重，二者拉开粗细层级；排版测量与绘制用同一字重，避免加粗后宽度溢出。标注区与词汇卡片之间只留空白，不画分割线。当前句开始时**一次性全部展示**所有标注，不再逐条揭示；否则后续标注出现时会把下面的词汇卡片一直顶下去。批注 `note` 中的 `\n` 保留为独立行；标注与词汇卡片一起参与分页、共用每页显示时间，下一句 cue 自动重置。结果区显示「标注 N 句」。
 
-**标注呈现**：加载文章时并行 `fetchAnnotations` / `fetchCanvasStrokes` / `fetchNoteFavorites`，按段内字符偏移转成 `{start, end, boldRed, underline, bold}` 区间：黄色高亮批注（`highlight`）→ 红色 `#dc2626` 粗体；下划线批注（`underline`）→ 下划线；红线按 `groupId` 聚合为**一个**区间（同组多 stroke 取 min/max 覆盖），覆盖词数 =1 → 红色粗体，>1 → 下划线。区间 `end` 保留句末标点供收藏蓝底覆盖；另存 `underlineEnd`（收缩掉尾部标点 `, . ! ? ; :` 与引号 / 括号），下划线只画到 `underlineEnd`。同段区间按样式维度做扫描线合并：重叠 / 相邻且样式相同则合成一条，保证同组下划线**连续**；红粗与下划线重叠时**叠加显示**（红色粗体 + 下划线）。当前朗读词黄底只作底色，不覆盖标注字色与下划线。段落切分用 `normalizeQuotes` 且与正文页一致（不 trim），保证偏移不错位；红线 `pIdx` 含标题需 -1。被收藏的笔记句用 `findTextInParagraphs` 定位后并入 `favorite` + `bold` 维度：**粗体 + 浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`**（对齐笔记面板「蓝 Blue」样式），可与红粗 / 下划线叠加；底色优先级为当前词黄底 > 收藏蓝底、字色优先级为红粗 > 收藏深蓝 > 当前词深色 > 正文色，底色都不覆盖下划线。蓝底**按行连续绘制**（用 `charToX` 取区间在该行的像素范围，覆盖词间两端对齐间隙与句末标点），不逐词画，避免底纹断裂。测量与绘制都按 `bold` 选 700/600 字重，避免粗体实际更宽吃掉后面的空格造成词粘连。
+**标注呈现**：加载文章时并行 `fetchAnnotations` / `fetchCanvasStrokes` / `fetchNoteFavorites`，按段内字符偏移转成 `{start, end, boldRed, underline, bold}` 区间：黄色高亮批注（`highlight`）→ 红色 `#dc2626` 粗体；下划线批注（`underline`）→ 下划线；红线按 `groupId` 聚合为**一个**区间（同组多 stroke 取 min/max 覆盖），覆盖词数 =1 → 红色粗体，>1 → 下划线。区间 `end` 保留句末标点供收藏蓝底覆盖；另存 `underlineEnd`（收缩掉尾部标点 `, . ! ? ; :` 与引号 / 括号），下划线只画到 `underlineEnd`。同段区间按样式维度做扫描线合并：重叠 / 相邻且样式相同则合成一条，保证同组下划线**连续**；红粗与下划线重叠时**叠加显示**（红色粗体 + 下划线）。当前朗读词黄底只作底色，不覆盖标注字色与下划线。段落切分用 `normalizeQuotes` 且与正文页一致（不 trim），保证偏移不错位；红线 `pIdx` 含标题需 -1。被收藏的笔记句用 `findTextInParagraphs` 定位后并入 `favorite` + `bold` 维度：**粗体 + 浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`**（对齐笔记面板「蓝 Blue」样式），可与红粗 / 下划线叠加；底色优先级为当前词黄底 > 收藏蓝底、字色优先级为红粗 > 收藏深蓝 > 当前词深色 > 正文色，底色都不覆盖下划线。蓝底**按行连续绘制**（用 `charToX` 取区间在该行的像素范围，覆盖词间两端对齐间隙与句末标点），不逐词画，避免底纹断裂；蓝底高度 `fontSize+10`（约 1.15 倍字号，行高 1.8 倍，行间自然留白），下划线画在 `y+fontSize+11`（蓝底底边 `y+fontSize+7` 之外、行间空白内），与图片导出一致：**红线不横切浅蓝底**。测量与绘制都按 `bold` 选 700/600 字重，避免粗体实际更宽吃掉后面的空格造成词粘连。
 
 ## 四、关键设计约束
 
@@ -49,7 +49,7 @@
 - **不重复合成**：整段合成命中已有缓存，不按句重合成、不引入额外停顿。
 - **音画同步**：段时长取 `AudioBuffer.length / sampleRate`，时间轴同步累计段间静音，避免长文章漂移。
 - **纯前端编码**：本机未安装 FFmpeg，采用 WebCodecs 路线绕开外部 exe 依赖；代价是必须 Chrome / Edge。
-- **字幕独立 + 可选烧录**：中文翻译默认写入 MP4 独立 WebVTT 字幕轨，不改变 Canvas 像素。Chrome / Edge 的 `<video>` 不渲染 MP4 内嵌 `wvtt` 轨，页面预览不做字幕叠加；要看中文请下载 SRT / ASS / LRC / VTT 外挂字幕，或勾选烧录由 `drawFrame` 把字幕画进左侧正文区像素（独立轨仍同时写入）。
+- **字幕独立 + 可选烧录**：中文翻译默认写入 MP4 独立 WebVTT 字幕轨，不改变 Canvas 像素。Chrome / Edge 的 `<video>` 不渲染 MP4 内嵌 `wvtt` 轨，页面预览不做字幕叠加；要看中文请保存 SRT / ASS / LRC / VTT 外挂字幕到导出目录，或勾选烧录由 `drawFrame` 把字幕画进左侧正文区像素（独立轨仍同时写入）。
 - **右侧栏可选**：烧录词汇栏默认开启以保持既有画面；取消后不绘制右栏并把正文宽度从 1356px 扩到 1728px，字幕烧录的居中区域同步调整，避免留下 420px 空白。
 - **内存保护**：逐帧 `await videoSource.add()` 让 Mediabunny 的编码器背压生效（队列稳定在 ≤4 帧），避免所有帧的 VideoSample 排队；不启用 `transform.frameRate` 以免克隆帧；拼接后释放逐段 AudioBuffer；Blob 创建后释放 BufferTarget 引用，避免 MP4 双份驻留。不设帧数硬上限，超过 1800 帧仅给软提示、不中止。
 
@@ -80,7 +80,7 @@
 | 文件 | 职责 |
 |------|------|
 | `src/composables/useVideoDemo.js` | 时间轴、Canvas 绘制、Mediabunny 编码与独立字幕轨 |
-| `src/views/VideoDemoPage.vue` | 原型页面：选文章 / 参数（含两个烧录开关）/ 进度 / 预览下载（含 `.vtt` 下载），并把重点标记传给烧录词汇栏 |
+| `src/views/VideoDemoPage.vue` | 原型页面：选文章 / 参数（含两个烧录开关）/ 进度 / 预览 + MP4 自动落盘 / 字幕格式按钮落盘，并把重点标记传给烧录词汇栏 |
 | `src/utils/noteParse.js` | 笔记生文本解析 + 英文行到正文定位（笔记面板 / 逐句朗读 / 视频字幕共用） |
 | `src/utils/subtitleFormats.js` | 从 cue 生成 SRT / ASS / LRC / VTT 外挂字幕文本 |
 | `src/components/NotePanel.vue` | 笔记卡片解析（`parseRaw`），提供中文字幕来源 |

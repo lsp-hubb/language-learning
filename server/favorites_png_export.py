@@ -28,6 +28,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import (
     BaseDocTemplate, Frame, KeepTogether, PageTemplate, Paragraph, Spacer, Table, TableStyle,
 )
+import reportlab.platypus.paragraph as _rl_paragraph
 
 from notes_pdf_export import (
     CJK_RE,
@@ -347,23 +348,32 @@ def _layout_source_text(part: Dict[str, Any], opt: Dict[str, Any]) -> bytes:
 
     cjk_font = opt["cjk_font"]
     text = _normalize_text(part.get("text") or "")
-    cjk_ok = bool(CJK_RE.search(text)) and _ensure_cjk(cjk_font)
+    # 标题也要参与 CJK 字体判定：英文正文的文章若只看正文，标题「原文」会被
+    # Helvetica-Bold 渲染成黑框。与 _layout_part / 批注片段口径保持一致。
+    cjk_ok = any(CJK_RE.search(s or "") for s in (part.get("title") or "", text)) and _ensure_cjk(cjk_font)
     latin_font = _ensure_ipa_latin_font()
 
     def markup(t: str) -> str:
         esc = _esc(t)
         return _markup_cjk(esc, cjk_font) if cjk_ok else esc
 
+    def has_cjk(t: str) -> bool:
+        return bool(CJK_RE.search(t or "")) and cjk_ok
+
     fs = opt["font_size"]
     leading = fs * 1.8
     section_style = ParagraphStyle(
         "src-title", fontName=opt["bold_font"], fontSize=opt["section_font_size"],
         leading=opt["section_font_size"] * 1.35, spaceAfter=14)
+    # wordWrap 默认 None（按词断行）：TA_JUSTIFY 才能真正拉满词间距，实现两端对齐。
+    # 含 CJK 的段落另用 CJK 副本（中文无空格，按词断行会溢出），见下方循环。
     body_style = ParagraphStyle(
         "src-body", fontName=latin_font, fontSize=fs, leading=leading,
         alignment=TA_JUSTIFY, textColor=Color(0.2, 0.2, 0.2),
         underlineColor=Color(0.86, 0.16, 0.16), underlineWidth=1.2,
-        wordWrap="CJK" if cjk_ok else None)
+        wordWrap=None)
+    cjk_body_style = ParagraphStyle(
+        "src-body-cjk", parent=body_style, wordWrap="CJK")
 
     buf = io.BytesIO()
     doc = BaseDocTemplate(buf, pagesize=(page_w, page_h),
@@ -387,7 +397,9 @@ def _layout_source_text(part: Dict[str, Any], opt: Dict[str, Any]) -> bytes:
             t = f'<font name="{bold_font}" color="#dc2626">{t}</font>'
         else:
             t = f'<font color="#333333">{t}</font>'
-        return f"<u>{t}</u>" if seg["underline"] else t
+        # 下划线用负 offset 下移到蓝底之外：与视频端「先画蓝底、红线画在蓝底下缘外」一致，
+        # 避免红线横穿浅蓝底把背景切成两段（默认 -0.125*L 会落在背景带内部）。
+        return f'<u offset="-0.6*L">{t}</u>' if seg["underline"] else t
 
     story: list = []
     if opt["show_title"]:
@@ -397,12 +409,35 @@ def _layout_source_text(part: Dict[str, Any], opt: Dict[str, Any]) -> bytes:
             continue
         if story and len(story) > (1 if opt["show_title"] else 0):
             story.append(Spacer(1, leading * 0.6))
+        # 纯英文段用默认按词断行（两端对齐生效）；含中文段用 CJK 副本避免溢出。
+        style = cjk_body_style if has_cjk(para) else body_style
         story.append(Paragraph(
             "".join(render_seg(s) for s in _source_segments(para, i, anns, reds, favs)),
-            body_style))
+            style))
     if not story:
         story.append(Paragraph(" ", body_style))
-    doc.build(story)
+
+    # reportlab 内联 <font backColor> 的背景矩形高度固定 = leading（1.8 倍字号），
+    # 导致跨行收藏句相邻行蓝底紧贴成一片。仅在原文片段排版期间局部收窄背景矩形
+    # （高度 1.3*字号、略下移包住字），使行间留出余量；try/finally 保证不影响其它章节。
+    orig_post = _rl_paragraph._do_post_text
+    def _slim_backcolor(tx):
+        xs = tx.XtraState
+        if xs.backColors:
+            font_size = xs.f.fontSize
+            bg_h = font_size * 1.3
+            y_bottom = xs.cur_y + font_size - bg_h + font_size * 0.15
+            for x1, x2, c in xs.backColors:
+                tx._canvas.setFillColor(c)
+                tx._canvas.rect(x1, y_bottom, x2 - x1, bg_h, stroke=0, fill=1)
+            xs.backColors = []
+            xs.backColor = None
+        orig_post(tx)  # 链接 / 下划线仍由原函数绘制（backColors 已清空，不会重复画）
+    _rl_paragraph._do_post_text = _slim_backcolor
+    try:
+        doc.build(story)
+    finally:
+        _rl_paragraph._do_post_text = orig_post
     return buf.getvalue()
 
 
@@ -430,8 +465,8 @@ def export_favorites_png_zip(payload: Any, options: Optional[dict] = None) -> by
         doc.close()
 
 
-def export_marked_png_zip(payload: Any, options: Optional[dict] = None) -> bytes:
-    """新接口：按「批注 → 重点 → 句子 → 原文」顺序导出四块，批注含卡片注释内容。"""
+def _build_marked_pdf(payload: Any, options: Optional[dict] = None):
+    """按「批注 → 重点 → 句子 → 原文」排版合并为 PDF，返回 (doc, prefixes)；调用方负责 close。"""
     data = payload if isinstance(payload, dict) else {}
     opt = {**DEFAULTS, **_pick_options(options)}
     scale = _normalize_scale(options)
@@ -511,6 +546,38 @@ def export_marked_png_zip(payload: Any, options: Optional[dict] = None) -> bytes
                 section.close()
 
         _add_footers(merged)
-        return _zip_pages(merged, prefixes)
+        return merged, prefixes
+    except Exception:
+        merged.close()
+        raise
+
+
+def _png_pages(doc: fitz.Document, prefixes: list) -> list:
+    """与 _zip_pages 同一口径逐页栅格化，返回 [{name, data(bytes)}]。"""
+    pages = []
+    for page, prefix in zip(doc, prefixes):
+        pix = page.get_pixmap(matrix=fitz.Matrix(prefix[0], prefix[1]), alpha=False)
+        pages.append({
+            "name": f"{prefix[2]}_第{prefix[3]:02d}页.png",
+            "data": pix.tobytes("png"),
+        })
+    return pages
+
+
+def export_marked_png_pages(payload: Any, options: Optional[dict] = None) -> list:
+    """预览用：返回逐张 PNG（name + data bytes），不打包、不落盘。"""
+    merged, prefixes = _build_marked_pdf(payload, options)
+    try:
+        return _png_pages(merged, prefixes)
     finally:
         merged.close()
+
+
+def export_marked_png_zip(payload: Any, options: Optional[dict] = None) -> bytes:
+    """新接口：按界面顺序导出四块 PNG 并打包 ZIP（兼容原有下载路径）。"""
+    images = export_marked_png_pages(payload, options)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for img in images:
+            zf.writestr(img["name"], img["data"])
+    return buf.getvalue()

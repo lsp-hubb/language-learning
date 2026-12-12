@@ -86,9 +86,14 @@ except Exception as _e2:
 
 # 收藏句子图片导出：复用「句子」PDF 排版后逐页栅格化（独立 try，失败不影响 PDF 导出）
 try:
-    from favorites_png_export import export_favorites_png_zip, export_marked_png_zip
+    from favorites_png_export import (
+        export_favorites_png_zip,
+        export_marked_png_pages,
+        export_marked_png_zip,
+    )
 except Exception as _e3:
     export_favorites_png_zip = None
+    export_marked_png_pages = None
     export_marked_png_zip = None
     _FAV_PNG_IMPORT_ERROR = _e3
 
@@ -98,6 +103,10 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"], expose_headers=["*"])
 
 PORT = 5057
+
+# 集中视图「导出图片」的落盘目录：后端直接写 PNG，前端不再下载 ZIP。
+# 每次导出先清掉上次生成的 NN_*.png，再写本次结果，保证目录里只留当前这批图片。
+EXPORT_IMAGE_DIR = r"D:\EdgeDownload\外刊内容导出"
 
 # 仅允许前端覆盖这些选项，避免任意参数透传
 _ALLOWED_OPTIONS = {
@@ -146,6 +155,48 @@ def _normalize_options(raw: Any) -> dict:
 def _safe_filename(title: str, ext: str = "pdf") -> str:
     name = "".join(ch for ch in (title or "article") if ch not in r'\/:*?"<>|' + "\r\n")
     return (name.strip() or "article")[:80] + "." + ext.lstrip(".")
+
+
+def _save_images_to_dir(images: list, directory: str) -> list:
+    """把逐页 PNG 直接写入目录，每次先清掉上次生成的 NN_*.png（同名覆盖且不留旧页）。
+
+    只删本服务按「两位序号_」前缀生成的 PNG，用户放在目录里的其它文件不动。
+    """
+    os.makedirs(directory, exist_ok=True)
+    for old in os.listdir(directory):
+        if (len(old) >= 3 and old[:2].isdigit() and old[2] == "_"
+                and old.lower().endswith(".png")):
+            try:
+                os.remove(os.path.join(directory, old))
+            except OSError:
+                pass
+    saved = []
+    for i, img in enumerate(images or []):
+        data = (img or {}).get("data") if isinstance(img, dict) else None
+        if not isinstance(data, (bytes, bytearray)):
+            continue
+        name = os.path.basename(str((img or {}).get("name") or ""))
+        if not name or name in (".", ".."):
+            name = f"{i + 1:02d}_图片.png"
+        with open(os.path.join(directory, name), "wb") as f:
+            f.write(data)
+        saved.append(name)
+    return saved
+
+
+def _safe_export_name(name: Any, default: str = "导出文件") -> str:
+    """前端上传 / PDF 导出的落盘文件名：去掉路径与非法字符，避免写到目录外。"""
+    s = os.path.basename(str(name or "")).replace("\\", "/").split("/")[-1].strip()
+    s = "".join(ch for ch in s if ch not in r'\/:*?"<>|' + "\r\n")
+    return (s.lstrip(".") or default)[:120]
+
+
+def _write_export_file(name: str, data: bytes) -> str:
+    os.makedirs(EXPORT_IMAGE_DIR, exist_ok=True)
+    path = os.path.join(EXPORT_IMAGE_DIR, name)
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
 
 
 def _ascii_filename(name: str) -> str:
@@ -253,6 +304,20 @@ async def api_export_pdf(request: Request):
         return JSONResponse(status_code=500, content={"ok": False, "error": f"导出失败：{e}"})
 
     filename = _safe_filename(payload.get("title"))
+    if payload.get("save"):
+        # 前端不再走浏览器下载：后端直接把 PDF 写到图片导出目录，同名覆盖。
+        try:
+            _write_export_file(filename, data)
+        except Exception as e:
+            return JSONResponse(status_code=500, content={"ok": False, "error": f"PDF 落盘失败：{e}"})
+        return JSONResponse(content={
+            "ok": True,
+            "dir": EXPORT_IMAGE_DIR,
+            "file": filename,
+            "includeNotes": bool(note_parts),
+        })
+
+    # 旧调用方仍走二进制响应 / 浏览器下载
     # RFC 5987：ASCII 回退名 + UTF-8 精确名双写，兼顾旧浏览器与中文标题
     quoted = urllib.parse.quote(filename)
     return Response(
@@ -267,6 +332,29 @@ async def api_export_pdf(request: Request):
             "X-Include-Notes": "1" if note_parts else "0",
         },
     )
+
+
+@app.post("/api/save-export-file")
+async def api_save_export_file(request: Request):
+    """前端生成的文件（视频 MP4 / 字幕）直接落盘到 EXPORT_IMAGE_DIR，避免走浏览器下载。
+
+    请求体是文件原始字节，文件名走 query 参数 `?name=...`（URL 编码），
+    不需要 python-multipart 依赖；同名文件覆盖。
+    """
+    name = _safe_export_name(request.query_params.get("name"))
+    data = await request.body()
+    if not data:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "文件为空"})
+    try:
+        _write_export_file(name, data)
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"ok": False, "error": f"保存文件失败：{e}"})
+    return JSONResponse(content={
+        "ok": True,
+        "dir": EXPORT_IMAGE_DIR,
+        "file": name,
+        "bytes": len(data),
+    })
 
 
 @app.post("/api/export-favorites-images")
@@ -311,7 +399,11 @@ async def api_export_favorites_images(request: Request):
 
 @app.post("/api/export-marked-images")
 async def api_export_marked_images(request: Request):
-    """集中视图按顺序导出「批注 → 重点 → 句子 → 原文」：每页一张 PNG，ZIP 打包。"""
+    """集中视图「批注 → 重点 → 句子 → 原文」。
+
+    save=true：后端直接把 PNG 写入 EXPORT_IMAGE_DIR（每次覆盖），返回 JSON 文件清单；
+    默认仍返回 ZIP（仅供旧调用方兼容，前端「下载图片」走 save=true）。
+    """
     if fitz is None:
         return JSONResponse(status_code=500, content={"ok": False, "error": f"PyMuPDF 未安装：{_IMPORT_ERROR}"})
     if export_marked_png_zip is None:
@@ -328,6 +420,20 @@ async def api_export_marked_images(request: Request):
         return JSONResponse(status_code=400, content={"ok": False, "error": "没有可导出的内容"})
 
     options = _normalize_options(payload.get("options"))
+    if payload.get("save"):
+        if export_marked_png_pages is None:
+            return JSONResponse(status_code=500, content={"ok": False, "error": f"集中图片导出模块不可用：{_FAV_PNG_IMPORT_ERROR}"})
+        try:
+            images = export_marked_png_pages(payload, options)
+            saved = _save_images_to_dir(images, EXPORT_IMAGE_DIR)
+        except Exception as e:
+            return JSONResponse(status_code=500, content={"ok": False, "error": f"导出图片到目录失败：{e}"})
+        return JSONResponse(content={
+            "ok": True,
+            "dir": EXPORT_IMAGE_DIR,
+            "files": saved,
+        })
+
     try:
         zip_data = export_marked_png_zip(payload, options)
     except Exception as e:

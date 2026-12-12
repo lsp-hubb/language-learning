@@ -5,6 +5,14 @@
       <el-button size="small" type="primary" @click="onTopAction">解析并渲染</el-button>
       <el-button size="small" type="warning" @click="showEdit">修改</el-button>
       <el-button size="small" type="warning" @click="toggleMarkedPanel">收藏</el-button>
+      <el-button
+        size="small"
+        plain
+        :loading="markedExporting"
+        :disabled="!annotationItems.length && !markedItems.length && !favoriteList.length"
+        title="按批注 / 重点 / 句子 / 原文顺序下载多张 PNG 到 D:\EdgeDownload\外刊内容导出（每次覆盖）"
+        @click="exportMarkedImages"
+      >下载图片</el-button>
       <el-button size="small" @click="hideInput">关闭</el-button>
     </div>
 
@@ -166,7 +174,13 @@
                   <li
                     v-for="(v, vi) in n.vocabItems"
                     :key="vi"
-                    :class="{ 'vocab-marked': isMarked(i, v) }"
+                    :class="{
+                      'vocab-marked': isMarked(i, v),
+                      'vocab-hover': hoveredVocabCardIndex === i && hoveredVocabIndex === vi,
+                    }"
+                    :title="'按 Backspace 删除该词条'"
+                    @mouseenter="hoveredVocabCardIndex = i; hoveredVocabIndex = vi"
+                    @mouseleave="clearHoveredVocab(i, vi)"
                     @click="toggleMark(i, v)"
                     @contextmenu.prevent.stop="copyVocab(v, $event)"
                   >
@@ -226,17 +240,18 @@
           </div>
         </div>
         <div class="marked-header-actions">
+          <!-- 复习页没有顶部操作栏，下载入口保留在集中视图头部；普通笔记页走「收藏」右侧的按钮 -->
           <el-button
+            v-if="reviewMode"
             size="small"
-            type="primary"
             plain
             :loading="markedExporting"
             :disabled="
               !annotationItems.length && !markedItems.length && !favoriteList.length
             "
-            title="按顺序导出批注 / 重点 / 句子 / 原文为多张 PNG（ZIP 打包）"
+            title="按批注 / 重点 / 句子 / 原文顺序下载多张 PNG 到 D:\EdgeDownload\外刊内容导出（每次覆盖）"
             @click="exportMarkedImages"
-          >导出图片</el-button>
+          >下载图片</el-button>
           <el-button v-if="reviewMode" size="small" @click="openOriginalArticle">查看原文</el-button>
           <el-button size="small" @click="closeMarkedPanel">{{
             reviewMode ? '返回' : '关闭'
@@ -386,7 +401,7 @@ import { useWordTts } from '@/composables/useWordTts'
 import AnnotToolbar from '@/components/AnnotToolbar.vue'
 import AnnotationCard from '@/components/AnnotationCard.vue'
 import { notify, notifySuccess, notifyError, notifyWarning, askConfirm } from '@/utils/feedback'
-import { PDF_SERVICE_URL, parseHeaderFilename } from '@/utils/pdfService'
+import { PDF_SERVICE_URL } from '@/utils/pdfService'
 import { fetchCanvasStrokes } from '@/api'
 
 // 笔记体积上限：服务端 express.json({ limit: '2mb' }) 先于数据库生效；
@@ -500,6 +515,9 @@ export default {
       editingIndex: -1, // 当前正在重新录入的卡片索引（-1 表示无）
       editText: '', // 单卡片重新录入时的整块原文草稿（英文 / 中文 / 词汇）
       editVocabItems: [], // 编辑态单独展示的词汇列表草稿；点项删除并同步 editText，取消即恢复
+      // 普通卡片词汇项悬停定位（配合霓虹效果 + Backspace 直接删词条，无需进入编辑态）
+      hoveredVocabCardIndex: -1,
+      hoveredVocabIndex: -1,
       // ===== 笔记英文行批注（与正文互为镜像）=====
       noteAnnotToolbarVisible: false,
       noteAnnotToolbarPos: { x: 0, y: 0 },
@@ -630,6 +648,7 @@ export default {
     this.bindEnterNav()
     this.bindEscClose()
     this.bindTabSwitch()
+    this.bindBackspaceDelete()
     // 点击别处收起笔记侧批注工具栏（与正文 onGlobalClick 同效）
     this._noteAnnotOutsideHandler = (e) => {
       if (!this.noteAnnotToolbarVisible) return
@@ -738,6 +757,9 @@ export default {
   beforeUnmount() {
     window.removeEventListener('keydown', this._enterNavHandler)
     window.removeEventListener('keydown', this._escCloseHandler)
+    if (this._backspaceHandler) {
+      window.removeEventListener('keydown', this._backspaceHandler)
+    }
     if (this._tabSwitchHandler) {
       window.removeEventListener('keydown', this._tabSwitchHandler)
     }
@@ -765,11 +787,13 @@ export default {
     // 把当前笔记的全部英文行同步给正文逐句朗读（定位交给 ArticleReader）。
     // 同时带上 noteIndex：空英文行会被过滤，数组下标不再等于笔记卡片下标；
     // ArticleReader 按正文落点重排句子后仍能用它通知笔记面板跳回原卡片。
+    // chinese 供朗读中文字幕使用（与视频字幕同源：取笔记卡片中文行）。
     syncNoteSentences() {
       if (!this.noteSentences) return
       this.noteSentences = (this.notes || [])
         .map((n, noteIndex) => ({
           text: n && typeof n.english === 'string' ? n.english.trim() : '',
+          chinese: n && typeof n.chinese === 'string' ? n.chinese.trim() : '',
           noteIndex,
         }))
         .filter((s) => s.text)
@@ -926,6 +950,13 @@ export default {
     isMarked(noteIndex, v) {
       return !!this.marked[noteIndex + '__' + v]
     },
+    // 词汇项鼠标离开时清理悬停定位（只清匹配的那个，避免快速移动时误清新项）
+    clearHoveredVocab(i, vi) {
+      if (this.hoveredVocabCardIndex === i && this.hoveredVocabIndex === vi) {
+        this.hoveredVocabCardIndex = -1
+        this.hoveredVocabIndex = -1
+      }
+    },
     // 单击切换词汇项重点标记（变红加粗），并持久化到数据库
     toggleMark(noteIndex, v) {
       const key = noteIndex + '__' + v
@@ -980,14 +1011,13 @@ export default {
     toggleFavEdit(idx) {
       this.favEditIndex = this.favEditIndex === idx ? -1 : idx
     },
-    // 集中视图图片导出：按界面顺序「批注 → 重点 → 句子 → 原文」生成多张 PNG，ZIP 打包下载。
-    // 批注卡片同时画出注释内容（note）；走 PDF 分页而不是 DOM 截图，滚动区外内容不会漏。
-    async exportMarkedImages() {
-      if (this.markedExporting) return
+    // 集中视图图片导出 / 预览共用同一份 payload：按界面顺序「批注 → 重点 → 句子 → 原文」，
+    // 走 PDF 分页再栅格化，滚动区外内容不会漏；批注卡片同时画出注释内容（note）。
+    async prepareMarkedImagesExport() {
       // 正文原文经批注桥拿到（ArticlePage 已按 \n 切段并完成引号归一）
       const bridge = this.bridge()
-      // ZIP 文件名用文章标题；桥里是 computed/普通值两种形态，统一在这里取字符串
-      const exportTitle = this.bridgeTitle() || `集中卡片_${this.articleId || '当前文章'}`
+      // 文件名 / 预览标题用文章标题；桥里是 computed/普通值两种形态，统一在这里取字符串
+      const title = this.bridgeTitle() || `集中卡片_${this.articleId || '当前文章'}`
       const rawParas = bridge ? bridge.paragraphs : null
       const paragraphs = Array.isArray(rawParas) ? rawParas : (rawParas && rawParas.value) || []
       const content = paragraphs.join('\n')
@@ -997,74 +1027,72 @@ export default {
         !this.favoriteList.length &&
         !content.trim()
       ) {
-        notifyWarning('批注 / 重点 / 句子 / 原文均为空，无法导出图片')
-        return
+        notifyWarning('批注 / 重点 / 句子 / 原文均为空，无法生成图片')
+        return null
       }
-
+      // 红线按视频同一口径投影到原文：t.pIdx 含标题，转成 0-based paragraphIndex；
+      // 获取失败不影响其余三块导出。
+      const strokeRes = await fetchCanvasStrokes(this.articleId).catch(() => ({ data: [] }))
+      const strokes = (strokeRes && strokeRes.data) || []
+      const redLines = strokes
+        .filter((s) => s && s.t && Number.isFinite(s.t.pIdx) && Number.isFinite(s.t.start))
+        .map((s) => ({
+          groupId: s.groupId || `${s.id || ''}_${s.t.pIdx}_${s.t.start}_${s.t.end}`,
+          paragraphIndex: Number(s.t.pIdx) - 1,
+          startOffset: Number(s.t.start),
+          endOffset: Number(s.t.end || s.t.start),
+          type: 'redLine',
+        }))
+      return {
+        title,
+        payload: {
+          title,
+          annotations: this.annotationItems.map((a) => ({
+            paragraphIndex: a.paragraphIndex,
+            startOffset: a.startOffset,
+            endOffset: a.endOffset,
+            type: a.type,
+            text: a.text || '',
+            note: a.note || '',
+            createdAt: a.createdAt || '',
+          })),
+          marks: this.marked || {},
+          favorites: this.favoriteList.map((f) => ({
+            english: (f && f.english) || '',
+            chinese: (f && f.chinese) || '',
+            vocabItems: (f && f.vocabItems) || [],
+          })),
+          content,
+          redLines,
+          options: { imageScale: 2 },
+        },
+      }
+    },
+    async exportMarkedImages() {
+      if (this.markedExporting) return
       this.markedExporting = true
-      const loadingMsg = notify('正在生成集中卡片图片…', 'info', { duration: 0 })
+      const loadingMsg = notify('正在导出集中卡片图片…', 'info', { duration: 0 })
       try {
-        // 手画红线按视频同一口径投影到原文：t.pIdx 含标题，转成 0-based paragraphIndex；
-        // 获取失败不影响其余三块导出。
-        const strokeRes = await fetchCanvasStrokes(this.articleId).catch(() => ({ data: [] }))
-        const strokes = (strokeRes && strokeRes.data) || []
-        const redLines = strokes
-          .filter((s) => s && s.t && Number.isFinite(s.t.pIdx) && Number.isFinite(s.t.start))
-          .map((s) => ({
-            groupId: s.groupId || `${s.id || ''}_${s.t.pIdx}_${s.t.start}_${s.t.end}`,
-            paragraphIndex: Number(s.t.pIdx) - 1,
-            startOffset: Number(s.t.start),
-            endOffset: Number(s.t.end || s.t.start),
-            type: 'redLine',
-          }))
+        const prepared = await this.prepareMarkedImagesExport()
+        if (!prepared) return
+        const { payload } = prepared
         const res = await fetch(`${PDF_SERVICE_URL}/api/export-marked-images`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: exportTitle,
-            annotations: this.annotationItems.map((a) => ({
-              paragraphIndex: a.paragraphIndex,
-              startOffset: a.startOffset,
-              endOffset: a.endOffset,
-              type: a.type,
-              text: a.text || '',
-              note: a.note || '',
-              createdAt: a.createdAt || '',
-            })),
-            marks: this.marked || {},
-            favorites: this.favoriteList.map((f) => ({
-              english: (f && f.english) || '',
-              chinese: (f && f.chinese) || '',
-              vocabItems: (f && f.vocabItems) || [],
-            })),
-            content,
-            redLines,
-            options: { imageScale: 2 },
-          }),
+          // save=true：由后端 Python 直接写 PNG 到固定目录，不再走浏览器下载 ZIP
+          body: JSON.stringify({ ...payload, save: true }),
         })
         if (!res.ok) {
           const d = await res.json().catch(() => ({}))
           throw new Error((d && d.error) || `服务返回 ${res.status}`)
         }
-
-        const url = URL.createObjectURL(await res.blob())
-        const a = document.createElement('a')
-        a.href = url
-        a.download = parseHeaderFilename(
-          res.headers.get('Content-Disposition'),
-          `${exportTitle}.zip`
-        )
-        document.body.appendChild(a)
-        a.click()
-        a.remove()
-        setTimeout(() => URL.revokeObjectURL(url), 2000)
-
-        loadingMsg.close()
-        notifySuccess('已导出批注 / 重点 / 句子 / 原文（ZIP，多张 PNG）')
+        const data = await res.json()
+        const count = (data && data.files && data.files.length) || 0
+        notifySuccess(`已导出 ${count} 张图片到 ${(data && data.dir) || '指定目录'}（覆盖旧图）`)
       } catch (e) {
-        loadingMsg.close()
         notifyError('导出集中图片失败：' + ((e && e.message) || e))
       } finally {
+        loadingMsg.close()
         this.markedExporting = false
       }
     },
@@ -1293,6 +1321,69 @@ export default {
         }
       }
       window.addEventListener('keydown', this._enterNavHandler)
+    },
+    // Backspace：普通卡片词汇项悬停时按删除键直接删除该词条并立即落库（无需进入编辑态）。
+    // 排除输入区 / 编辑态 / 集中卡片视图，避免抢占输入法的退格与只读视图。
+    bindBackspaceDelete() {
+      if (this._backspaceHandler) return
+      this._backspaceHandler = (e) => {
+        if (e.key !== 'Backspace' && e.code !== 'Backspace') return
+        if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+        const tag = ((e.target && e.target.tagName) || '').toLowerCase()
+        if (tag === 'input' || tag === 'textarea' || (e.target && e.target.isContentEditable)) return
+        if (this.editingIndex >= 0 || this.markedPanelVisible) return
+        if (this.hoveredVocabCardIndex < 0 || this.hoveredVocabIndex < 0) return
+        e.preventDefault()
+        if (this._deletingVocab) return // 上一次落库未完成时吞掉按键，避免连按删错词条
+        this.deleteHoveredVocab()
+      }
+      window.addEventListener('keydown', this._backspaceHandler)
+    },
+    // 删除当前悬停词条：整篇笔记重新序列化落库，保留其余卡片与标记，收藏副本不动
+    async deleteHoveredVocab() {
+      if (this._deletingVocab) return
+      const i = this.hoveredVocabCardIndex
+      const vi = this.hoveredVocabIndex
+      const n = this.notes[i]
+      if (!n || vi < 0 || vi >= (n.vocabItems || []).length) return
+      const removed = n.vocabItems[vi]
+      const next = this.notes.map((card, ci) =>
+        ci === i
+          ? Object.assign({}, card, { vocabItems: card.vocabItems.filter((_, k) => k !== vi) })
+          : card,
+      )
+      this._deletingVocab = true
+      let ok = false
+      try {
+        ok = await this.saveNotes(this.serializeNotes(next))
+        if (!ok) return // 落库失败保持原状，保留悬停便于重试
+        // 重点标记：仅移除被删词条那一项，其余词条标记原样保留（键为 noteIndex__词汇）
+        const key = i + '__' + removed
+        if (this.marked[key]) {
+          const marks = Object.assign({}, this.marked)
+          delete marks[key]
+          this.marked = marks
+          await this.saveMarked(marks)
+        }
+        // 收藏副本不动：按约定「仅删词汇项不改变收藏状态」，只有修改模式重新录入才改收藏
+        this.notes = this.parseRaw(this.savedRaw)
+      } finally {
+        this._deletingVocab = false
+      }
+      // 悬停无缝衔接：删中间项后下一项上移到同一索引 vi，删末项后指向新的末项。
+      // <li> 按索引 key 复用 DOM、鼠标未动不会再触发 mouseenter，故手动把霓虹移到接替项，
+      // 可连续按 Backspace 逐条删除；本卡删空则退回 -1。
+      // 放到 nextTick：等列表 DOM 更新完再设，避免重渲染途中 mouseleave 把新悬停清掉。
+      this.$nextTick(() => {
+        const left = (this.notes[i] && this.notes[i].vocabItems || []).length
+        if (left > 0) {
+          this.hoveredVocabCardIndex = i
+          this.hoveredVocabIndex = Math.min(vi, left - 1)
+        } else {
+          this.hoveredVocabCardIndex = -1
+          this.hoveredVocabIndex = -1
+        }
+      })
     },
     // ESC 键：正在重新录入时先取消编辑，否则退出重点集中卡片
     bindEscClose() {
@@ -1639,7 +1730,26 @@ export default {
       try {
         const res = await fetch(`/api/articles/${this.articleId}/note-favorites`)
         const json = await res.json()
-        this.favoriteList = Array.isArray(json.data) ? json.data : []
+        const loaded = Array.isArray(json.data) ? json.data : []
+        // 孤儿副本自净：副本英文能匹配到当前某张卡片、但中文也变了（真正重新录入过、
+        // 收藏应已取消）才剔除。仅词汇变化（Backspace 删词 / 纯词汇清理）要保留副本——
+        // 按约定「仅删词汇不改变收藏状态」，若这里误删会导致刷新后收藏丢失。
+        // 英文完全对不上（卡片整条被删 / 从未存在）的副本也保留，不误删独立收藏。
+        const currentSigs = new Set((this.notes || []).map((n) => this.noteSignature(n)))
+        const cards = (this.notes || []).map((n) => ({
+          e: this.normKey(n && n.english),
+          c: this.normKey(n && n.chinese),
+        }))
+        const kept = loaded.filter((f) => {
+          if (!f) return false
+          if (currentSigs.has(this.noteSignature(f))) return true // 卡片与副本完全一致：正常收藏
+          const ek = this.normKey(f.english)
+          const ck = this.normKey(f.chinese)
+          const sameEnDiffZh = cards.some((c) => c.e === ek && c.c !== ck)
+          return !sameEnDiffZh // 英文匹配但中文也变 → 孤儿副本剔除；其余（含仅词汇变化）保留
+        })
+        this.favoriteList = kept
+        if (kept.length !== loaded.length) await this.persistFavorites()
       } catch (e) {
         this.favoriteList = []
       }
@@ -1830,6 +1940,22 @@ export default {
       const ok = await this.saveNotes(this.serializeNotes(this.notes))
       if (!ok) return // 保存失败时保持编辑态，便于修正后重试
       await this.saveMarked(marks)
+      // 重新录入成功即取消该卡片原有的收藏：收藏副本存的是旧内容，录入后旧副本已悬空，
+      // 若不删除，正文会继续按旧英文句加粗、星标也会错位。按「英文 + 中文」匹配旧卡片删除
+      // 对应副本（忽略词汇差异——此前若用 Backspace 删过词，副本里的旧词汇与当前卡片不一致，
+      // 用完整签名会匹配不到、导致这里取消收藏失效）；favoriteList 的 deep watch 会同步刷新
+      // 正文加粗（旧句不再加粗）；新内容需重新点星标才收藏。
+      // 保存失败上面已 return，故这里不会在编辑态误删收藏。
+      const old = backup[i] || {}
+      const oldE = this.normKey(old.english)
+      const oldC = this.normKey(old.chinese)
+      const keptFavorites = this.favoriteList.filter(
+        (f) => !(this.normKey(f && f.english) === oldE && this.normKey(f && f.chinese) === oldC),
+      )
+      if (keptFavorites.length !== this.favoriteList.length) {
+        this.favoriteList = keptFavorites
+        await this.persistFavorites()
+      }
       // 以库里生文本重新解析，保证展示与存储完全一致
       this.notes = this.parseRaw(this.savedRaw)
       this.editingIndex = -1
@@ -1890,9 +2016,11 @@ export default {
       const r = b.redlines
       return Array.isArray(r) ? r : r.value || []
     },
-    // 同一 groupId 可能对应正文多个视觉行，按约定只取第一行（段序 / 字符序最小者）
-    firstRedLineByGroup() {
-      const map = new Map()
+    // 同一次选区跨行会生成多条 stroke、共用 groupId；笔记行常把正文多个视觉行合并成一行，
+    // 镜像时必须投影同组所有 stroke，只取第一行会漏掉行尾 + 下行行首的后半段。
+    redLineStrokes() {
+      const out = []
+      const seen = new Set()
       for (const s of this.bridgeRedLines()) {
         if (!s || !s.groupId || !s.t) continue
         const cur = {
@@ -1902,16 +2030,12 @@ export default {
           endOffset: Number(s.t.end),
         }
         if (!Number.isFinite(cur.paragraphIndex) || !Number.isFinite(cur.startOffset) || !Number.isFinite(cur.endOffset)) continue
-        const prev = map.get(cur.groupId)
-        if (
-          !prev ||
-          cur.paragraphIndex < prev.paragraphIndex ||
-          (cur.paragraphIndex === prev.paragraphIndex && cur.startOffset < prev.startOffset)
-        ) {
-          map.set(cur.groupId, cur)
-        }
+        const key = `${cur.groupId}|${cur.paragraphIndex}|${cur.startOffset}|${cur.endOffset}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push(cur)
       }
-      return Array.from(map.values())
+      return out
     },
     // 当前选区是否落在笔记英文行内（e / w 快捷键与右键工具栏据此生效）
     selectionInEnglishRow() {
@@ -2014,8 +2138,8 @@ export default {
           if (e <= s) continue
           hits.push({ ann: a, start: s, end: e })
         }
-        // 红线镜像：只取每组第一视觉行，按正文坐标投影到本行
-        for (const r of this.firstRedLineByGroup()) {
+        // 红线镜像：同组跨行 stroke 全部投影到本行（笔记行常把正文多个视觉行合并为一行）
+        for (const r of this.redLineStrokes()) {
           if (r.paragraphIndex !== anchor.paragraphIndex) continue
           const s = Math.max(0, r.startOffset - base)
           const e = Math.min(text.length, r.endOffset - base)
@@ -2070,18 +2194,19 @@ export default {
         if (start >= end) continue
         const covering = hits.filter((h) => h.start <= start && h.end >= end)
         const coveringReds = redHits.filter((h) => h.start <= start && h.end >= end)
+        const redGroupIds = [...new Set(coveringReds.map((h) => h.red.groupId))]
         const match = matchRanges.some(([s, e]) => s <= start && e >= end)
         const current = match && cardIndex === this.currentCardIndex
         // key 编码覆盖本段的全部批注 / 红线 id 与是否命中：叠加 / 删除标记都会改变 key，
         // 强制重建 DOM，避免沿用旧节点导致高亮 / 红线样式不刷新（要刷新页面才显示）
-        const ids = covering.map((h) => h.ann.id).concat(coveringReds.map((h) => h.red.groupId))
+        const ids = covering.map((h) => h.ann.id).concat(redGroupIds)
         const key = ids.length
           ? 'a' + start + '_' + ids.join(',') + (match ? '_m' : '')
           : 't' + start + (match ? '_m' : '')
         segs.push({
           text: text.slice(start, end),
           anns: covering.map((h) => h.ann),
-          redGroups: coveringReds.map((h) => h.red.groupId),
+          redGroups: redGroupIds,
           match,
           current,
           start,
@@ -2580,6 +2705,14 @@ export default {
 }
 .vocab-list li.vocab-marked::before {
   color: #ff1f1f;
+}
+/* 普通卡片词汇项：悬停即显示霓虹（无需进入编辑态），前导点保持原样 */
+.vocab-list li.vocab-hover {
+  border-radius: 999px;
+  padding-right: 10px;
+  background: rgba(238, 190, 119, 0.14);
+  box-shadow: 0 0 10px 2px rgba(238, 190, 119, 0.5), inset 0 0 6px rgba(238, 190, 119, 0.2);
+  cursor: pointer;
 }
 /* 编辑态词汇区：紧贴 textarea 下方；点变叉、整行可删，仅改草稿，保存才生效 */
 .edit-vocab-section {

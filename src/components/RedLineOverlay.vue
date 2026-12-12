@@ -710,20 +710,17 @@ function _rangeForTextAnchor(t) {
   }
   return r
 }
-function _firstLineTextRange(t) {
+// 文本区间 → 当前布局下的视觉行区间（top 3px 内同一行）。
+// 笔记侧选区可能跨正文多个视觉行，按行拆分后整组加线，不能再只取首行。
+function _textRangesByLine(t) {
   const blocks = _blocks()
-  if (!blocks[t.pIdx]) return null
+  if (!blocks[t.pIdx]) return []
   const range = _rangeForTextAnchor(t)
   const cr = overlayEl.value?.getBoundingClientRect()
-  if (!range || !cr) return null
-  const chars = _selectionCharRects(range, blocks, cr).filter((c) => c.pIdx === t.pIdx)
-  if (!chars.length) return null
-  const firstTop = chars[0].top
-  const line = chars.filter((c) => Math.abs(c.top - firstTop) <= 3)
-  return {
-    start: Math.min(...line.map((c) => c.start)),
-    end: Math.max(...line.map((c) => c.end)),
-  }
+  if (!range || !cr) return []
+  return _groupCharRects(_selectionCharRects(range, blocks, cr))
+    .filter((g) => g.pIdx === t.pIdx && g.end > g.start)
+    .map((g) => ({ pIdx: g.pIdx, start: g.start, end: g.end }))
 }
 function addRedLineRange(pos) {
   if (_switching || _disposed || !pos) return false
@@ -731,31 +728,36 @@ function addRedLineRange(pos) {
   const start = Number(pos.startOffset)
   const end = Number(pos.endOffset)
   if (!Number.isInteger(pIdx) || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false
-  const line = _firstLineTextRange({ pIdx, start, end })
-  if (!line || line.end <= line.start) return false
-  const t = { pIdx, start: line.start, end: line.end }
-  const same = (s) => s.t && s.t.pIdx === t.pIdx && s.t.start === t.start && s.t.end === t.end
-  // 同一区间再次按 r：整组取消（本入口每组只有一条首行 stroke）
-  const existing = strokes.value.find((s) => s.origin === 'selection' && same(s))
+  const lines = _textRangesByLine({ pIdx, start, end })
+  if (!lines.length) return false
+  const sameAnchor = (s, t) => s.t && s.t.pIdx === t.pIdx && s.t.start === t.start && s.t.end === t.end
+  // 同一区间再次按 r：同组所有视觉行锚点完全一致才整组取消
+  const existing = strokes.value.find((s) => {
+    if (s.origin !== 'selection' || !s.groupId) return false
+    const group = strokes.value.filter((x) => x.groupId === s.groupId)
+    return group.length === lines.length && lines.every((t) => group.some((x) => sameAnchor(x, t)))
+  })
   if (existing) {
     deleteGroup(existing.groupId)
     return true
   }
-  const geom = _textLineGeom(t)
   const groupId = _newSelectionGroupId()
-  strokes.value.push({
-    type: 'double',
-    origin: 'selection',
-    groupId,
-    style: 'redWavyBg',
-    color: RED_WAVY_COLOR,
-    h: geom?.h || 24,
-    x1: geom?.x1 || 0,
-    y1: geom?.y || 0,
-    x2: geom?.x2 || 0,
-    y2: geom?.y || 0,
-    t,
-  })
+  for (const t of lines) {
+    const geom = _textLineGeom(t)
+    strokes.value.push({
+      type: 'double',
+      origin: 'selection',
+      groupId,
+      style: 'redWavyBg',
+      color: RED_WAVY_COLOR,
+      h: geom?.h || 24,
+      x1: geom?.x1 || 0,
+      y1: geom?.y || 0,
+      x2: geom?.x2 || 0,
+      y2: geom?.y || 0,
+      t,
+    })
+  }
   _redrawAll()
   _commitStrokes()
   return true

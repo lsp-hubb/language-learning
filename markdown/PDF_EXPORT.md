@@ -44,7 +44,8 @@
    └────────────────────────────────────────────────┘
                         ↓  服务层：5 个独立片段按序整页合并（每个都从新页开始）
                         ↓  _add_navigation() 写 5 个一级书签
-                   最终 application/pdf
+                   最终 save:true → 后端写 D:\EdgeDownload\外刊内容导出\<标题>.pdf
+                   （不传 save 时仍为 application/pdf 二进制响应，兼容旧调用方）
 ```
 
 ### 为什么是两阶段，而不是一步到位
@@ -71,10 +72,11 @@
 | `server/pdf_export.py` | **核心**：reportlab 排版 + PyMuPDF 写注释（两阶段）—— 只管正文 + 批注 |
 | `server/notes_pdf_export.py` | 笔记单独排版成 PDF，并提供 `merge_pdfs()` 与正文 PDF 合并 |
 | `server/pdf_service.py` | FastAPI 服务，端口 **5057**，负责「正文 + 笔记」两份 PDF 的合并，并封装收藏图片导出接口 |
-| `server/favorites_png_export.py` | 集中视图「批注（含 note）→ 重点 → 句子」PDF 片段 → 每页 PNG → ZIP（复用笔记排版，不新增依赖） |
-| `src/utils/pdfService.js` | 共享的 5057 服务地址与 `Content-Disposition` 文件名解析 |
+| `server/favorites_png_export.py` | 集中视图「批注（含 note）→ 重点 → 句子 → 原文」PDF 片段 → 每页 PNG（复用笔记排版，不新增依赖） |
+| `server/pdf_service.py` | `/api/export-marked-images` 的 `save=true` 把 PNG 直接写入 `D:\EdgeDownload\外刊内容导出`，每次先清掉上次的 `NN_*.png` 再写（覆盖且不留旧页） |
+| `src/utils/pdfService.js` | 共享的 5057 服务地址与 `saveExportFile()`（视频 / 字幕回传落盘）；`parseHeaderFilename()` 仅旧二进制响应用，当前前端不再读文件名头 |
 | `src/components/PdfExportButton.vue` | 前端导出按钮，含服务状态指示灯 |
-| `src/components/NotePanel.vue` | 收藏集中视图头部「导出图片」按钮，调 5057 新接口按顺序下载四块 ZIP（末块为正文原文） |
+| `src/components/NotePanel.vue` | 「下载图片」在笔记顶部操作栏「收藏」右侧，无需进入收藏面板；复习页无顶部栏时入口保留在集中视图头部。点击调 5057 `save:true`，由后端把四块 PNG（末块为正文原文）写到固定目录 |
 
 接入点：
 - `src/components/ArticleToolbar.vue` — 工具栏「笔记」按钮后挂载 `PdfExportButton`
@@ -203,16 +205,15 @@ curl http://127.0.0.1:5057/health
 | `margin_x` / `margin_top` / `margin_bottom` | `56` / `64` / `60` | 页边距（pt，左右 ≈ 2cm） |
 | `paragraph_gap` | `10` | 段间距（pt） |
 
-**响应**：`200` + `application/pdf`
+**响应**：前端请求体带 `"save": true` 时，`200` + `application/json`，后端直接把 PDF 写到 `D:\EdgeDownload\外刊内容导出`，**不再走浏览器下载**：
 
-```
-Content-Disposition: attachment; filename="___.pdf"; filename*=UTF-8''%E4%B8%AD...
-X-Export-Engine: pymupdf
-X-Include-Notes: 1
+```json
+{"ok": true, "dir": "D:\\EdgeDownload\\外刊内容导出", "file": "文章标题.pdf", "includeNotes": true}
 ```
 
-`X-Include-Notes`：`1` = 本次产物已附带笔记侧片段（批注 / 重点 / 句子 / 笔记全文任一有内容）；`0` = 一个都没有（`includeNotes` 关闭或笔记导出模块不可用），前端据此提示。即使 `notes` 为空，只要存在批注、重点或收藏句子，也会生成对应片段。
-读该头需要在 CORS 里 `expose_headers`（`pdf_service.py` 已开 `["*"]`）。
+`includeNotes`：`true` = 本次产物已附带笔记侧片段（批注 / 重点 / 句子 / 笔记全文任一有内容）；`false` = 一个都没有（`includeNotes` 关闭或笔记导出模块不可用），前端据此提示。即使 `notes` 为空，只要存在批注、重点或收藏句子，也会生成对应片段。
+
+不带 `save` 时仍返回 `200` + `application/pdf` 二进制流（`Content-Disposition` RFC 5987 双写 + `X-Export-Engine` + `X-Include-Notes` 头），仅供旧调用方兼容；当前前端「导出 → 导出 PDF」走落盘路径，不读这些头。
 
 **产物带 PDF 大纲（书签）导航节**（见「实现要点 8」）：全部为**一级书签**，顺序与页序一致 ——
 `批注（N）` → `重点（N）` → `句子（N）` → `文章标题`（空白时 `正文`）→ `笔记全文`，
@@ -699,7 +700,7 @@ PdfExportButton.handleExport()
 - 5 个片段各自是独立 PDF，服务层整页合并，因此**每个都从新的一页开始**；
   5 个一级书签按同序指向各自首页（见「实现要点 8」）。
 - 只有有内容的片段才生成；`notes` 为空但有批注 / 重点时仍导出批注/重点节片段
-  （`X-Include-Notes: 1`）。
+  （落盘响应 `includeNotes: true`；旧二进制响应为 `X-Include-Notes: 1`）。
 
 ### 配置（notes_pdf_export.py 的 DEFAULTS）
 
@@ -753,22 +754,24 @@ curl -s -D - -o out.pdf -X POST http://127.0.0.1:5057/api/export-pdf ^
 2. **笔记不做两端对齐**：笔记是短句 + 释义，左对齐更易读（`TA_LEFT`），与正文策略不同。
 3. **依赖未装时整体不可用**：`pdf_service.py` 首次导入时同时 `import fitz` 与 `from pdf_export import ...`，
    PyMuPDF 缺失时 `/health` 返回 `ok:false`、导出接口返回 500，**不存在「只导出正文且不报错」的降级**；
-   只有「PyMuPDF 已装、笔记模块导入失败」时才降级为只导出正文并回 `X-Include-Notes: 0`。
+   只有「PyMuPDF 已装、笔记模块导入失败」时才降级为只导出正文，落盘响应回 `includeNotes: false`（旧二进制响应为 `X-Include-Notes: 0`）。
 
 ---
 
-## 十一、集中视图图片导出（ZIP）
+## 十一、集中视图图片下载（后端落盘）
 
-收藏集中视图（顶部「收藏」按钮弹出面板）头部「导出图片」按钮，把四块内容**按界面顺序**导出为多张 PNG 并打包 ZIP：
+`下载图片` 位于笔记**顶部操作栏「收藏」按钮右侧**，无需进入收藏面板；点击后由 5057 后端把四块内容按顺序排版、逐页栅格化为 PNG，**直接写入 `D:\EdgeDownload\外刊内容导出`**，前端不再下载 ZIP、也没有预览弹窗。复习页无顶部操作栏时入口保留在集中视图头部。每次下载先清掉目录里上次生成的 `NN_*.png`，再写本次结果（同名覆盖且不留旧页），用户放在目录里的其它文件不动。四块内容顺序：
 
 1. **批注**：页面分**左右双栏**，按正文顺序**列优先**铺开（先填满左栏再进右栏，满页翻页继续），每张卡片本身不跨栏：上半是**被标注内容**（粗体，所有类型统一淡黄底高亮，不再画下划线），下半是**注释卡片内容**（`annotation.note`，空则「暂无注释」）——纯黑字、无高亮底色，保留原 note 换行；
 2. **重点**：`marks` 中为 true 的词汇，带 `#N` 编号（编号列按三位数预留，长文本续行悬挂缩进、不占用编号列）；
 3. **句子**：收藏的笔记卡片内容拷贝，只显示英文 + 中文；
-4. **原文**：文章正文原文（前端经批注桥 `paragraphs` 按 `\n` 分段取到），按最终视频正文画面样式排版：白底、深灰 `#333`、两端对齐、行高 1.8、段间 0.6 行空行；并按视频 `buildMarkRanges` 的规则把标注投影到文字上：`highlight` → 红色 `#dc2626` 粗体，`underline` → 红色下划线（不画句末标点），收藏句 → 粗体 + 浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`，手画红线按 `groupId` 聚合并按覆盖词数判定（1 词 → 红粗，多词 → 下划线），多个维度可叠加；原文为空时跳过该片段。
+4. **原文**：文章正文原文（前端经批注桥 `paragraphs` 按 `\n` 分段取到），按最终视频正文画面样式排版：白底、深灰 `#333`、两端对齐、行高 1.8、段间 0.6 行空行；片段标题固定为「原文」，且标题参与 CJK 字体判定（英文正文的文章也不会把中文标题渲染成黑框）；并按视频 `buildMarkRanges` 的规则把标注投影到文字上：`highlight` → 红色 `#dc2626` 粗体，`underline` → 红色下划线（不画句末标点），收藏句 → 粗体 + 浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`，手画红线按 `groupId` 聚合并按覆盖词数判定（1 词 → 红粗，多词 → 下划线），多个维度可叠加；原文为空时跳过该片段。
+   - **两端对齐**：`ParagraphStyle.wordWrap` 默认 `None`（按词断行）才能让 `TA_JUSTIFY` 真正拉满词间距；含 CJK 的段落用 `parent` 副本 `wordWrap="CJK"`（中文无空格，按词断行会溢出）。旧版全局 `wordWrap="CJK"` 导致英文行行尾参差、未两端对齐。
+   - **蓝底与下划线分层**：收藏句浅蓝底由内联 `<font backColor>` 绘制，但 reportlab 背景矩形高度固定 = `leading`（1.8 倍字号），跨行时相邻行蓝底紧贴成一片；`_layout_source_text` 在 `doc.build()` 期间**局部 patch** `reportlab.platypus.paragraph._do_post_text`（`try/finally` 恢复、只影响该片段），把背景矩形收窄到 `1.3*fontSize` 并略下移，行间留出余量；红色下划线改用 `<u offset="-0.6*L">` 画到蓝底之外（默认 `-0.125*L` 会落在背景带内、把蓝底横切成两段）。与视频端「蓝底整条连续、红线画在蓝底下缘外」视觉一致。
 
 ### 设计选择：PDF 排版 → PNG，而不是 DOM 截图
 
-三个视图都是一次性全量 `v-for` 渲染在滚动容器中的，直接截图只能拿到视口内容，长列表必然漏项。因此复用 `notes_pdf_export` 的排版能力，让 reportlab 负责分页：单条很长或条目很多都会自动流到后续页，每个 PDF 页再用 PyMuPDF 栅格化为一张 PNG。**片段顺序与页序即内容顺序，不存在滚动区外漏项**。批注片段另做了一份双栏排版：左右各一个 frame，由 reportlab 自动「左栏填满→右栏→翻页」，每张卡片用 `KeepTogether` 包住，能整条放下就不拆栏；卡片内部单列表格，原文在上、note 在下。note 必须画进页面像素，不能只写进 PDF 注释 `/Contents`，否则栅格化后的 PNG 看不到卡片内容。原文片段走独立的 `_layout_source_text()`：按视频正文样式（两端对齐 / 行高 1.8 / 段间空行）排版，由 `_source_segments()` 把 `annotations` / `redLines` / `favorites` 按段内字符偏移切成带样式原子区间并合并相邻同样式段，最后用内联 `<font>` / `<u>` 画进页面像素；不使用正文 PDF 的批注注释机制。
+三个视图都是一次性全量 `v-for` 渲染在滚动容器中的，直接截图只能拿到视口内容，长列表必然漏项。因此复用 `notes_pdf_export` 的排版能力，让 reportlab 负责分页：单条很长或条目很多都会自动流到后续页，每个 PDF 页再用 PyMuPDF 栅格化为一张 PNG。**片段顺序与页序即内容顺序，不存在滚动区外漏项**。批注片段另做了一份双栏排版：左右各一个 frame，由 reportlab 自动「左栏填满→右栏→翻页」，每张卡片用 `KeepTogether` 包住，能整条放下就不拆栏；卡片内部单列表格，原文在上、note 在下。note 必须画进页面像素，不能只写进 PDF 注释 `/Contents`，否则栅格化后的 PNG 看不到卡片内容。原文片段走独立的 `_layout_source_text()`：按视频正文样式（两端对齐 / 行高 1.8 / 段间空行）排版，由 `_source_segments()` 把 `annotations` / `redLines` / `favorites` 按段内字符偏移切成带样式原子区间并合并相邻同样式段，最后用内联 `<font>` / `<u>`（下划线带 `offset` 下移出蓝底）画进页面像素，并在该片段排版期间局部收窄 `<font backColor>` 的背景矩形留出行间余量；不使用正文 PDF 的批注注释机制。
 
 ### 接口 `POST /api/export-marked-images`（主接口）
 
@@ -787,7 +790,8 @@ curl -s -D - -o out.pdf -X POST http://127.0.0.1:5057/api/export-pdf ^
   "redLines": [
     {"groupId": "g_xxx", "paragraphIndex": 0, "startOffset": 10, "endOffset": 15, "type": "redLine"}
   ],
-  "options": {"imageScale": 2}
+  "options": {"imageScale": 2},
+  "save": true
 }
 ```
 
@@ -795,7 +799,19 @@ curl -s -D - -o out.pdf -X POST http://127.0.0.1:5057/api/export-pdf ^
 - `imageScale`（1~3，默认 2）是 PDF 页到 PNG 的缩放倍数；A4 默认约 `1190 × 1684` 像素。
 - 其它排版选项（`fontSize` / `lineHeight` / `pageSize` / `showTitle` 等）沿用 PDF 的白名单与驼峰别名。
 
-**响应**：`200` + `application/zip`，文件名按片段与局部页码命名：`01_批注_第01页.png`、`02_重点_第01页.png`、`03_句子_第01页.png`、`04_原文_第01页.png` …，跨页时局部页码递增；页脚是整份产物的连续页码「第 x / y 页」。响应头 `X-Sections: annotations,marked,favorites,source`。**下载的 ZIP 文件名取请求体 `title`（前端传当前文章标题，无标题时回退 `集中卡片_<文章ID>`），经 `_safe_filename()` 清洗非法字符并截断 80 字符后加 `.zip`**；文件名经 RFC 5987 双写，中文安全。
+**响应（`save=true`）**：`200` + `application/json`：
+
+```json
+{
+  "ok": true,
+  "dir": "D:\\EdgeDownload\\外刊内容导出",
+  "files": ["01_批注_第01页.png", "02_重点_第01页.png", "03_句子_第01页.png", "04_原文_第01页.png"]
+}
+```
+
+- 文件名按片段与局部页码命名，跨页时局部页码递增；页脚是整份产物的连续页码「第 x / y 页」。
+- 后端 `_save_images_to_dir()` 先删目录里 `NN_*.png` 形式的旧图（只删这种前缀，不碰其它文件），再写本次 PNG；落盘文件名由片段与页码决定，与 `title` 无关（`title` 只在兼容 ZIP 路径里用于 ZIP 文件名）。
+- 不传 `save` 时接口仍返回 ZIP（仅兼容旧调用方，前端已不使用）；`preview` 模式已移除。
 
 ### 兼容接口 `POST /api/export-favorites-images`
 
@@ -807,6 +823,6 @@ curl -s -D - -o out.pdf -X POST http://127.0.0.1:5057/api/export-pdf ^
 
 - 与 PDF 导出共用 5057 端口和同一份依赖（PyMuPDF + reportlab），**没有新增前端依赖**；改了 `server/*.py` 后必须重启 5057（见第十节排错）。
 - 前端地址统一放在 `src/utils/pdfService.js`，`PdfExportButton.vue` 与 `NotePanel.vue` 共用；改端口时同步 `PORT-04`。
-- 所有字节都在内存（`BytesIO` + `zipfile`），不写临时文件；浏览器下载用 `Blob` + `URL.createObjectURL`，2 秒后 `revokeObjectURL`。
+- PDF 排版与栅格化全在内存（`BytesIO`）完成，不写临时文件；`save=true` 时由后端把最终 PNG 直接写到 `D:\EdgeDownload\外刊内容导出`，前端不经过 `Blob` / `<a download>`。目标目录不存在会自动创建。
 - 句子片段只导英文 + 中文；词汇行不画（收藏副本无原 `noteIndex`，无法可靠映射重点态）。重点词汇在「重点」片段中单独输出。
 - 批注卡片因为要把 `note` 画进 PNG 像素，非中文段改用系统 Arial：被标注内容用 `arialbd.ttf`（粗体），note 用 `arial.ttf`（常规），Linux 回退 DejaVuSans / -Bold，覆盖 `/miːk/` 等 IPA；中文段仍走 CID。note 里的换行会按 `<br/>` 保留，与网页卡片一致；新机若字体缺失会回退 Helvetica 并再次出现音标黑框（见 DISK_INTERFACES `FILE-06`）。原文片段同样用这套字体：常规段 `#333`、红粗 / 收藏句显式切到已注册的 `arialbd.ttf`（`<b>` 在 ArialMT 没有粗体映射，不生效），中文段仍由 CID 字体承载、只变色不加粗。

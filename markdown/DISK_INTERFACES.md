@@ -21,11 +21,11 @@
 | Python 解释器 | 3 处独立探测              | `<父目录>\.venv\Scripts\python.exe` / `pythonw.exe`、`PATH`、`ProgramFiles` |
 | 数据表        | MySQL 8.0 服务            | `datadir` = `<项目根>\mysql-data\`，随项目走                                |
 | 磁盘缓存      | Edge TTS 音频             | `server\.tts-cache\<sha256>.json`，跨重启常驻                               |
-| 文档产物      | PDF / 集中视图图片导出    | **全内存** `BytesIO` → HTTP 响应字节，不落盘                                |
+| 文档产物      | PDF / 图片 / 视频 / 字幕  | 全部由 5057 后端直接写 `D:\EdgeDownload\外刊内容导出`（`FILE-09`），同名覆盖；排版 / 栅格化仍在内存 `BytesIO` |
 | 日志          | 启动 / 重启脚本           | `<项目根>\logs\*.log`（运行时创建，已 gitignore）                           |
 | 配置          | `.env`                    | 项目根，需自行新建，已 gitignore                                            |
-| 浏览器下载    | 文件夹包 / PDF / 收藏 ZIP | `Blob` + `URL.createObjectURL` + `<a download>.click()`                     |
-| 本地状态      | `localStorage`            | 14 个键，见 §6.5                                                            |
+| 浏览器下载    | 仅文件夹包                | `Blob` + `URL.createObjectURL` + `<a download>.click()`（PDF / 图片 / 视频 / 字幕均已改后端落盘） |
+| 本地状态      | `localStorage`            | 16 个键，见 §6.5                                                            |
 | 端口          | 3306 / 3000 / 5173 / 5057 | 启停脚本用 `netstat -ano` + `taskkill` 管理                                 |
 
 ---
@@ -37,13 +37,13 @@
 | 3306 | MySQL 8.0    | `mysqld.exe` + 服务                       | 本机                                       | `start-all.py` / `net start MySQL80`  | `datadir=<项目根>\mysql-data`         |
 | 3000 | Express 后端 | `node server/index.js`                    | 所有网卡（`app.listen(PORT)` 未指定 host） | `start-all.py` / `restart-backend.py` | 加载 `.env`；写 TTS 磁盘缓存、日志    |
 | 5173 | Vite 前端    | `node node_modules/vite/bin/vite.js`      | `0.0.0.0`（LAN 可达）                      | `start-all.py`                        | 探测编辑器 EXE / pythonw；打印 LAN IP |
-| 5057 | PDF / 集中视图图片服务 | `<venv>\python.exe server/pdf_service.py` | `127.0.0.1`（仅本机）              | `start-all.py` / `restart-pdf.py`     | 全内存处理，不写盘                    |
+| 5057 | PDF / 集中视图图片服务 | `<venv>\python.exe server/pdf_service.py` | `127.0.0.1`（仅本机）              | `start-all.py` / `restart-pdf.py`     | 排版全内存，最终产物按 `save` 写盘      |
 
 - 端口常量：`scripts/start-all.py:39-42`（`BACKEND_PORT=3000 / FRONTEND_PORT=5173 / MYSQL_PORT=3306 / PDF_PORT=5057`）。
 - 端口占用判定统一为：`netstat -ano` 中匹配 `:<port> ` + `LISTENING`，取行末 PID。证据：`scripts/start-all.py:101-103`、`scripts/stop-all.py:69-81`、`scripts/restart-backend.py:83-99`、`scripts/restart-pdf.py:92-108`。
-- 后端监听：`server/index.js:38` `const PORT = process.env.SERVER_PORT || 3000`；`:1370` `app.listen(PORT)`。
+- 后端监听：`server/index.js:38` `const PORT = process.env.SERVER_PORT || 3000`；`:1444` `app.listen(PORT)`。
 - 前端代理：`vite.config.js:203-208` `/api → http://localhost:3000`（`changeOrigin:true`）。
-- 5057 绑定：`server/pdf_service.py:99` `PORT = 5057`；`:314` `uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")`。
+- 5057 绑定：`server/pdf_service.py:105` `PORT = 5057`；`:460` `uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")`。
 - 局域网地址：由 Vite 启动横幅输出（如 `Network: http://192.168.1.23:5173`）；`README.md:218` 给出 `ipconfig | findstr /i "IPv4"` 手动查法。防火墙放行：`README.md:221-227` 的 `netsh advfirewall firewall add rule name="Vite5173" ... localport=5173`。
 
 ---
@@ -56,14 +56,14 @@
 
 | 项               | 值                                                                                                                                                                                                    |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 源文件           | `server/ttsCache.js:9-18`（常量）、`server/index.js:1109`（`synthTtsBatch()`）                                                                                                                        |
-| Python 脚本      | `:999` `READ_TTS_SCRIPT = <server 目录>\tts_synth.py`（与后端同目录，随项目走）                                                                                                                       |
-| 可执行文件       | `:1092` `<PYTHON_HOME>\Scripts\python.exe`（存在性校验）、`:1100` spawn（**python.exe，因为要读 stdout**）                                                                                            |
-| 启动方式         | `:1100-1107` `spawn(..., { stdio:['pipe','pipe','pipe'], windowsHide: true, env:{...process.env, PYTHONUTF8:'1', PYTHONIOENCODING:'utf-8'} })`                                                        |
+| 源文件           | `server/ttsCache.js:9-18`（常量）、`server/index.js:1183`（`synthTtsBatch()`）                                                                                                                        |
+| Python 脚本      | `:1074` `READ_TTS_SCRIPT = <server 目录>\tts_synth.py`（与后端同目录，随项目走）                                                                                                                      |
+| 可执行文件       | `:1185` `<PYTHON_HOME>\Scripts\python.exe`（存在性校验）、`:1193` spawn（**python.exe，因为要读 stdout**）                                                                                            |
+| 启动方式         | `:1193-1201` `spawn(..., { stdio:['pipe','pipe','pipe'], windowsHide: true, env:{...process.env, PYTHONUTF8:'1', PYTHONIOENCODING:'utf-8'} })`                                                      |
 | 无黑窗           | `windowsHide: true` → `CREATE_NO_WINDOW`；注释明确不能用 `pythonw`（stdout 为 `None`）                                                                                                                |
-| 传参 / 取参      | `:1133` 向 `stdin` 写一行 JSON；stdout 读一行 JSON；脚本侧 `server/tts_synth.py:90-95` `sys.stdin/stdout.reconfigure(encoding='utf-8')`、`:32-34` `_json_dump()` 用 `ensure_ascii=True` 纯 ASCII 输出 |
-| 超时             | `:1114` `30000 + 3*20000 + 3000 = 93s`，超时 `proc.kill()`                                                                                                                                            |
-| 状态查看（只读） | `:1289` `POST /api/tts/read/status`（`:1306` `readTtsDiskHas()` / `:1315` `readTtsDiskSize()`）+ ttsCache.js `:38` `readTtsDiskHas()` / `:43` `readTtsDiskSize()`：仅查内存 / 磁盘 `.json` 存在性与字节数 / 进行中合成，**不 spawn、不合成**（供「音频准备情况查看器」显示各音色音频大小；面板开启时先查一次、未全部就绪才每秒自调度轮询并在全部就绪后停止，发现未准备段且无 pending 且父组件未在预热时触发自动重试预热）                             |
+| 传参 / 取参      | `:1235` 向 `stdin` 写一行 JSON；stdout 读一行 JSON；脚本侧 `server/tts_synth.py:90-95` `sys.stdin/stdout.reconfigure(encoding='utf-8')`、`:32-34` `_json_dump()` 用 `ensure_ascii=True` 纯 ASCII 输出 |
+| 超时             | `:1207-1210` `30000 + 3*20000 + 3000 = 93s`，超时 `proc.kill()`                                                                                                                                      |
+| 状态查看（只读） | `:1394` `POST /api/tts/read/status`（`:1411` `readTtsDiskHas()` / `:1420` `readTtsDiskSize()`）+ ttsCache.js `:38` `readTtsDiskHas()` / `:43` `readTtsDiskSize()`：仅查内存 / 磁盘 `.json` 存在性与字节数 / 进行中合成，**不 spawn、不合成**（供「音频准备情况查看器」显示各音色音频大小；面板开启时先查一次、未全部就绪才每秒自调度轮询并在全部就绪后停止，发现未准备段且无 pending 且父组件未在预热时触发自动重试预热）                             |
 
 ### 2.3 Vite 探测 pythonw：编辑器窗口置前
 
@@ -119,26 +119,26 @@
 | key 生成       | `ttsCache.js:16-18` `readTtsKey()`                                                                                                                                             | `sha256(\`${text}\0${voice}\0${rate}\`)`，与文章 / 文件夹 ID 无关                                                                                                                                                                                                                                                                                                      |
 | 音色集合       | `ttsCache.js:10-11`                                                                                                                                                            | `READ_TTS_VOICES` 三音色 × `READ_TTS_RATE='+0%'`（决定 key universe）                                                                                                                                                                                                                                                                                                  |
 | 原子写         | `ttsCache.js:49-61` `writeTtsDiskFile()`（返回是否成功）                                                                                                                       | 先写 `<key>.json.<pid>.tmp`，再 `renameSync(tmp, file)`，避免半截文件；导入边车时统计写失败数                                                                                                                                                                                                                                                                          |
-| 无用缓存清理   | `server/index.js:1045` `cleanupUnusedTtsCache()`（起止约 `:1045-1085`）、`:1092` `cleanupTtsCacheAfterDelete()`                                                                | `collectLiveTtsKeys()` 读 `SELECT content FROM articles`（含回收站）按前端规则切段 × 三音色算 key 集合；`readdirSync` 目录，不在集合中的 `.json` 与 1 分钟前的 `.tmp` 用 `unlinkSync` 删除；并发调用合并补跑。删除类额外走 `cleanupTtsCacheAfterDelete()`：立即清 + 25s 延迟补清（多次删除合并为单个定时器，覆盖「前端取消在途请求后，后端合成仍完成写盘」晚于首轮清理的竞态，定时器 unref） |
+| 无用缓存清理   | `server/index.js:1119` `cleanupUnusedTtsCache()`（起止约 `:1119-1159`）、`:1166` `cleanupTtsCacheAfterDelete()`                                                                | `collectLiveTtsKeys()` 读 `SELECT content FROM articles`（含回收站）按前端规则切段 × 三音色算 key 集合；`readdirSync` 目录，不在集合中的 `.json` 与 1 分钟前的 `.tmp` 用 `unlinkSync` 删除；并发调用合并补跑。删除类额外走 `cleanupTtsCacheAfterDelete()`：立即清 + 25s 延迟补清（多次删除合并为单个定时器，覆盖「前端取消在途请求后，后端合成仍完成写盘」晚于首轮清理的竞态，定时器 unref） |
 | 随包迁移（P3） | `server/index.js` `app.use('/api/folders/export-audio', audioExportRouter)`、`server/folderBundle.js` 的 `buildAudioSidecar/validateAudioSidecar/writeAudioSidecar`            | 主包 v2 内嵌 `audioManifest`，勾选才生成 `.llaudio.json` 边车；导入在 DB 事务提交后落盘；详见 `markdown/FOLDER_IMPORT_EXPORT.md §13`                                                                                                                                                                                                                                   |
 | 独立音频导入   | `server/index.js` `app.use('/api/tts/import-sidecar', audioSidecarImportRouter)`（自带 100mb 解析，挂在全局 2mb 前）、`server/folderBundle.js` `validateAudioSidecarForImport` | 文本先导入、音频后补的可选步骤：body 仅 `audioSidecar`，用 `collectLiveTtsKeys()` 当前库 live keys 作白名单（无主包对象），校验通过后原子写盘；超 100MB 返回 413                                                                                                                                                                                                       |
-| 触发时机       | `server/index.js:1374`（启动）、`:398`（正文变更）、`:508`（文章硬删，延迟补清）、`:298`（文件夹永久删，延迟补清）                                                             | 服务启动、`PUT /api/articles/:id` 正文真变、文章 / 文件夹永久删除后异步执行；删除类含 25s 延迟补清；软删 / 恢复不触发                                                                                                                                                                                                                                                  |
+| 触发时机       | `server/index.js:1448`（启动）、`:472`（正文变更）、`:582`（文章硬删，延迟补清）、`:372`（文件夹永久删，延迟补清）                                                             | 服务启动、`PUT /api/articles/:id` 正文真变、文章 / 文件夹永久删除后异步执行；删除类含 25s 延迟补清；软删 / 恢复不触发                                                                                                                                                                                                                                                  |
 | 命中顺序       | `ARCHITECTURE.md:942`                                                                                                                                                          | 内存 → 磁盘（回填内存）→ 合成（写回两级）；响应头 `X-Cache: HIT/DISK/DEDUP/MISS`                                                                                                                                                                                                                                                                                       |
 | Git 忽略       | `.gitignore:58-59`                                                                                                                                                             | `.tts-cache/`                                                                                                                                                                                                                                                                                                                                                          |
 
-### 3.3 PDF / 集中视图图片导出：全内存，不落盘
+### 3.3 PDF / 集中视图图片导出：排版全内存，最终产物落盘
 
 | 项         | 证据                                                                                                                                                             |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 服务       | `server/pdf_service.py:164-183, 239-244` `fitz.open(stream=data)` / `doc.set_toc()` / `doc.tobytes(garbage=3, deflate=True)`                                     |
+| 服务       | `server/pdf_service.py:226-233` `fitz.open(stream=data)` / `doc.set_toc()` / `doc.tobytes(garbage=3, deflate=True)`                                             |
 | 排版       | `server/pdf_export.py:35-42,177,473-476,571` `import fitz` / `reportlab`、`io.BytesIO()`、`fitz.open(stream=...)` + `tobytes(...)`                               |
 | 笔记片段   | `server/notes_pdf_export.py:465,496,623-638` `_layout_part()` 同样 `BytesIO` / `fitz.open(stream=...)`                                                           |
-| 图片导出   | `server/favorites_png_export.py:141,265,335,409,433` `_layout_annotations_with_notes()`（页面双栏列优先卡片流：卡内上=粗体被标注内容统一淡黄底高亮、不画下划线，下=note 纯黑无高亮）、`_source_segments()`（按段内字符偏移把批注 / 红线 / 收藏句投影成视频样式区间）、`_layout_source_text()`（原文片段：白底深灰 #333 / 两端对齐 / 行高 1.8 / 段间 0.6 行 + 内联标注）、`export_favorites_png_zip()`（旧仅句子）、`export_marked_png_zip()`（四块：批注 / 重点 / 句子 / 原文）→ `page.get_pixmap()` → `zipfile.ZipFile(BytesIO)`，不写临时文件 |
-| 响应       | `server/pdf_service.py:262-267, 303-307, 342-346` `Content-Disposition` RFC 5987 双写；PDF / ZIP 字节直接进 HTTP 响应，旧接口带 `X-Favorites`、新接口带 `X-Sections` |
-| 文件名清洗 | `server/pdf_service.py:145-147` `_safe_filename(title, ext)` 清 `\/:*?"<>\|` 并截断 80 字符；`_ascii_filename()` 生成 latin-1 回退名                             |
-| CLI 例外   | 手动执行时 `server/pdf_export.py:577-601`、`server/notes_pdf_export.py:677-706` 接受 `--input` / `--out`，用 `open(...,'wb')` 写盘；服务运行路径**不写盘**       |
+| 图片导出   | `server/favorites_png_export.py:423-440,468,555,567,576` `_slim_backcolor()` 临时收窄原文片段蓝底以对齐视频排版；`_build_marked_pdf()` 排版合并四块（批注双栏卡片流 / 重点 / 句子 / 原文按段内偏移投影标注，原文标题参与 CJK 字体判定）→ `_png_pages()` 逐页 `page.get_pixmap()` → `export_marked_png_pages()` 返回 `[{name, data(bytes)}]`；`export_marked_png_zip()` 复用同一结果 `zipfile.ZipFile(BytesIO)` 打包，`export_favorites_png_zip()` 仍为旧仅句子接口；全程不写临时文件 |
+| 响应       | PDF：`server/pdf_service.py:247,310-318` `save:true` → `_write_export_file()` 落盘 → JSON `{ok,dir,file,includeNotes}`；图片：`:400,428-434` `save:true` → `_save_images_to_dir()` → JSON `{ok,dir,files}`；视频 / 字幕：`:337-357` `POST /api/save-export-file` 收原始字节 → 落盘 → JSON `{ok,dir,file,bytes}`。默认二进制分支仅旧调用方兼容 |
+| 文件名清洗 | `server/pdf_service.py:155-157` `_safe_filename(title, ext)` 清 `\/:*?"<>\|` 并截断 80 字符；`:187-193` `_safe_export_name()` 额外去路径防目录逃逸；`:202` `_ascii_filename()` 生成 latin-1 回退名 |
+| CLI 例外   | 手动执行时 `server/pdf_export.py:577-601`、`server/notes_pdf_export.py:677-706` 接受 `--input` / `--out`，用 `open(...,'wb')` 写盘；服务运行路径只在 `FILE-09` 目录写最终产物 |
 
-> 服务路径下未发现 `tempfile` 或显式 PyMuPDF 临时文件；前端下载见 §6.1。
+> 排版过程不写临时文件；最终产物的落盘见 `FILE-09`，前端入口见 §6.1。
 
 ### 3.4 日志、`.env`、缓存文件
 
@@ -244,13 +244,14 @@
 
 ## 6. 前端磁盘相关接口
 
-### 6.1 浏览器下载（Blob → 本地文件）
+### 6.1 文件产物（后端落盘 / 浏览器下载）
 
 | 产物                         | 证据                                            | 流程                                                                                                                                                                                            |
 | ---------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PDF                          | `src/utils/pdfService.js:3`、`src/components/PdfExportButton.vue:15,171` | `PDF_SERVICE_URL` 直连 → `fetch` → `URL.createObjectURL(await res.blob())` → 动态 `<a download>` + `a.click()` → 2s 后 `revokeObjectURL`；文件名由共享 `parseHeaderFilename()` 解析 |
-| 集中视图 ZIP                 | `src/components/NotePanel.vue:985,1020,1053`（`exportMarkedImages` / `POST /api/export-marked-images` / `a.download = parseHeaderFilename`） | 头部「导出图片」→ `POST /api/export-marked-images`（正文原文经批注桥 `paragraphs`、红线经 `GET /canvas-strokes/:id` 并入 payload）→ `application/zip` → 同一套 `Blob` + `<a download>` 下载，2s 后 revoke；文件名来自 `Content-Disposition`，其内容由请求体 `title` 决定——前端 `bridgeTitle()` 从批注桥取当前文章标题（文章页 / 复习页 `annotationBridge.title`），无标题回退 `集中卡片_<文章ID>`，后端清洗后加 `.zip` |
-| 文件夹包（`.llfolder.json`） | `src/utils/folderBundle.js:70-79`               | `new Blob([text], {type:'application/json;charset=utf-8'})` → `createObjectURL` → `a.download='…llfolder.json'` + `a.click()` → 1s 后 revoke                                                    |
+| PDF（`FILE-09`）             | `src/components/PdfExportButton.vue:102,150,153-172`、`server/pdf_service.py:247,310-318` | 顶部「导出 → 导出 PDF」→ `POST /api/export-pdf` 带 `save:true` → 后端排版合并后 `_write_export_file()` 写 `<文章标题>.pdf` 到 `D:\EdgeDownload\外刊内容导出`（同名覆盖）→ JSON `{ok,dir,file,includeNotes}`，前端只弹提示，**不经过 Edge 下载** |
+| 集中图片（`FILE-09`）        | `src/components/NotePanel.vue:13-14,1071,1083`、`server/pdf_service.py:109,160,400,428-434` | 顶部「收藏」右侧「下载图片」（复习页在集中视图头部）→ `POST /api/export-marked-images` 带 `save:true` → 后端逐页 PNG 写同一目录，先删上次的 `NN_*.png` 再写，返回 JSON `{ok,dir,files}` → 前端只弹提示，不下载 ZIP、不预览 |
+| 视频 / 字幕（`FILE-09`、`FE-07`） | `src/views/VideoDemoPage.vue:254-277,347-348`、`src/utils/pdfService.js:7-20`、`server/pdf_service.py:337-357` | 「生成视频」打开样片页 → 生成完成后自动 `POST /api/save-export-file?name=…` 上传 MP4 原始字节；SRT / ASS / LRC / VTT 按钮同样上传 → 后端 `_safe_export_name()` 清洗文件名后写同一目录（同名覆盖）；前端保留 `<video>` 预览，不再 `<a download>` |
+| 文件夹包（`.llfolder.json`） | `src/utils/folderBundle.js:70-79`               | 唯一仍走浏览器的产物：`Blob` → `createObjectURL` → `a.download='…llfolder.json'` + `a.click()` → 1s 后 revoke                                                                                   |
 
 ### 6.2 文件上传 / 100 MB 限制
 
@@ -267,7 +268,7 @@
 
 `src/composables/useReadAloud.js:50,61,63`、`useWordTts.js:21,32,59`、`useAnnotations.js:68,80,506`：`URL.createObjectURL(blob)` / `revokeObjectURL`，均为**内存**缓存，不写盘（持久化靠服务端 `.tts-cache`）。`useWordTts` / `useAnnotations` 另有预加载代次守卫：快速切换单词时旧请求回包直接丢弃，不覆盖新词 URL，也不在卸载后重建缓存。
 
-### 6.5 `localStorage` 键全量（14 个）
+### 6.5 `localStorage` 键全量（16 个）
 
 | 键                         | 位置                                                                                     | 用途                                                  |
 | -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -276,17 +277,19 @@
 | `lastFolderId`             | `src/stores/fileExplorer.js:145-146,153`                                                 | 最后浏览文件夹 ID                                     |
 | `fontSize`                 | `src/views/ArticlePage.vue:309,312`                                                      | 阅读字号 12–32（默认 16）                             |
 | `readerScroll:<articleId>` | `src/views/ArticlePage.vue:345,348,355`                                                  | 正文滚动位置（200ms 防抖）                            |
-| `noteMarkedView`           | `src/components/NotePanel.vue:330,334,342`                                               | 集中卡片当前视图 `annotations`/`vocab`/`favorites`    |
-| `noteScroll:<articleId>`   | `src/components/NotePanel.vue:436,573,593`                                               | 笔记面板滚动位置                                      |
+| `noteMarkedView`           | `src/components/NotePanel.vue:416,420,428`                                               | 集中卡片当前视图 `annotations`/`vocab`/`favorites`    |
+| `noteScroll:<articleId>`   | `src/components/NotePanel.vue:552,809,829`                                               | 笔记面板滚动位置                                      |
 | `_manual_word_card_pos`    | `src/components/ManualWordCard.vue:76,80,86`                                             | 手动查词卡片位置 `{x,y}`                              |
 | `read-aloud-voice`         | `src/composables/useReadAloud.js:15,19,30`                                               | 当前朗读音色 ShortName                                |
 | `wordLookupSettings`       | `src/composables/useWordLookup.js:7,10,33`                                               | 查词开关 `{auto,manual}`（自动 / 手动查词）           |
 | `wordAutoPronounce`        | `src/composables/useWordTts.js:5,8,14,16`                                                | 查词后自动发音统一开关（自动 / 手动共用，默认 false，记住上次状态） |
-| `videoDemoFontSize`        | `src/views/VideoDemoPage.vue:130,152,213`                                                | 视频样片页字幕字号 42–108（默认 69，watch 持久化）                 |
-| `videoDemoBurnSubtitles`   | `src/views/VideoDemoPage.vue:131,153,216`                                                | 视频样片页是否烧录中文字幕到画面（默认 false，watch 持久化）       |
-| `videoDemoBurnVocabPanel`  | `src/views/VideoDemoPage.vue:132,154,219`                                                | 视频样片页是否烧录右侧词汇栏到画面（默认 true，watch 持久化）      |
+| `videoDemoFontSize`        | `src/views/VideoDemoPage.vue:139,161,225`                                                | 视频样片页字幕字号 42–108（默认 69，watch 持久化）                 |
+| `videoDemoBurnSubtitles`   | `src/views/VideoDemoPage.vue:140,162,228`                                                | 视频样片页是否烧录中文字幕到画面（默认 false，watch 持久化）       |
+| `videoDemoBurnVocabPanel`  | `src/views/VideoDemoPage.vue:141,163,231`                                                | 视频样片页是否烧录右侧词汇栏到画面（默认 true，watch 持久化）      |
+| `readSubtitleEnabled`      | `src/components/ArticleReader.vue:276,278,310`                                           | 朗读中文字幕开关（默认 false，记住上次状态）                       |
+| `readSubtitlePos`          | `src/components/ArticleReader.vue:277,294,341,353`                                       | 朗读中文字幕浮层位置 `{x,y}`（相对 `.reader`，双击字幕条复位）     |
 
-> 历史遗留键：`_canvas_strokes_<articleId>`（`src/components/RedLineOverlay.vue:241`）代码中只剩 `getItem` 兜底回退，**已无 `setItem` 写入方**，等价于只读残留；`note_marks_<articleId>` 已彻底废弃（重点改入库 `articles.marks`）。
+> 历史遗留键：`_canvas_strokes_<articleId>`（`src/components/RedLineOverlay.vue:244`）代码中只剩 `getItem` 兜底回退，**已无 `setItem` 写入方**，等价于只读残留；`note_marks_<articleId>` 已彻底废弃（重点改入库 `articles.marks`）。
 
 ---
 
@@ -298,14 +301,14 @@
 | ------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------- |
 | `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `server/db.js:5-9`                                         | `localhost` / `3306`（无效回退）/ `root` / `''` / `language_learning` |
 | `SERVER_PORT`                                                 | `server/index.js:38`                                       | `3000`                                                                |
-| `PYTHON_HOME`                                                 | `server/index.js:991`                                      | `D:\PythonFiles\.venv`（朗读 TTS 子进程用）                           |
+| `PYTHON_HOME`                                                 | `server/index.js:1065`                                      | `D:\PythonFiles\.venv`（朗读 TTS 子进程用）                           |
 | `VITE_API_BASE_URL`                                           | `src/api/index.js:1-2`                                     | `/api`                                                                |
 | `VITE_FOCUS_EDITOR`                                           | `vite.config.js:118`                                       | 未设（默认关闭编辑器置前）                                            |
 | `LOCALAPPDATA`                                                | `vite.config.js:24`                                        | 定位 VS Code / CodeBuddy 用户级安装                                   |
 | `TXT_DIR` / `FOLDER_ID`                                       | `scripts/reimport_all.cjs:8,10`                            | `D:\PythonFiles\temp\2021.10分散` / 空                                |
 | `ProgramFiles`                                                | `scripts/start-all.py:55`、`scripts/restart-backend.py:56` | `C:\Program Files`                                                    |
 | `PYTHONUTF8`                                                  | `scripts/bat/*.bat:46/50`                                  | `1`（启动 PDF 服务前设置）                                            |
-| `PYTHONIOENCODING`                                            | `server/index.js:1126`（注入子进程）                       | `utf-8`                                                               |
+| `PYTHONIOENCODING`                                            | `server/index.js:1200`（注入子进程）                       | `utf-8`                                                               |
 
 ### 7.2 配置文件
 
@@ -327,13 +330,14 @@
 
 1. **`.env`**：新建并填 `DB_PASSWORD` 等，见 `docs/MySQL连接配置说明.md`。
 2. **MySQL datadir**：把 `mysql-data/` 整目录随项目复制，并确认 `my.ini` 的 `datadir` 指向新路径、`NT AUTHORITY\NetworkService` 有写权限，见 `docs/migrate-to-new-pc.md:264-273`。
-3. **`server/index.js:991`**：`PYTHON_HOME` 常量（或用同名环境变量覆盖）。
+3. **`server/index.js:1065`**：`PYTHON_HOME` 常量（或用同名环境变量覆盖）。
 4. **`scripts/bat/start-all.bat` / `stop-all.bat`**：`PROJECT_DIR`、`VENV_PY` 两行写死路径。
 5. **`scripts/reimport_all.cjs:8,10`**：`TXT_DIR` / `FOLDER_ID`（仅用一次性导入时）。
 6. **编辑器 / pythonw 探测**：`vite.config.js:26-31` 的 VS Code / CodeBuddy 候选路径、`:99-104` 的 `.venv` 候选路径（一般靠 `where` 兜底，不必改）。
 7. **`.tts-cache/`**：可选随项目迁移；不迁移也能重建（下次朗读重新合成）。
 8. **`db/language_learning.sql`**：数据备份，Git 同步；新库需先 `/api/init` 或导入 SQL，再重启后端补列。
 9. **`netsh` 防火墙放行 5173**（LAN 访问需要，见 §1）。
+10. **导出文件目录**：`server/pdf_service.py:109` `EXPORT_IMAGE_DIR = D:\EdgeDownload\外刊内容导出`（PDF / 图片 / 视频 / 字幕共用）；新机若不存在该盘/目录，后端会自动创建，需保证运行 PDF 服务的账号对该路径有写权限（`FILE-09`）。
 
 > ⚠️ 本节只是「显式接口」清单。**整包迁移能否跑起来还取决于 §10 的隐式依赖**（venv / pip 包 / PID 字体 / MySQL ACL / SSH / WMIC 等），务必一起看。若想把这些接口收敛到单一配置文件，见 §11 可行性评估。
 
@@ -350,7 +354,7 @@
 | 3   | `restart-pdf.py` 错误信息提到 `logs/pdf-service.log` | `launch_hidden()` 输出 DEVNULL，该日志**不会**生成                  |
 | 4   | `README.md:118` 提到根目录 `start.bat`               | 当前不存在；实际入口是 `scripts/bat/start-all.bat` / `stop-all.bat` |
 | 5   | `.gitignore` 忽略 `__pycache__` / `*.pyc`            | 当前磁盘未发现任何 `.pyc` 文件                                      |
-| 6   | `ARCHITECTURE.md` 等记录 Python 路径                 | 与 `server/index.js:991` 实际默认值一致（`D:\PythonFiles\.venv`）   |
+| 6   | `ARCHITECTURE.md` 等记录 Python 路径                 | 与 `server/index.js:1065` 实际默认值一致（`D:\PythonFiles\.venv`）   |
 
 ---
 
@@ -364,7 +368,7 @@
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 项目内**没有** `requirements.txt` / `requirements-dev.txt` | 全仓搜索 `requirements*.txt` → 0 个文件                                                                                                                                                        | 新机没有自动化安装依据，只能照文档手工 `pip install`，漏装即静默失效                                                                                      |
 | 唯一的 pip 安装说明                                        | `docs/python-env.md:29-34` `pip install fastapi "uvicorn[standard]" PyMuPDF reportlab` / `pywin32` / `edge-tts`                                                                                | 无版本锁定，新机装到不兼容版本（如 PyMuPDF 新版 `import fitz` 弃用）行为不一致                                                                            |
-| Python 侧依赖分布                                          | `server/pdf_service.py:66,71,89,312`（fastapi/fitz/收藏图片模块/uvicorn）、`server/pdf_export.py:35-42`（fitz/reportlab 全套）、`server/notes_pdf_export.py:80-87`、`server/tts_synth.py:20`（edge_tts） | 缺包时 PDF `/health` 返回 `ok:false`、导出 500；缺 edge_tts 时朗读每次 spawn 失败 |
+| Python 侧依赖分布                                          | `server/pdf_service.py:66,71,89,458-460`（fastapi/fitz/收藏图片模块/uvicorn）、`server/pdf_export.py:35-42`（fitz/reportlab 全套）、`server/notes_pdf_export.py:80-87`、`server/tts_synth.py:20`（edge_tts） | 缺包时 PDF `/health` 返回 `ok:false`、导出 500；缺 edge_tts 时朗读每次 spawn 失败 |
 | Python 脚本**不读** `.env`                                 | 全仓 `*.py` 无 `import dotenv`；dotenv 只在 Node 侧 `server/db.js:2`                                                                                                                           | 别以为 `.env` 里的 Python 变量会自动生效，Python 环境变量须由父进程注入                                                                                   |
 | npm 侧                                                     | `package.json:15-24` 运行时依赖、`:25-35` devDeps 含 `@playwright/test`、`:36-38` `engines.node: ^20.19.0 \|\| >=22.12.0`                                                                      | Node 版本不满足时 Vite 直接退出；`node_modules`（`.gitignore:10`）不会随 Git 迁移，须 `npm install`                                                       |
 | Playwright 浏览器二进制                                    | `playwright.config.js:48-65` 定义 chromium/firefox/webkit；全仓无 `npx playwright install` / `PLAYWRIGHT_BROWSERS_PATH`                                                                        | 浏览器装在 `%LOCALAPPDATA%\ms-playwright`（用户目录，不在项目内），新机 `npm run test:e2e` 报 "Executable doesn't exist"，须手动 `npx playwright install` |
@@ -383,25 +387,25 @@
 - `server/pdf_export.py:80-89` `_ensure_cjk()` 注册失败时静默降级（`cjk_ok=False`），中文不套字体、排版退化但不报错；`:97-108` `_markup_cjk()` 注释指出该字体宽度度量与渲染不一致（实测 ASCII：Helvetica 111.87pt vs STSong-Light 95.25pt）。
 - `server/pdf_export.py:111-124` `_normalize_text()` 把特殊连字符换成 ASCII，注释明确「只有导出 PDF 才会变黑框」。
 - `server/notes_pdf_export.py:56-58` 注释：reportlab 内置字体和部分系统字体**缺 IPA 音标字形**（Vera 仅覆盖 2/24 常用码位），所以**常规 PDF** 的音标移到 PDF 注释 `/Contents` 而非页面文字；`:153-160`、`:488-509` 注册失败时 `wordWrap="CJK"` 关闭，长中文行溢出单元格。
-- 例外：集中视图图片导出 `server/favorites_png_export.py:68-84` 用 `TTFont` 注册系统 Arial 常规 / 粗体（`C:\Windows\Fonts\arial.ttf` / `arialbd.ttf`，Linux 回退 DejaVuSans / DejaVuSans-Bold）作为非中文段字体，实测覆盖 `/miːk/` 等常用 IPA；中文段仍走 `STSong-Light` CID。这是**全仓唯一** `TTFont` / 系统字体绝对路径调用，仅影响 PNG 导出的批注卡片（卡内被标注内容用粗体）。
+- 例外：集中视图图片导出 `server/favorites_png_export.py:69-91` 用 `TTFont` 注册系统 Arial 常规 / 粗体（`C:\Windows\Fonts\arial.ttf` / `arialbd.ttf`，Linux 回退 DejaVuSans / DejaVuSans-Bold）作为非中文段字体，实测覆盖 `/miːk/` 等常用 IPA；中文段仍走 `STSong-Light` CID。这是**全仓唯一** `TTFont` / 系统字体绝对路径调用，仅影响 PNG 导出的批注卡片（卡内被标注内容用粗体）。
 - 迁移后果：常规 PDF 的中文仍依赖阅读器 CID 替换，缺字形时显示空白或方框（tofu），混排右边界漂移；PNG 导出在新机若 Arial / DejaVuSans 都不存在，会回退 Helvetica 并再次出现音标黑框。两者都需确认字体，不能靠改配置解决。
 
 ### 10.4 网络 / 外部服务可达性
 
 | 功能       | 证据                                                                                                                           | 无外网表现                             |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
-| 有道联想词 | `server/index.js:678` `https://dict.youdao.com/suggest?...`（5s 超时）                                                         | 502 + 「联想词服务暂时不可用」         |
-| 有道查词   | `server/index.js:766` `https://dict.youdao.com/result?...`；`:622-666` `fetchYoudaoHtml()` 8s 超时 + 3 次重试 + 伪装 Chrome UA | 等满 8s 重试 3 次才报错，明显卡顿      |
-| 单词发音   | `server/index.js:901` `https://dict.youdao.com/dictvoice?...`；`:921` `warmupTts()` 后台预热失败**完全静默**                   | 无声，且无提示                         |
+| 有道联想词 | `server/index.js:753` `https://dict.youdao.com/suggest?...`（5s 超时）                                                         | 502 + 「联想词服务暂时不可用」         |
+| 有道查词   | `server/index.js:800,841` `https://dict.youdao.com/result?...`；`fetchYoudaoHtml()` `:697-741` 8s 超时 + 3 次重试 + 伪装 Chrome UA | 等满 8s 重试 3 次才报错，明显卡顿      |
+| 单词发音   | `server/index.js:976` `https://dict.youdao.com/dictvoice?...`；`:996` `warmupTts()` 后台预热失败**完全静默**                   | 无声，且无提示                         |
 | 逐段朗读   | `server/tts_synth.py:20,38-40,65-70` edge-tts 走微软在线 WebSocket（端点在库内固定）+ 3 次重试/20s 超时                        | 每段带 `error`，前端报「TTS 进程退出」 |
 | 侧边栏 AI  | `src/App.vue:126-127` 元宝/豆包两个 `https://...`                                                                            | iframe 空白（无外部打开入口）          |
-| 非网络项   | `src/components/RedLineOverlay.vue:747` SVG 覆盖层 `xmlns` 里的 `http://www.w3.org/2000/svg` 只是命名空间，不请求网络（已无 data URI 光标） | 无需处理                       |
+| 非网络项   | `src/components/RedLineOverlay.vue:852` SVG 覆盖层 `xmlns` 里的 `http://www.w3.org/2000/svg` 只是命名空间，不请求网络（已无 data URI 光标） | 无需处理                       |
 
 > 这些 URL 全为硬编码，但属**外部 SaaS**，不是“新机接口”，一般无需随迁移修改；只需保证新机 DNS/代理/防火墙放通 443 与 WebSocket。
 
 ### 10.5 编码 / 区域设置
 
-- `server/index.js:1126` 只给 TTS 子进程注入 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`；PDF 服务等其它 Python 进程未覆盖，GBK locale 新机上中文参数/错误回传可能乱码。
+- `server/index.js:1200` 只给 TTS 子进程注入 `PYTHONUTF8=1`/`PYTHONIOENCODING=utf-8`；PDF 服务等其它 Python 进程未覆盖，GBK locale 新机上中文参数/错误回传可能乱码。
 - `server/tts_synth.py:27-34,91-95` 已做 UTF-8 + `ensure_ascii=True` + `reconfigure` 防护，但依赖父进程注入。
 - `scripts/bat/start-all.bat:42,46` `chcp 65001` + `set PYTHONUTF8=1`；`:44-45` 注释说明日志重定向按控制台代码页（中文 Windows 为 GBK）输出。`stop-all.bat:9-10` 明确「bat 故意纯英文，中文注释在某些代码页会破坏 cmd 解析」。
 - `server/pdf_export.py:585`、`notes_pdf_export.py:684` 从 stdin 读时未指定编码，GBK 控制台下中文文章内容可能解码错误。
@@ -431,7 +435,7 @@
 | 端口 | 重复位置                                                                                                                                          |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 3000 | `vite.config.js:205`（proxy）、`scripts/start-all.py:39`、`scripts/stop-all.py:61`、`scripts/restart-backend.py:42`、`server/index.js:38`         |
-| 5057 | `src/utils/pdfService.js:3`（前端共用）、`server/pdf_service.py:99,314`、`scripts/start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
+| 5057 | `src/utils/pdfService.js:3`（前端共用）、`server/pdf_service.py:105,460`、`scripts/start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
 | 5173 | `vite.config.js:202`、`playwright.config.js:37,107`、`scripts/start-all.py:40,357`、`scripts/stop-all.py:60`                                      |
 | 3306 | `server/db.js:6`、`scripts/start-all.py:41`、`scripts/stop-all.py:122`、`reimport_all.cjs:25`                                                     |
 
@@ -487,16 +491,17 @@
 
 | 想做的事                           | 涉及接口 ID                             | 主改位置                                                                                                       |
 | ---------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| 换 Python 解释器 / 虚拟环境        | `PATH-01` `PATH-04` `PATH-10` `ENV-03`  | `server/index.js:991`、两个 `.bat`、`scripts/start-all.py:328`                                                 |
+| 换 Python 解释器 / 虚拟环境        | `PATH-01` `PATH-04` `PATH-10` `ENV-03`  | `server/index.js:1065`、两个 `.bat`、`scripts/start-all.py:328`                                                 |
 | 换数据库连接（密码 / 端口 / 库名） | `ENV-01` `PORT-01`                      | 项目根 `.env`（新建）、`server/db.js:5-9`                                                                      |
 | 改后端端口                         | `PORT-02` `ENV-02`                      | `.env` 的 `SERVER_PORT` + `vite.config.js:205` 代理 target                                                     |
 | 改前端端口                         | `PORT-03`                               | `vite.config.js:202`、`start-all.py:40,357`、`stop-all.py:60`、`playwright.config.js:37,107`                   |
-| 改 PDF 端口                        | `PORT-04` `FE-01`                       | `server/pdf_service.py:99`、`src/utils/pdfService.js:3`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
+| 改 PDF 端口                        | `PORT-04` `FE-01`                       | `server/pdf_service.py:105`、`src/utils/pdfService.js:3`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
+| 换导出文件目录（PDF/图/视频/字幕） | `FILE-09` `PORT-04` `FE-01` `FE-07`    | `server/pdf_service.py:109` `EXPORT_IMAGE_DIR`；`NotePanel.vue:13,252`、`PdfExportButton.vue:170`、`VideoDemoPage.vue:105,190` 的目录文案同步改 |
 | 换 MySQL 数据目录 / 服务名         | `FILE-01` `PROC-08` `PATH-11` `PATH-12` | `my.ini` 的 `datadir` + ACL 授权 + `start-all.py:66-86,214-222`                                                |
 | 换编辑器（VS Code→Cursor 等）      | `EXE-01` `EXE-02` `EXE-03`              | `vite.config.js:26-31`、`focus_editor.py:207`                                                                  |
 | 装依赖 / 补 pip 包                 | `DEP-01` `DEP-02` `DEP-03` `DEP-04`     | 新机 `python -m venv` + `pip install`、`npm install`、`npx playwright install`                                 |
 | 解决 PDF 中文方框 / PNG 音标方框  | `PATH-12` `FILE-06`                     | `pdf_export.py:56`/`notes_pdf_export.py:96` 字体 + 阅读器；`favorites_png_export.py:68-83` Arial/DejaVuSans   |
-| 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1126`                                                             |
+| 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1200`                                                             |
 | 无外网时哪些功能失效               | `NET-01`~`NET-05`                       | 有道 / edge-tts / AI 站点 URL（通常不动，只需放通网络）                                                        |
 | 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-10`               | 需架构改造，见 §11 可行性评估                                                                                  |
 
@@ -506,7 +511,7 @@
 
 | 字段     | 内容                                                                                              |
 | -------- | ------------------------------------------------------------------------------------------------- |
-| 位置     | `server/index.js:991` `const PYTHON_HOME = process.env.PYTHON_HOME \|\| 'D:\\PythonFiles\\.venv'` |
+| 位置     | `server/index.js:1065` `const PYTHON_HOME = process.env.PYTHON_HOME \|\| 'D:\\PythonFiles\\.venv'` |
 | 作用     | 后端 Edge TTS 合成子进程的解释器根目录                                                            |
 | 当前值   | `D:\PythonFiles\.venv`（项目父目录，**不在项目文件夹内**）                                        |
 | 覆盖方式 | ✅ 环境变量 `PYTHON_HOME`（改 `.env` 即可，无需改源码）                                           |
@@ -517,7 +522,7 @@
 
 | 字段     | 内容                                                                                                    |
 | -------- | ------------------------------------------------------------------------------------------------------- |
-| 位置     | `server/index.js:1111`（存在性校验）、`:1119`（spawn）`path.join(PYTHON_HOME, 'Scripts', 'python.exe')` |
+| 位置     | `server/index.js:1185`（存在性校验）、`:1193`（spawn）`path.join(PYTHON_HOME, 'Scripts', 'python.exe')` |
 | 作用     | Edge TTS 朗读合成子进程的解释器，需读 stdout，**必须用 python.exe 不用 pythonw**                        |
 | 当前值   | `D:\PythonFiles\.venv\Scripts\python.exe`                                                               |
 | 覆盖方式 | 间接：随 `PATH-01` 变化                                                                                 |
@@ -528,7 +533,7 @@
 
 | 字段     | 内容                                                                |
 | -------- | ------------------------------------------------------------------- |
-| 位置     | `server/index.js:1000` `READ_TTS_SCRIPT = <server目录>\tts_synth.py` |
+| 位置     | `server/index.js:1074` `READ_TTS_SCRIPT = <server目录>\tts_synth.py` |
 | 作用     | 单进程批量合成音频 + 词边界的 Python 脚本                           |
 | 当前值   | `server/tts_synth.py`（随项目走，不需迁移改动）                     |
 | 覆盖方式 | 无（随项目路径推导）                                                |
@@ -662,7 +667,7 @@
 
 | 字段     | 内容                                                                                                                              |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | `server/pdf_service.py:99,314`、`src/utils/pdfService.js:3`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
+| 位置     | `server/pdf_service.py:105,460`、`src/utils/pdfService.js:3`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
 | 作用     | FastAPI PDF / 集中视图图片服务（仅 `127.0.0.1`）+ 前端直连地址                                                                 |
 | 当前值   | `5057`                                                                                                                            |
 | 覆盖方式 | ❌ 全硬编码；前端那处还需**重新构建**（见 `FE-01`）                                                                               |
@@ -708,7 +713,7 @@
 
 | 字段     | 内容                                     |
 | -------- | ---------------------------------------- |
-| 位置     | `server/index.js:991`（`PYTHON_HOME`）   |
+| 位置     | `server/index.js:1065`（`PYTHON_HOME`）   |
 | 作用     | 覆盖 `PATH-01`                           |
 | 当前值   | 未设（用硬编码默认值）                   |
 | 覆盖方式 | ✅ env                                   |
@@ -774,7 +779,7 @@
 
 | 字段     | 内容                                                                              |
 | -------- | --------------------------------------------------------------------------------- |
-| 位置     | 两个 `.bat:46/50` 设 `PYTHONUTF8=1`；`server/index.js:1126` 向 TTS 子进程注入两者 |
+| 位置     | 两个 `.bat:46/50` 设 `PYTHONUTF8=1`；`server/index.js:1200` 向 TTS 子进程注入两者 |
 | 作用     | 保证 Python 子进程 stdout/stderr 用 UTF-8，避免中文乱码                           |
 | 当前值   | `1` / `utf-8`（仅 TTS 子进程由 Node 注入）                                        |
 | 覆盖方式 | ✅ env（但 PDF 服务等其它 Python 进程未被 Node 注入，靠 bat 或系统环境）          |
@@ -853,7 +858,7 @@
 
 | 字段     | 内容                                                                                                                        |
 | -------- | --------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | 中文：`server/pdf_export.py:56`、`notes_pdf_export.py:96` `"cjk_font": "STSong-Light"`（内置 CID，**不嵌入字形**）；IPA / 粗体：`server/favorites_png_export.py:68-84` `TTFont` 注册 `C:\Windows\Fonts\arial.ttf` / `arialbd.ttf`（或 DejaVuSans / -Bold） |
+| 位置     | 中文：`server/pdf_export.py:56`、`notes_pdf_export.py:96` `"cjk_font": "STSong-Light"`（内置 CID，**不嵌入字形**）；IPA / 粗体：`server/favorites_png_export.py:69-91` `TTFont` 注册 `C:\Windows\Fonts\arial.ttf` / `arialbd.ttf`（或 DejaVuSans / -Bold） |
 | 作用     | 中文 PDF 排版 + 集中视图 PNG 批注卡片的 IPA 音标渲染                                                                        |
 | 当前值   | `STSong-Light` + 系统 Arial（PNG 专用；注册失败回退 Helvetica）                                                             |
 | 覆盖方式 | ❌ 需改代码换字体或改字体候选路径                                                                                           |
@@ -881,6 +886,17 @@
 | 覆盖方式 | `git remote set-url` / `git config user.*`                                      |
 | 移植动作 | 新机配 GitHub SSH key + 放通出站 22；按新机网络决定 SSH/HTTPS（见 `NET-05`）    |
 | 失败症状 | `git pull/push` 认证失败或超时                                                  |
+
+#### `FILE-09` 导出文件目录（PDF / 图片 / 视频 / 字幕）
+
+| 字段     | 内容                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 位置     | `server/pdf_service.py:109` `EXPORT_IMAGE_DIR = r"D:\EdgeDownload\外刊内容导出"`；`:194-199` `_write_export_file()`、`:160` `_save_images_to_dir()`、`:337-357` `/api/save-export-file` 写盘 |
+| 作用     | 所有导出产物统一落盘：PDF（`save:true`）、逐页 PNG（每次先清 `NN_*.png` 再写）、前端上传的视频 MP4 与 SRT / ASS / LRC / VTT 字幕（同名覆盖）；不再走 Edge 下载 |
+| 当前值   | `D:\EdgeDownload\外刊内容导出`（目录不存在时由后端自动创建）                                                                       |
+| 覆盖方式 | ❌ 需改代码常量 `EXPORT_IMAGE_DIR`（未走环境变量 / `.env`）                                                                             |
+| 移植动作 | 新机若无 D 盘或想换目录，改常量；确认启动 PDF 服务的账号对该目录有写权限；前端目录文案（`NotePanel.vue:13,252`、`PdfExportButton.vue:171-172`、`VideoDemoPage.vue:106,190`）同步改 |
+| 失败症状 | 导出报「落盘失败 / 保存文件失败」（权限 / 路径不存在 / 盘符不对）；图片目录混入旧页 → 检查 `NN_` 前缀清理逻辑；文件名缺字符 → 检查 `_safe_export_name()` 非法字符集合 |
 
 ### 12.6 进程 / 命令类（PROC）
 
@@ -1013,8 +1029,8 @@
 
 | 字段     | 内容                                                                                                   |
 | -------- | ------------------------------------------------------------------------------------------------------ |
-| 位置     | `src/utils/pdfService.js:3` `export const PDF_SERVICE_URL = 'http://127.0.0.1:5057'`；消费 `PdfExportButton.vue:15,171`、`NotePanel.vue:953,963` |
-| 作用     | 前端直连 PDF / 集中视图图片服务（不经 Vite 代理，因为返回二进制流）                                  |
+| 位置     | `src/utils/pdfService.js:3` `export const PDF_SERVICE_URL = 'http://127.0.0.1:5057'`；消费 `PdfExportButton.vue:15,150,153-170`、`NotePanel.vue:404,1079` |
+| 作用     | 前端直连 PDF / 集中视图图片下载服务（不经 Vite 代理；PDF 返回二进制流，图片下载返回 JSON）           |
 | 当前值   | `http://127.0.0.1:5057`                                                                                |
 | 覆盖方式 | ❌ **硬编码 + 构建期产物**，改后必须 `npm run build`                                                   |
 | 移植动作 | 改 `PORT-04` 时同步此处并重新构建；LAN 设备用不了 PDF / 集中视图图片导出（仅 127.0.0.1）              |
@@ -1024,18 +1040,18 @@
 
 | 字段     | 内容                                                                         |
 | -------- | ---------------------------------------------------------------------------- |
-| 位置     | `PdfExportButton.vue:171`、`NotePanel.vue:991`、`src/utils/folderBundle.js:70-79` |
-| 作用     | PDF / 集中视图 ZIP / 文件夹包导出：`Blob` → `createObjectURL` → 动态 `<a download>.click()` |
-| 当前值   | PDF / ZIP 2s 后 revoke；文件夹包 1s 后 revoke                                 |
+| 位置     | 仅 `src/utils/folderBundle.js:70-79`（PDF / 图片 / 视频 / 字幕均已改后端落盘）  |
+| 作用     | 文件夹包导出：`Blob` → `createObjectURL` → 动态 `<a download>.click()`         |
+| 当前值   | 文件夹包 1s 后 revoke                                                          |
 | 覆盖方式 | 无（纯前端）                                                                 |
 | 移植动作 | 无需改                                                                       |
 | 失败症状 | 下载无反应时检查浏览器下载权限 / Content-Disposition                         |
 
-#### `FE-03` localStorage 键（14 个）
+#### `FE-03` localStorage 键（16 个）
 
 | 字段     | 内容                                                                                                                                                                                                              |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`/`videoDemoFontSize`/`videoDemoBurnSubtitles`/`videoDemoBurnVocabPanel`） |
+| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`/`videoDemoFontSize`/`videoDemoBurnSubtitles`/`videoDemoBurnVocabPanel`/`readSubtitleEnabled`/`readSubtitlePos`） |
 | 作用     | 浏览器本地状态（重启恢复、面板偏好、滚动位置等）                                                                                                                    |
 | 当前值   | 存于浏览器 profile，随浏览器走不随项目走                                                                                                                            |
 | 覆盖方式 | 无（浏览器本地）                                                                                                                                                    |
@@ -1057,12 +1073,25 @@
 
 | 字段     | 内容                                                                                                                                            |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | `src/composables/useWordTts.js:5,8,14,16`（模块级 `autoPronounce` 与读写）、`src/components/ArticleReader.vue:1043-1055`（左侧工具条喇叭按钮）       |
+| 位置     | `src/composables/useWordTts.js:5,8,14,16`（模块级 `autoPronounce` 与读写）、`src/components/ArticleReader.vue:1480-1490`（左侧工具条喇叭按钮）      |
 | 作用     | 自动查词与手动查词共用 `autoPlayAudio()` 入口，一个开关统一控制查词结果是否自动发音；不影响手动点音标播放                                       |
 | 当前值   | `localStorage.wordAutoPronounce`，缺省 `false`（首次无键按关闭处理，之后恢复上次状态）                                                         |
 | 覆盖方式 | 无（仅左侧工具条按钮；浏览器本地）                                                                                                              |
 | 移植动作 | 无需迁移，新机默认关闭                                                                                                                          |
 | 失败症状 | 开关状态不恢复；关闭后查词不再自动出声，但音标区手动播放仍可用                                                                                  |
+
+> `FE-06`（浏览器剪贴板图片写入 / 集中图片预览）已随预览功能一并移除，ID 不再复用；集中图片改由后端落盘，见 `FILE-09`。
+
+#### `FE-07` 前端生成文件回传落盘（视频 / 字幕）
+
+| 字段     | 内容                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 位置     | `src/utils/pdfService.js:7-20` `saveExportFile(name, blob)`；消费 `src/views/VideoDemoPage.vue:254-277,347-348`；后端 `server/pdf_service.py:337-357` `POST /api/save-export-file` |
+| 作用     | 纯前端生成的 MP4 / 字幕 Blob 不触发浏览器下载，直接以原始字节 POST 到 5057 落盘（PDF 另走 `export-pdf` 的 `save:true`，不经过这里）        |
+| 当前值   | `POST {PDF_SERVICE_URL}/api/save-export-file?name=<encodeURIComponent(文件名)>`，`Content-Type: application/octet-stream`，响应 `{ok,dir,file,bytes}`；同名覆盖 |
+| 覆盖方式 | 无（走 `FE-01` 的固定地址）；文件名由后端 `_safe_export_name()` 清洗，防目录逃逸                                                        |
+| 移植动作 | 换 PDF 端口 / 目录时同步 `FE-01`、`FILE-09`；跨域需保证 5057 CORS 允许 `application/octet-stream` 预检（当前 `allow_headers=["*"]`）      |
+| 失败症状 | 保存按钮报「保存文件失败」：先查 5057 是否启动 / 目录写权限；预检被拦说明 CORS 头不全；大视频上传失败注意浏览器内存与超时              |
 
 ### 12.9 依赖 / 网络 / 编码类（DEP / NET / LOC）
 
@@ -1105,7 +1134,7 @@
 
 | 字段     | 内容                                                                        |
 | -------- | --------------------------------------------------------------------------- |
-| 位置     | `server/index.js:766`、`fetchYoudaoHtml()` `:622-666`（8s 超时 + 3 次重试） |
+| 位置     | `server/index.js:800,841`、`fetchYoudaoHtml()` `:697-741`（8s 超时 + 3 次重试） |
 | 作用     | 单词释义查询                                                                |
 | 当前值   | `https://dict.youdao.com/result?...`                                        |
 | 覆盖方式 | ❌ 硬编码（一般不动）                                                       |
@@ -1116,7 +1145,7 @@
 
 | 字段     | 内容                                  |
 | -------- | ------------------------------------- |
-| 位置     | `server/index.js:678-685`（5s 超时）  |
+| 位置     | `server/index.js:744-761`（5s 超时）  |
 | 作用     | 手动查词卡联想词                      |
 | 当前值   | `https://dict.youdao.com/suggest?...` |
 | 覆盖方式 | ❌ 硬编码                             |
@@ -1127,7 +1156,7 @@
 
 | 字段     | 内容                                         |
 | -------- | -------------------------------------------- |
-| 位置     | `server/index.js:901,921`                    |
+| 位置     | `server/index.js:976,996`                    |
 | 作用     | 单词英 / 美发音代理                          |
 | 当前值   | `https://dict.youdao.com/dictvoice?...`      |
 | 覆盖方式 | ❌ 硬编码                                    |
@@ -1205,7 +1234,7 @@
 - [ ] **8. 核对编辑器路径**（可选）：换编辑器时改 `vite.config.js` 候选与 `focus_editor.py:207`；需要置前则装 pywin32 并设 `VITE_FOCUS_EDITOR=1`（`EXE-01/03`、`ENV-05`、`DEP-03`）。
 - [ ] **9. 网络可达性**：放通有道 443、edge-tts WebSocket、AI 站点、Git SSH 22（`NET-01`~`05`）。
 - [ ] **10. 首次启动验证**：`python scripts/start-all.py`（或双击 bat）→ 确认 4 个端口 UP + `/api/health` 200 → 浏览器自动打开（`PROC-01/07`）。
-- [ ] **11. 功能冒烟**：登录首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / PDF 导出 / 画布各点一次，按 §12 卡片「失败症状」反查问题。
+- [ ] **11. 功能冒烟**：登录首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
 - [ ] **12. Win11/Server2022 特别检查**：`wmic` 是否可用；不可用则改写 `restart-pdf.py` 的 `parent_of()`（`PROC-04/06`）。
 
 > 完成 1–11 后项目即可正常运行；第 12 步只影响「重启 PDF 服务」这一运维操作。若希望「以后只改一个文件就能移植」，需按 §11.3 做架构改造（当前做不到零重建）。

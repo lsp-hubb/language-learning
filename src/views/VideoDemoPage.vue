@@ -87,17 +87,24 @@
           </p>
           <video :src="videoUrl" controls class="preview"></video>
           <div class="download-row">
-            <a :href="videoUrl" :download="fileName" class="download-btn">下载 MP4</a>
+            <button class="download-btn" :disabled="savingFile" @click="saveVideo">
+              {{ savingFile ? '保存中…' : '保存到文件夹' }}
+            </button>
             <span v-if="result.subtitleCount" class="subtitle-downloads">
               <span class="download-label">字幕：</span>
               <button
                 v-for="fmt in subtitleFormats"
                 :key="fmt"
                 class="download-btn"
-                @click="downloadSubtitle(fmt)"
+                :disabled="savingFile"
+                @click="saveSubtitle(fmt)"
               >{{ fmt.toUpperCase() }}</button>
             </span>
           </div>
+          <p class="hint">
+            文件由后端直接写入 <code>{{ exportDir }}</code>，不走浏览器下载；同名文件覆盖。
+            <span v-if="savedFiles.length">已保存：{{ savedFiles.join('、') }}</span>
+          </p>
         </div>
       </section>
 
@@ -109,7 +116,7 @@
           <li>字幕字号可在 42–108px 调整（行高按 1.8 联动）</li>
           <li>高亮与音频逐词同步（Edge TTS WordBoundary）</li>
           <li>段间静音 300ms，音画不错位</li>
-          <li>中文字幕按当前朗读句匹配笔记卡片，默认写入 MP4 独立 WebVTT 字幕轨（浏览器预览不显示内嵌轨，可下载 SRT / ASS / LRC / VTT 外挂）；勾选「烧录」后额外画进画面，任何播放器都可见</li>
+          <li>中文字幕按当前朗读句匹配笔记卡片，默认写入 MP4 独立 WebVTT 字幕轨（浏览器预览不显示内嵌轨，可保存 SRT / ASS / LRC / VTT 外挂到同一文件夹）；勾选「烧录」后额外画进画面，任何播放器都可见</li>
           <li>右侧词汇栏可勾选烧录到画面（默认开启）；取消后不画右栏，正文铺满全宽</li>
           <li>纯前端：不依赖 FFmpeg、不依赖页面 DOM</li>
         </ul>
@@ -125,6 +132,8 @@ import { useVideoDemo } from '@/composables/useVideoDemo'
 import { READ_VOICES, currentVoice } from '@/composables/useReadAloud'
 import { buildSubtitleFile, SUBTITLE_FORMATS } from '@/utils/subtitleFormats'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
+import { saveExportFile } from '@/utils/pdfService'
+import { notifyError, notifySuccess } from '@/utils/feedback'
 
 // 本机记忆键：字幕字号 + 两个烧录开关。localStorage 不可用时静默回退默认值。
 const FONT_SIZE_KEY = 'videoDemoFontSize'
@@ -176,6 +185,9 @@ export default {
       videoUrl: '',
       subtitleCues: [],
       subtitleFormats: SUBTITLE_FORMATS,
+      savingFile: false,
+      savedFiles: [],
+      exportDir: 'D:\\EdgeDownload\\外刊内容导出',
       supported:
         typeof window !== 'undefined' &&
         typeof VideoEncoder !== 'undefined' &&
@@ -235,19 +247,34 @@ export default {
     goBack() {
       this.$router.push('/')
     },
-    downloadSubtitle(format) {
+    exportBaseName() {
+      return String(this.article?.title || 'sample').replace(/[\\/:*?"<>|]/g, '_')
+    },
+    // 文件统一交给后端写盘，前端不再 createObjectURL + <a download> 走 Edge 下载
+    async saveToDir(name, blob) {
+      if (this.savingFile) return null
+      this.savingFile = true
+      try {
+        const saved = await saveExportFile(name, blob)
+        if (!this.savedFiles.includes(saved.file)) this.savedFiles.push(saved.file)
+        notifySuccess(`已保存到 ${saved.dir}：${saved.file}`)
+        return saved
+      } catch (e) {
+        notifyError('保存文件失败：' + ((e && e.message) || e))
+        return null
+      } finally {
+        this.savingFile = false
+      }
+    },
+    async saveVideo() {
+      if (!this.result?.blob) return
+      await this.saveToDir(this.fileName, this.result.blob)
+    },
+    async saveSubtitle(format) {
       const text = buildSubtitleFile(this.subtitleCues, format)
       if (!text) return
       const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      const base = String(this.article?.title || 'sample').replace(/[\\/:*?"<>|]/g, '_')
-      a.download = `${base}-中文字幕.${format}`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      await this.saveToDir(`${this.exportBaseName()}-中文字幕.${format}`, blob)
     },
     async loadArticle() {
       this.loadingArticle = true
@@ -316,6 +343,9 @@ export default {
         this.videoUrl = URL.createObjectURL(out.blob)
         this.subtitleCues = out.subtitleCues || []
         this.result = out
+        // 生成完成即由后端落盘；失败只提示，不清除预览结果，可点「保存到文件夹」重试
+        this.savedFiles = []
+        await this.saveToDir(this.fileName, out.blob)
       } catch (e) {
         this.genError = e.message || '生成失败'
         console.error('[VideoDemo] 生成失败', e)

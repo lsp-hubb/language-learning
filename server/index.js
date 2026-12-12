@@ -117,6 +117,80 @@ app.use(express.json({ limit: '2mb' }))
 
   // content：题目原文正文（早期表可能缺失，补齐以保证兼容；新表建表已含，失败可忽略）
   try { await pool.query('ALTER TABLE articles ADD COLUMN content TEXT') } catch (_) {}
+
+  // 一次性迁移：清理历史遗留的「孤儿收藏副本」。
+  // 收藏副本存 {english,chinese,vocabItems} 且按完整内容签名判定星标；若副本英文能匹配到
+  // 当前某张笔记卡片（忽略大小写 / 引号差异），但完整签名不同，说明该卡片曾重新录入而副本
+  // 未同步 —— 按「重新录入即取消收藏」的口径剔除该副本并回写。英文完全对不上的副本保留。
+  // 下列解析 / 归一化函数与前端 src/utils/noteParse.js、NotePanel.noteSignature 等价内联
+  // （前端模块用无扩展名导入，Node 无法直接解析，故不复用）。
+  try {
+    const normalizeQuotes = (text) =>
+      String(text == null ? '' : text)
+        .replace(/[‘’]|&lsquo;|&rsquo;|&#8216;|&#8217;/g, "'")
+        .replace(/[“”]|&ldquo;|&rdquo;|&#8220;|&#8221;/g, '"')
+    const normKey = (s) =>
+      String(s == null ? '' : s).toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+    const parseNoteCards = (text) => {
+      const src = String(text || '')
+      const blocks = /\n\d+\.\s?/.test(src)
+        ? src.split(/\n(?=\d+\.\s?)/).filter((b) => b.trim())
+        : src.split(/\n\s*\n/).filter((b) => b.trim())
+      const out = []
+      blocks.forEach((block) => {
+        const lines = block.trim().split('\n').map((l) => l.trim()).filter(Boolean)
+        if (!lines.length) return
+        const english = normalizeQuotes(lines[0].replace(/^\d+\.\s*/, ''))
+        const chinese = normalizeQuotes(lines[1] || '')
+        const vocabLines = lines.slice(2).filter((l) => l.startsWith('（') || l.startsWith('('))
+        const vocabRaw = vocabLines.length
+          ? normalizeQuotes(vocabLines.join(' ').replace(/^[（(]|[）)]$/g, '').trim())
+          : ''
+        out.push({ english, chinese, vocabRaw })
+      })
+      return out
+    }
+    const signature = (f) => {
+      const v = (f && f.vocabItems) || []
+      return JSON.stringify({ e: f && f.english, c: f && f.chinese, v: Array.isArray(v) ? v : [] })
+    }
+    const parseVocab = (raw) =>
+      String(raw || '').split('\\').map((s) => normalizeQuotes(s.trim())).filter(Boolean)
+
+    const [rows] = await pool.query(
+      'SELECT id, notes, note_favorites FROM articles WHERE note_favorites IS NOT NULL AND note_favorites <> ? AND notes IS NOT NULL',
+      ['[]'],
+    )
+    let cleaned = 0
+    for (const row of rows) {
+      let favs
+      try { favs = JSON.parse(row.note_favorites) } catch (_) { continue }
+      if (!Array.isArray(favs) || !favs.length) continue
+      const cards = parseNoteCards(row.notes).map((n) => ({
+        english: n.english,
+        chinese: n.chinese,
+        vocabItems: parseVocab(n.vocabRaw),
+      }))
+      const sigs = new Set(cards.map(signature))
+      const kept = favs.filter((f) => {
+        if (!f) return false
+        if (sigs.has(signature(f))) return true
+        // 仅词汇变化（Backspace 删词 / 纯词汇清理）要保留副本——按约定删词不改变收藏状态；
+        // 只有英文匹配且中文也变了（真正重新录入）才判为孤儿剔除。
+        const ek = normKey(f.english)
+        const ck = normKey(f.chinese)
+        const sameEnDiffZh = cards.some((c) => normKey(c.english) === ek && normKey(c.chinese) !== ck)
+        return !sameEnDiffZh
+      })
+      if (kept.length !== favs.length) {
+        await pool.query('UPDATE articles SET note_favorites = ? WHERE id = ?', [JSON.stringify(kept), row.id])
+        cleaned += favs.length - kept.length
+      }
+    }
+    if (cleaned) console.log(`[迁移] 清理孤儿收藏副本 ${cleaned} 条`)
+  } catch (err) {
+    console.warn('[迁移] 孤儿收藏副本清理失败（不影响启动）:', err.message)
+  }
 })()
 
 // ===== 初始化数据库表 =====

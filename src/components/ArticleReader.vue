@@ -267,7 +267,94 @@ let loopStartOffset = null // 段循环内 ↑/↓ 切句后的临时起点（�
 let loopSentenceIdx = -1 // 段循环中最近命中的笔记句在 sentenceList 中的下标
 let draggingSelection = false // 正在正文拖拽选词：冻结朗读高亮，避免 DOM 重排打断选区
 let readEpoch = 0 // 朗读代次：切段 / 停止 / 重读时自增，使进行中的 async 合成失效
+let speakPending = false // 朗读会话进行中（含合成等待 / 暂停），由 speakParagraph 置位、clearReading 复位
 const readAloud = useReadAloud()
+
+// ===== 朗读中文字幕 =====
+// 数据源为笔记卡片中文行（经 noteSentences 的 chinese 字段随英文行同步），与视频字幕同源；
+// 只有当前朗读词落在某条笔记句区间内才显示，其余句子留空。开关状态记在 localStorage。
+const READ_SUBTITLE_KEY = 'readSubtitleEnabled'
+const READ_SUBTITLE_POS_KEY = 'readSubtitlePos'
+const readSubtitleEnabled = ref(loadStoredFlag(READ_SUBTITLE_KEY, false))
+const readSubtitleText = ref('')
+// 字幕条位置：null = 正文区底部居中；拖拽后为 { x, y }（相对 .reader 左上角，像素）
+const readSubtitlePos = ref(loadStoredPos())
+const subtitleDragging = ref(false)
+
+function loadStoredFlag(key, fallback) {
+  try {
+    const v = localStorage.getItem(key)
+    return v == null ? fallback : v === '1'
+  } catch {
+    return fallback
+  }
+}
+function loadStoredPos() {
+  try {
+    const raw = localStorage.getItem(READ_SUBTITLE_POS_KEY)
+    if (!raw) return null
+    const p = JSON.parse(raw)
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) return { x: p.x, y: p.y }
+  } catch {
+    /* 忽略损坏数据 */
+  }
+  return null
+}
+function toggleReadSubtitle() {
+  readSubtitleEnabled.value = !readSubtitleEnabled.value
+  if (!readSubtitleEnabled.value) readSubtitleText.value = ''
+  else if (readingPara.value >= 0 && Array.isArray(readingRange.value)) {
+    syncReadSubtitle(readingPara.value, { start: readingRange.value[0] })
+  }
+  try {
+    localStorage.setItem(READ_SUBTITLE_KEY, readSubtitleEnabled.value ? '1' : '0')
+  } catch {
+    /* localStorage 不可用时仅本次会话生效 */
+  }
+}
+// 字幕条拖拽（鼠标按下后监听 window，松开移除并持久化位置）
+function onSubtitleDragStart(e) {
+  if (e.button !== 0) return
+  e.preventDefault()
+  const start = { mx: e.clientX, my: e.clientY, px: readSubtitlePos.value?.x, py: readSubtitlePos.value?.y }
+  const host = document.querySelector('.reader')
+  if (!host) return
+  const rect = host.getBoundingClientRect()
+  if (start.px == null || start.py == null) {
+    const bar = e.currentTarget.getBoundingClientRect()
+    start.px = bar.left - rect.left
+    start.py = bar.top - rect.top
+  }
+  subtitleDragging.value = true
+  const move = (ev) => {
+    const hostRect = host.getBoundingClientRect()
+    const x = Math.max(0, Math.min(hostRect.width - 40, start.px + ev.clientX - start.mx))
+    const y = Math.max(0, Math.min(hostRect.height - 30, start.py + ev.clientY - start.my))
+    readSubtitlePos.value = { x, y }
+  }
+  const up = () => {
+    subtitleDragging.value = false
+    window.removeEventListener('mousemove', move)
+    window.removeEventListener('mouseup', up)
+    try {
+      if (readSubtitlePos.value) {
+        localStorage.setItem(READ_SUBTITLE_POS_KEY, JSON.stringify(readSubtitlePos.value))
+      }
+    } catch {
+      /* 忽略 */
+    }
+  }
+  window.addEventListener('mousemove', move)
+  window.addEventListener('mouseup', up)
+}
+function resetSubtitlePos() {
+  readSubtitlePos.value = null
+  try {
+    localStorage.removeItem(READ_SUBTITLE_POS_KEY)
+  } catch {
+    /* 忽略 */
+  }
+}
 // 收藏英文句 → 正文段内字符区间，复用批注桥的 findTextInParagraphs（与逐句朗读同一规则）
 const favoriteRangeMap = computed(() => {
   const map = new Map()
@@ -310,14 +397,16 @@ const sentenceList = computed(() => {
   const texts = (noteSentences && noteSentences.value) || []
   const list = []
   texts.forEach((entry, i) => {
-    // noteSentences 现为 {text, noteIndex}[]，noteIndex 保留原笔记卡片下标；
-    // 兼容旧 string[] 形态时退回数组下标。
+    // noteSentences 现为 {text, chinese, noteIndex}[]，noteIndex 保留原笔记卡片下标；
+    // 兼容旧 string[] 形态时退回数组下标。chinese 供朗读字幕使用。
     const text = typeof entry === 'string' ? entry : entry && entry.text
     const noteIdx = typeof entry === 'string' ? i : entry && entry.noteIndex
+    const chinese = typeof entry === 'string' ? '' : entry && entry.chinese
     if (!text) return
     const pos = find ? find(text) : null
     list.push({
       text,
+      chinese: typeof chinese === 'string' ? chinese : '',
       noteIdx,
       para: pos ? pos.paragraphIndex : -1,
       start: pos ? pos.startOffset : 0,
@@ -349,6 +438,8 @@ function clearReading() {
   readingPara.value = -1
   readingRange.value = null
   readingAll.value = false
+  speakPending = false
+  readSubtitleText.value = '' // 停止朗读清空字幕条
 }
 
 function stopReading() {
@@ -656,6 +747,7 @@ async function speakParagraph(i, start, onDone, opts = {}) {
   let startMs = 0
   let endMs = 0
   const epoch = ++readEpoch
+  speakPending = true // 会话开始（含合成等待期），供 Esc 快速退出判断
   voiceSwitchToken++ // 新段开始：作废上一段的在途切换
   activePlayback = null
   readAloud.stop()
@@ -703,6 +795,8 @@ async function speakParagraph(i, start, onDone, opts = {}) {
       if (!preserveSelection) window.getSelection()?.removeAllRanges()
     },
     onWord: (w) => {
+      // 字幕与高亮独立：即使正文有选区 / 冻结高亮，字幕仍随朗读词更新
+      syncReadSubtitle(i, w)
       // 选中子段只高亮选区内的词
       if (range && (w.start < range.start || w.start >= range.end)) return
       // 正文有选区 / 正在拖选时冻结高亮：<mark> 重建或滚动都会打断选区，导致选不中文字。
@@ -778,6 +872,18 @@ function onReadParagraph(i, fromSelection = false) {
   readingAll.value = false
   if (!fromSelection) clearReading()
   speakParagraph(i, start, null)
+}
+
+// 朗读中文字幕：当前词落在哪条笔记句区间就显示该句中文，没落在任何句子区间则清空。
+// 与 syncNoteCardByReadingWord 用同一匹配规则（段号 + 段内偏移），因此全文 / 段循环 /
+// 逐句 / 从句循环 / 卡片循环全部朗读模式都统一覆盖；只在开关开启时计算。
+function syncReadSubtitle(i, w) {
+  if (!readSubtitleEnabled.value || !w || typeof w.start !== 'number') return
+  const hit = sentenceList.value.find(
+    (s) => s.para === i && s.start <= w.start && w.start < s.end,
+  )
+  const text = hit ? hit.chinese : ''
+  if (readSubtitleText.value !== text) readSubtitleText.value = text
 }
 
 // 段循环读到某句时联动笔记卡片：与逐句朗读共用 sentenceState.noteIndex，
@@ -1068,6 +1174,7 @@ watch(
 // - 悬停某段时按 C：启动该段循环朗读（有选中内容则循环选中内容，否则循环整段），再按停止
 // - 悬停某段时按 Z：启动该段逐句朗读，再按停止
 // - 朗读中空格：暂停 / 继续；逐句模式 ← / →：切句；段循环模式 ↑ / ↓：切句（仍循环整段 / 原选区）、← / →：切段（首尾回绕）
+// - 朗读中（含暂停 / 合成等待）Esc：立即停止朗读，不触发文章页的关浮层 / 退出文章；其它情形让位原有 Esc
 // 均要求无修饰键、焦点不在输入框内。
 function onReadingKeydown(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -1112,6 +1219,37 @@ function onReadingKeydown(e) {
   if (e.code !== 'Space' && e.key !== ' ') return
   e.preventDefault()
   readAloud.togglePause()
+}
+
+// 是否处于朗读会话（含合成等待 / 暂停态）：speakPending 覆盖从点朗读到真正出词的全程，
+// 暂停只停 <audio> 不改它，故仍为真；stopReading / clearReading 会把它清零。
+function isReadingSession() {
+  return (
+    speakPending ||
+    readingAll.value ||
+    loopPara.value >= 0 ||
+    sentenceIdx.value >= 0 ||
+    paraLoopFromIdx.value >= 0 ||
+    readingPara.value >= 0 ||
+    sentenceState.cardLoopNoteIndex >= 0 ||
+    sentenceState.cardParaLoopNoteIndex >= 0 ||
+    !!activePlayback
+  )
+}
+// Esc 快速退出朗读：捕获阶段抢先于文章页的 Esc（关浮层 / 退出文章），但只在确有朗读会话时消费。
+// 让位情形（一律 return，交回原有 Esc 链路）：卡片重新录入中（NotePanel 取消录入）、
+// 复制工具条可见（它的捕获处理器已先处理）、焦点在输入框 / 可编辑区。
+function onReadingEscape(e) {
+  if (e.key !== 'Escape' && e.code !== 'Escape') return
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
+  if (document.querySelector('.card-edit')) return
+  if (copyToolbar.value.visible) return
+  const t = e.target
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+  if (!isReadingSession()) return
+  e.preventDefault()
+  e.stopImmediatePropagation() // 朗读中 Esc 只停朗读，不再关浮层 / 退出文章
+  stopReading()
 }
 
 // 标题左侧「循环朗读全文」按钮：从第 0 段开始连续循环朗读，读到末尾自动回到第 0 段；
@@ -1217,6 +1355,8 @@ onMounted(() => {
   // 复制工具条：点外部 / Esc 收起（捕获阶段先于文章页的 Esc 返回列表处理）
   document.addEventListener('mousedown', onCopyToolbarOutsideClick)
   document.addEventListener('keydown', onCopyToolbarKeydown, true)
+  // 朗读中 Esc 退出（含暂停）：捕获阶段先于文章页 Esc，且复制工具条可见时已由上面处理器 stopImmediatePropagation
+  document.addEventListener('keydown', onReadingEscape, true)
   // 朗读状态下空格暂停 / 继续
   document.addEventListener('keydown', onReadingKeydown)
 })
@@ -1251,6 +1391,7 @@ onUnmounted(() => {
   document.removeEventListener('mousedown', onLeftToolsOutsideClick)
   document.removeEventListener('mousedown', onCopyToolbarOutsideClick)
   document.removeEventListener('keydown', onCopyToolbarKeydown, true)
+  document.removeEventListener('keydown', onReadingEscape, true)
   document.removeEventListener('keydown', onReadingKeydown)
   abortWarmup()
   stopReading()
@@ -1303,6 +1444,18 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
         <div class="lt-buttons">
           <button class="lt-btn" title="书签" @click="emit('toggleBookmarks')">
             <img class="lt-icon" src="/list.png" alt="书签" width="20" height="20" />
+          </button>
+          <button
+            class="lt-btn"
+            :class="{ active: readSubtitleEnabled }"
+            :title="`朗读中文字幕：当前${readSubtitleEnabled ? '开启' : '关闭'}，点击切换（仅笔记卡片覆盖的句子显示中文，可拖拽字幕条位置）`"
+            @click="toggleReadSubtitle"
+          >
+            <svg class="lt-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="2" />
+              <path d="M6 10h8M6 14h5" />
+              <path d="M17 14h1" />
+            </svg>
           </button>
           <button
             class="lt-btn"
@@ -1465,7 +1618,19 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
           <button class="copy-tb-btn" title="复制全文原文" @click="copyOriginal('all')">复制全文原文</button>
         </div>
       </Teleport>
-
+    </div>
+    <!-- 朗读中文字幕：正文区底部居中半透明浮层，可拖拽移动（位置记在 localStorage）。
+         必须放在 .reader 直接子级而非滚动容器 .reader-content 内，否则朗读自动滚动会把它滚出视口；
+         z-index 高于红线覆盖层，避免波浪线盖住字幕文字。 -->
+    <div
+      v-if="readSubtitleEnabled && readSubtitleText"
+      class="read-subtitle-bar"
+      :class="{ dragging: subtitleDragging, positioned: !!readSubtitlePos }"
+      :style="readSubtitlePos ? { left: readSubtitlePos.x + 'px', top: readSubtitlePos.y + 'px' } : {}"
+      @mousedown.prevent="onSubtitleDragStart"
+      @dblclick.stop.prevent="resetSubtitlePos"
+    >
+      {{ readSubtitleText }}
     </div>
   </div>
 </template>
@@ -1484,6 +1649,39 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  position: relative; /* 字幕浮层的定位基准 */
+}
+/* 朗读中文字幕：正文区底部居中的半透明浮层，可拖拽（双击复位到底部） */
+.read-subtitle-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  /* 高于红线覆盖层(900)，避免波浪线盖住字幕；低于左侧工具条(1000)以免遮挡按钮 */
+  z-index: 950;
+  max-width: min(680px, calc(100% - 48px));
+  padding: 8px 20px;
+  background: rgba(17, 17, 17, 0.78);
+  color: #fff;
+  font-size: 17px;
+  line-height: 1.5;
+  text-align: center;
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  cursor: grab;
+  user-select: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  pointer-events: auto;
+}
+.read-subtitle-bar.positioned {
+  left: auto;
+  bottom: auto;
+  transform: none;
+}
+.read-subtitle-bar.dragging {
+  cursor: grabbing;
+  opacity: 0.88;
 }
 .reader-top-bar {
   display: none;
