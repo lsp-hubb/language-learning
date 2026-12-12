@@ -3279,8 +3279,12 @@ export default {
   bottom: -8px;
   height: 6px;
   /* --wave-shift 为该 span 起点在整行中的像素偏移：同一红线段被批注切成多个 span 时，
-     各段波形按整行绝对位置对齐，边界处不再相位重置而被割断（见 updated 钩子）。 */
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6' viewBox='0 0 12 6'%3E%3Cpath d='M0 5 L1 4.7 L2 4 L3 3 L4 2 L5 1.3 L6 1 L7 1.3 L8 2 L9 3 L10 4 L11 4.7 L12 5' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+     各段波形按整行绝对位置对齐，边界处不再相位重置而被割断（见 updated 钩子）。
+     波形逐像素复刻正文 RedLineOverlay 的 cos 采样（振幅 2 / 波长 12）：x=0 时
+     cos(0)=1 取 y=5（下方），先向上到 x=6 的 y=1，起点方向与正文一致。
+     路径向两侧各多画一个周期（-12..24），viewBox 0..12 内无可见端点，repeat-x
+     的 12px 接缝处不再有 round linecap 叠出的小圆点毛刺。 */
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6' viewBox='0 0 12 6'%3E%3Cpath d='M-12 5 L-11 4.7 L-10 4 L-9 3 L-8 2 L-7 1.3 L-6 1 L-5 1.3 L-4 2 L-3 3 L-2 4 L-1 4.7 L0 5 L1 4.7 L2 4 L3 3 L4 2 L5 1.3 L6 1 L7 1.3 L8 2 L9 3 L10 4 L11 4.7 L12 5 L13 4.7 L14 4 L15 3 L16 2 L17 1.3 L18 1 L19 1.3 L20 2 L21 3 L22 4 L23 4.7 L24 5' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
     repeat-x center / 12px 6px;
   background-position-x: calc(-1 * var(--wave-shift, 0px));
   pointer-events: none;
