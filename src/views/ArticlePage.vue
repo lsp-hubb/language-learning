@@ -651,16 +651,17 @@ function onAnnotShortcut(e) {
   const isE = e.code === 'KeyE' || e.key === 'e' || e.key === 'E'
   const isW = e.code === 'KeyW' || e.key === 'w' || e.key === 'W'
   if (!isE && !isW) return
-  // 焦点在侧面板（笔记 / AI）内时不处理：那里的 e / w 由 NotePanel 处理
-  if (e.target.closest && e.target.closest('.side-panel')) return
-  // 选区落在笔记面板（含笔记英文行）内时同样让位。
+  // 焦点在侧面板（笔记 / AI）或批注卡片 / 手动查词卡片内时不处理：
+  // 侧栏的 e / w 由 NotePanel 处理，卡片内选中是给用户复制 / 编辑用的，不触发正文查词标注。
+  if (e.target.closest && e.target.closest('.side-panel, .annot-card, .manual-word-card')) return
+  // 选区落在笔记面板（含笔记英文行）或上述卡片内时同样让位。
   // 否则会沿用正文陈旧的 pendingSelection（创建后即被置空），
   // 表现为只能标注一次、且反复标到同一处内容上
   const _sel = window.getSelection && window.getSelection()
   if (_sel && _sel.anchorNode) {
     const _n = _sel.anchorNode
     const _el = _n.nodeType === 1 ? _n : _n.parentElement
-    if (_el && _el.closest && _el.closest('.note-root')) return
+    if (_el && _el.closest && _el.closest('.note-root, .annot-card, .manual-word-card')) return
   }
 
   e.preventDefault()
@@ -690,6 +691,8 @@ onMounted(() => {
 
 function onMouseUpHandler(e) {
   onMouseUp(e, paragraphs)
+  // 批注卡片 / 手动查词卡片内的选中是给用户复制、编辑用的，不自动填充查词
+  if (e.target.closest?.('.annot-card, .manual-word-card')) return
   // 手动查词卡片开启时，选中文本自动填充查询
   if (showManualCard.value) {
     const selection = window.getSelection()

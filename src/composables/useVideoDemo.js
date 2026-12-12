@@ -164,7 +164,13 @@ function buildMarkRanges(annotations, redLines, words, paragraphs, favoriteRange
       const underline = covering.some((r) => r.underline)
       const favorite = covering.some((r) => r.favorite)
       const bold = covering.some((r) => r.bold)
-      const underlineEnd = Math.max(s, ...covering.map((r) => r.underlineEnd))
+      // 只取真正画下划线的区间的终点：add() 给所有样式都算了 underlineEnd，
+      // 收藏句覆盖整句（终点在末尾标点前），若一并 Math.max 会把本段短下划线的
+      // 终点拉到收藏句末尾，表现为红线画过头（超出原批注 / 红线覆盖范围）。
+      const underlineEnd = Math.max(
+        s,
+        ...covering.filter((r) => r.underline).map((r) => r.underlineEnd),
+      )
       const last = merged[merged.length - 1]
       if (
         last &&
@@ -775,7 +781,8 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
         ctx.fillStyle = MARK_COLOR
         // 红线画在收藏蓝底之外（蓝底底边 y-3+fontSize+10 = y+fontSize+7），
         // 与图片导出一致：蓝底整条不被红线横切打断；仍在行间空白内不碰下一行。
-        ctx.fillRect(x1, y + fontSize + 11, x2 - x1, 3)
+        // 距蓝底底边由 4px 减半到 2px，红线更贴近文字底部。
+        ctx.fillRect(x1, y + fontSize + 9, x2 - x1, 3)
       }
     })
   })

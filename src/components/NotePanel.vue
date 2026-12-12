@@ -657,6 +657,12 @@ export default {
       this.noteAnnotToolbarVisible = false
     }
     document.addEventListener('mousedown', this._noteAnnotOutsideHandler)
+    // 窗口缩放会改变英文行折行与 span 起点，重算红线波浪相位
+    this._waveResizeHandler = () => {
+      if (this._waveRaf) cancelAnimationFrame(this._waveRaf)
+      this._waveRaf = requestAnimationFrame(() => this.alignRedWavePhase())
+    }
+    window.addEventListener('resize', this._waveResizeHandler)
     // 笔记面板滚动位置记忆：滚动停止 200ms 后写入（节流，避免频繁写 localStorage）
     this._noteScrollHandler = () => {
       clearTimeout(this._noteScrollTimer)
@@ -754,7 +760,16 @@ export default {
     }
     document.addEventListener('keydown', this._noteAnnotKeyHandler)
   },
+  updated() {
+    // 红线波浪相位：同段红线被批注切成多个 span 时，各 ::after 的 repeat-x
+    // 都从自身 left:0 起画，边界处相位重置被看成割断。这里按整行把每个红线
+    // span 的起点像素偏移写入 --wave-shift，让波形连续。用 rAF 合并抖动。
+    if (this._waveRaf) cancelAnimationFrame(this._waveRaf)
+    this._waveRaf = requestAnimationFrame(() => this.alignRedWavePhase())
+  },
   beforeUnmount() {
+    if (this._waveRaf) cancelAnimationFrame(this._waveRaf)
+    if (this._waveResizeHandler) window.removeEventListener('resize', this._waveResizeHandler)
     window.removeEventListener('keydown', this._enterNavHandler)
     window.removeEventListener('keydown', this._escCloseHandler)
     if (this._backspaceHandler) {
@@ -784,6 +799,21 @@ export default {
     }
   },
   methods: {
+    // 红线波浪相位对齐：每个红线 span 的 ::after 的 repeat-x 都从自身左边缘起画，
+    // 同一红线段被批注切成多段时边界处波形断开。按行取各 span 相对 .english-text
+    // 的像素左偏移，写入 --wave-shift 让 background-position-x 回到整行统一相位。
+    alignRedWavePhase() {
+      const rows = this.$el && this.$el.querySelectorAll ? this.$el.querySelectorAll('.english-text') : []
+      rows.forEach((row) => {
+        const spans = row.querySelectorAll('.note-redline')
+        if (!spans.length) return
+        const base = row.getBoundingClientRect().left
+        spans.forEach((span) => {
+          const shift = Math.max(0, Math.round(span.getBoundingClientRect().left - base))
+          span.style.setProperty('--wave-shift', shift + 'px')
+        })
+      })
+    },
     // 把当前笔记的全部英文行同步给正文逐句朗读（定位交给 ArticleReader）。
     // 同时带上 noteIndex：空英文行会被过滤，数组下标不再等于笔记卡片下标；
     // ArticleReader 按正文落点重排句子后仍能用它通知笔记面板跳回原卡片。
@@ -2706,10 +2736,11 @@ export default {
 .vocab-list li.vocab-marked::before {
   color: #ff1f1f;
 }
-/* 普通卡片词汇项：悬停即显示霓虹（无需进入编辑态），前导点保持原样 */
+/* 普通卡片词汇项：悬停即显示霓虹（无需进入编辑态），前导点保持原样。
+   背景与光晕直接画在原本的 li 容器框上，不额外加 padding —— 否则悬停时
+   文字可用宽度变小、可能换行，切换霓虹项时列表会跳动。 */
 .vocab-list li.vocab-hover {
   border-radius: 999px;
-  padding-right: 10px;
   background: rgba(238, 190, 119, 0.14);
   box-shadow: 0 0 10px 2px rgba(238, 190, 119, 0.5), inset 0 0 6px rgba(238, 190, 119, 0.2);
   cursor: pointer;
@@ -3247,8 +3278,11 @@ export default {
   /* 波高 6px，中心距顶 3px：bottom -8px 使波纹中心落在文字下方 5px */
   bottom: -8px;
   height: 6px;
+  /* --wave-shift 为该 span 起点在整行中的像素偏移：同一红线段被批注切成多个 span 时，
+     各段波形按整行绝对位置对齐，边界处不再相位重置而被割断（见 updated 钩子）。 */
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6' viewBox='0 0 12 6'%3E%3Cpath d='M0 5 L1 4.7 L2 4 L3 3 L4 2 L5 1.3 L6 1 L7 1.3 L8 2 L9 3 L10 4 L11 4.7 L12 5' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-    repeat-x left center / 12px 6px;
+    repeat-x center / 12px 6px;
+  background-position-x: calc(-1 * var(--wave-shift, 0px));
   pointer-events: none;
 }
 </style>

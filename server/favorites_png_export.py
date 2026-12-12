@@ -397,9 +397,33 @@ def _layout_source_text(part: Dict[str, Any], opt: Dict[str, Any]) -> bytes:
             t = f'<font name="{bold_font}" color="#dc2626">{t}</font>'
         else:
             t = f'<font color="#333333">{t}</font>'
-        # 下划线用负 offset 下移到蓝底之外：与视频端「先画蓝底、红线画在蓝底下缘外」一致，
-        # 避免红线横穿浅蓝底把背景切成两段（默认 -0.125*L 会落在背景带内部）。
-        return f'<u offset="-0.6*L">{t}</u>' if seg["underline"] else t
+        return t
+
+    def render_segments(segs: list) -> str:
+        """连续 underline 段共用一个 <u>，避免叠加其它样式时红线下被切断。
+
+        _source_segments 按「underline / bold_red / favorite 三维度全同」合并，
+        所以「普通字下划线 + 红粗字下划线」会拆成两段。若各自包 <u>，reportlab
+        会按各自 textColor 画线（普通字灰、红粗字红），并在词间空格处断开。
+        这里把连续 underline 段收进同一个 <u> 并显式 color=红：
+        同一 <u> 内 reportlab 把区间连成一条、颜色不再继承各段字色。
+        """
+        out: list = []
+        j = 0
+        while j < len(segs):
+            if segs[j]["underline"]:
+                k = j + 1
+                while k < len(segs) and segs[k]["underline"]:
+                    k += 1
+                # 负 offset 把红线压到蓝底底边（-0.15*L）之外，为 0.6*L 的减半值；
+                # 默认 -0.125*L 会落在背景带内把蓝底横切。
+                inner = "".join(render_seg(s) for s in segs[j:k])
+                out.append(f'<u color="#dc2626" offset="-0.3*L">{inner}</u>')
+                j = k
+            else:
+                out.append(render_seg(segs[j]))
+                j += 1
+        return "".join(out)
 
     story: list = []
     if opt["show_title"]:
@@ -412,7 +436,7 @@ def _layout_source_text(part: Dict[str, Any], opt: Dict[str, Any]) -> bytes:
         # 纯英文段用默认按词断行（两端对齐生效）；含中文段用 CJK 副本避免溢出。
         style = cjk_body_style if has_cjk(para) else body_style
         story.append(Paragraph(
-            "".join(render_seg(s) for s in _source_segments(para, i, anns, reds, favs)),
+            render_segments(_source_segments(para, i, anns, reds, favs)),
             style))
     if not story:
         story.append(Paragraph(" ", body_style))
@@ -427,7 +451,17 @@ def _layout_source_text(part: Dict[str, Any], opt: Dict[str, Any]) -> bytes:
             font_size = xs.f.fontSize
             bg_h = font_size * 1.3
             y_bottom = xs.cur_y + font_size - bg_h + font_size * 0.15
+            # reportlab 的 backColors 按词（fragment）逐段给出，词间空格不包含在任何
+            # 矩形里（TA_JUSTIFY 还会拉宽空格），直接逐段画会在词间留下白色断缝。
+            # 按行把相邻同色矩形连成一条，用 1.5 倍字号作间隙上限：只吃词间空隙，
+            # 不跨越中间确实有其它文字的位置，避免误涂。
+            merged: list = []
             for x1, x2, c in xs.backColors:
+                if merged and merged[-1][2] == c and x1 - merged[-1][1] <= font_size * 1.5:
+                    merged[-1] = (merged[-1][0], x2, c)
+                else:
+                    merged.append((x1, x2, c))
+            for x1, x2, c in merged:
                 tx._canvas.setFillColor(c)
                 tx._canvas.rect(x1, y_bottom, x2 - x1, bg_h, stroke=0, fill=1)
             xs.backColors = []

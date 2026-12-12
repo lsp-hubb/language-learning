@@ -300,9 +300,11 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
   // ===== 工具栏 =====
   function onMouseUp(e, paragraphs) {
     // 笔记中的选中不要扩展到单词边界（笔记面板根为 .note-root，不含 .side-panel，需一并排除）；
-    // 正文侧统一走共享的 applyExpandedSelection（单词划半截 / 多词短语都补全到词边界）
-    if (!e.target.closest('.side-panel') && !e.target.closest('.note-root')) applyExpandedSelection()
-    if (!e.target.closest('.annotated')) onTextSelection(e.clientX, e.clientY)
+    // 正文侧统一走共享的 applyExpandedSelection（单词划半截 / 多词短语都补全到词边界）。
+    // 批注卡片 / 手动查词卡片内的选中是给用户复制或编辑用的，不扩展词边界、不触发划词查词。
+    const inFloatingCard = !!e.target.closest?.('.annot-card, .manual-word-card')
+    if (!inFloatingCard && !e.target.closest('.side-panel') && !e.target.closest('.note-root')) applyExpandedSelection()
+    if (!inFloatingCard && !e.target.closest('.annotated')) onTextSelection(e.clientX, e.clientY)
     clearTimeout(annotToolbarTimer)
     annotToolbarTimer = setTimeout(() => {
       const offsets = getSelectionOffsets(paragraphs)
