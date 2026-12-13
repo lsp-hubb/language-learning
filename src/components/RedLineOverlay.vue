@@ -189,7 +189,16 @@ function _initOverlay() {
   // 用 clientWidth（不含滚动条）而非 getBoundingClientRect().width（含滚动条），
   // 否则正文出现纵向滚动条后覆盖层比内容宽约 15px，触发横向滚动条
   overlayWidth.value = container.clientWidth
-  overlayHeight.value = container.scrollHeight
+  // 不能用 container.scrollHeight 当自身高度：本 SVG 绝对定位在容器内，
+  // scrollHeight 会把它自己算进去，每次重算都比真实内容高一截（padding-bottom），
+  // 反复重排后正文底部堆积出大片空白。改量流式内容的真实底边（相对容器 padding box，
+  // 与 SVG top:0 同基准），再加回 padding-bottom，与覆盖层自身无关。
+  let bottom = 0
+  for (const el of container.querySelectorAll('.reader-title-row, .reader-body')) {
+    bottom = Math.max(bottom, el.offsetTop + el.offsetHeight)
+  }
+  const padBottom = parseFloat(getComputedStyle(container).paddingBottom) || 0
+  overlayHeight.value = Math.max(container.clientHeight, Math.ceil(bottom + padBottom))
 }
 
 // 切换文章（含书签跳转）：用序号串行化，连续跳转 A→B→C 时只有 C 能重置状态并收尾。

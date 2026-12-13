@@ -3265,27 +3265,31 @@ export default {
 }
 /* 红线镜像：红底 + 直接复刻正文 SVG 的 cos 采样波（振幅 2 / 波长 12 / 圆头圆角）。
    不用 text-decoration：浏览器 wavy 两端生硬，且选中时会跟着 currentColor 变黑。 */
+/* 不用 text-decoration 画波浪（浏览器 wavy 两端生硬、选中时随 currentColor 变黑）。
+   注意不能写 text-decoration: none —— 本规则定义在 .annotated.underline 之后，
+   会盖掉叠加时的下划线；这里不声明，让 underline 批注照常显示。 */
 .annotated.note-redline {
   position: relative;
   background: rgba(224, 108, 117, 0.15);
-  text-decoration: none;
 }
 .annotated.note-redline::after {
   content: '';
   position: absolute;
   left: 0;
   right: 0;
-  /* 波高 6px，中心距顶 3px：bottom -8px 使波纹中心落在文字下方 5px */
-  bottom: -8px;
-  height: 6px;
+  /* 框高 8px、bottom -9px：框底落在文字下方 1px，波纹中心（viewBox y=4）距框底 4px，
+     合计仍在文字下方 5px，与正文 LINE_GAP 一致。viewBox 比旧版高 2px，给 stroke-width=2
+     的上下边缘留余量，波谷不再被框底裁成断续点划线。 */
+  bottom: -9px;
+  height: 8px;
   /* --wave-shift 为该 span 起点在整行中的像素偏移：同一红线段被批注切成多个 span 时，
      各段波形按整行绝对位置对齐，边界处不再相位重置而被割断（见 updated 钩子）。
      波形逐像素复刻正文 RedLineOverlay 的 cos 采样（振幅 2 / 波长 12）：x=0 时
-     cos(0)=1 取 y=5（下方），先向上到 x=6 的 y=1，起点方向与正文一致。
+     cos(0)=1 取 y=6（下方），先向上到 x=6 的 y=2，起点方向与正文一致。
      路径向两侧各多画一个周期（-12..24），viewBox 0..12 内无可见端点，repeat-x
      的 12px 接缝处不再有 round linecap 叠出的小圆点毛刺。 */
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6' viewBox='0 0 12 6'%3E%3Cpath d='M-12 5 L-11 4.7 L-10 4 L-9 3 L-8 2 L-7 1.3 L-6 1 L-5 1.3 L-4 2 L-3 3 L-2 4 L-1 4.7 L0 5 L1 4.7 L2 4 L3 3 L4 2 L5 1.3 L6 1 L7 1.3 L8 2 L9 3 L10 4 L11 4.7 L12 5 L13 4.7 L14 4 L15 3 L16 2 L17 1.3 L18 1 L19 1.3 L20 2 L21 3 L22 4 L23 4.7 L24 5' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-    repeat-x center / 12px 6px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    repeat-x center / 12px 8px;
   background-position-x: calc(-1 * var(--wave-shift, 0px));
   pointer-events: none;
 }
