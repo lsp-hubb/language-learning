@@ -179,19 +179,19 @@ curl -X POST http://localhost:3000/api/init
 | `http://localhost:5173`   | 本机访问                               |
 | `http://192.168.x.x:5173` | 局域网（同一 WiFi/路由器）其他设备访问 |
 
-> 本项目为纯本地部署，**无公网地址**。PDF 服务显式监听 `127.0.0.1`，MySQL 仅本机，Vite 前端监听 `0.0.0.0`；Express 后端 `app.listen(PORT)` 未指定 host，Node 默认监听所有网卡，但前端统一经 Vite 代理 `/api` 使用，无需向局域网直接暴露。
+> 默认开发态是纯本地/局域网访问（Vite 5173）；已额外提供**公网部署方案**：nginx 监听 80/443，同源反代前端 `dist/`、Express 3000、PDF 5057，自定义表单登录 + 签名 Cookie + TLS。公网下 Express/PDF 只监听 `127.0.0.1`，不直接暴露。详见 [markdown/PUBLIC_DEPLOYMENT.md](./markdown/PUBLIC_DEPLOYMENT.md)。
 
 **服务端口一览**
 
 | 端口 | 服务         | 绑定地址    | 说明                              |
 | ---- | ------------ | ----------- | --------------------------------- |
 | 3306 | MySQL80      | `127.0.0.1` | 数据库，仅本机                    |
-| 3000 | Express 后端 | 未指定 host（`0.0.0.0`/`::`） | 经 Vite 代理（`/api` → 3000）转发 |
-| 5173 | Vite 前端    | `0.0.0.0`   | 本机及局域网可访问                |
-| 5057 | PDF 导出服务 | `127.0.0.1` | FastAPI，仅本机，前端直连不经代理 |
+| 3000 | Express 后端 | `127.0.0.1` | 经 Vite 代理（`/api` → 3000）或 nginx 反代转发 |
+| 5173 | Vite 前端    | `0.0.0.0`   | 仅开发态；本机及局域网可访问      |
+| 5057 | PDF 导出服务 | `127.0.0.1` | FastAPI，仅本机，前端走同源 `/pdf-api` |
+| 80/443 | nginx       | `0.0.0.0`   | 公网入口（表单登录 + 签名 Cookie + TLS），见部署文档 |
 
-> PDF 导出服务只监听本机，局域网设备**无法**使用该功能。
-> 未启动 5057 时，工具栏 PDF 按钮显示红灯并提示，其余功能不受影响。
+> PDF 导出服务只监听本机；本机/公网用户都经同源 `/pdf-api` 前缀访问（Vite 或 nginx 反代），不会直连 `127.0.0.1:5057`。未启动 5057 时，工具栏 PDF 按钮显示红灯并提示，其余功能不受影响。
 
 #### 谁能访问（局域网范围说明）
 
@@ -463,3 +463,4 @@ Language-learning/
 | [python-env.md](./docs/python-env.md)               | Python 虚拟环境说明                                  |
 | [recycle-bin.md](./docs/recycle-bin.md)             | 回收站功能说明                                       |
 | [migrate-to-new-pc.md](./docs/migrate-to-new-pc.md) | 换电脑部署指南（整包复制：重装依赖 / 导入数据库 / 启动验证） |
+| [DEPLOY_HANDOFF.md](./markdown/DEPLOY_HANDOFF.md) | 公网部署改动交接与另一台电脑拉取后的部署步骤（含未入库文件补全、路径替换、验证清单） |

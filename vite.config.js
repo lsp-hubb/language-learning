@@ -205,6 +205,13 @@ export default defineConfig({
         target: 'http://localhost:3000',
         changeOrigin: true,
       },
+      // PDF / 图片导出：前端用同源 /pdf-api，避免硬编码 127.0.0.1:5057
+      // （公网/LAN 下浏览器不能把请求打回用户本机）。二进制流走代理无问题。
+      '/pdf-api': {
+        target: 'http://127.0.0.1:5057',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/pdf-api/, ''),
+      },
     },
   },
 })

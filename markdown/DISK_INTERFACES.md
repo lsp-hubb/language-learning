@@ -26,7 +26,7 @@
 | 配置          | `.env`                    | 项目根，需自行新建，已 gitignore                                            |
 | 浏览器下载    | 仅文件夹包                | `Blob` + `URL.createObjectURL` + `<a download>.click()`（PDF / 图片 / 视频 / 字幕均已改后端落盘） |
 | 本地状态      | `localStorage`            | 16 个键，见 §6.5                                                            |
-| 端口          | 3306 / 3000 / 5173 / 5057 | 启停脚本用 `netstat -ano` + `taskkill` 管理                                 |
+| 端口          | 3306 / 3000 / 5173 / 5057；公网 80/443（nginx） | 启停脚本用 `netstat -ano` + `taskkill` 管理；公网入口见 `markdown/PUBLIC_DEPLOYMENT.md` |
 
 ---
 
@@ -35,14 +35,16 @@
 | 端口 | 服务         | 实现                                      | 绑定地址                                   | 由谁拉起                              | 磁盘关联                              |
 | ---- | ------------ | ----------------------------------------- | ------------------------------------------ | ------------------------------------- | ------------------------------------- |
 | 3306 | MySQL 8.0    | `mysqld.exe` + 服务                       | 本机                                       | `start-all.py` / `net start MySQL80`  | `datadir=<项目根>\mysql-data`         |
-| 3000 | Express 后端 | `node server/index.js`                    | 所有网卡（`app.listen(PORT)` 未指定 host） | `start-all.py` / `restart-backend.py` | 加载 `.env`；写 TTS 磁盘缓存、日志    |
-| 5173 | Vite 前端    | `node node_modules/vite/bin/vite.js`      | `0.0.0.0`（LAN 可达）                      | `start-all.py`                        | 探测编辑器 EXE / pythonw；打印 LAN IP |
-| 5057 | PDF / 集中视图图片服务 | `<venv>\python.exe server/pdf_service.py` | `127.0.0.1`（仅本机）              | `start-all.py` / `restart-pdf.py`     | 排版全内存，最终产物按 `save` 写盘      |
+| 3000 | Express 后端 | `node server/index.js`                    | `127.0.0.1`（`app.listen(PORT,'127.0.0.1')`） | `start-all.py` / `restart-backend.py` / `deploy/start-public.py` | 加载 `.env`；写 TTS 磁盘缓存、日志 |
+| 5173 | Vite 前端    | `node node_modules/vite/bin/vite.js`      | `0.0.0.0`（仅开发态，LAN 可达）            | `start-all.py`                        | 探测编辑器 EXE / pythonw；打印 LAN IP |
+| 80/443 | nginx 公网入口 | `C:\nginx\nginx.exe`                    | `0.0.0.0`                                  | `deploy/start-public.py`（手动启停，不设开机自启）/ `deploy/stop-public.py` | TLS 证书 / 表单登录 Cookie（`auth_request`）/ dist 静态托管 |
+| 5057 | PDF / 集中视图图片服务 | `<venv>\python.exe server/pdf_service.py` | `127.0.0.1`（仅本机）              | `start-all.py` / `restart-pdf.py` / `deploy/start-public.py` | 排版全内存，最终产物按 `save` 写盘 |
 
 - 端口常量：`scripts/start-all.py:39-42`（`BACKEND_PORT=3000 / FRONTEND_PORT=5173 / MYSQL_PORT=3306 / PDF_PORT=5057`）。
 - 端口占用判定统一为：`netstat -ano` 中匹配 `:<port> ` + `LISTENING`，取行末 PID。证据：`scripts/start-all.py:101-103`、`scripts/stop-all.py:69-81`、`scripts/restart-backend.py:83-99`、`scripts/restart-pdf.py:92-108`。
-- 后端监听：`server/index.js:38` `const PORT = process.env.SERVER_PORT || 3000`；`:1444` `app.listen(PORT)`。
-- 前端代理：`vite.config.js:203-208` `/api → http://localhost:3000`（`changeOrigin:true`）。
+- 后端监听：`server/index.js:38` `const PORT = process.env.SERVER_PORT || 3000`；`app.listen(PORT, '127.0.0.1', ...)`（仅回环，公网经 nginx 反代）；`app.set('trust proxy', 1)` 取真实 IP。
+- 前端代理：`vite.config.js` `/api → http://localhost:3000`、`/pdf-api → http://127.0.0.1:5057`（均 `changeOrigin:true`，后者 rewrite 去前缀）。
+- nginx 入口：程序 `C:\nginx\nginx.exe`，配置副本 `<项目根>\deploy\nginx\nginx.conf`，公共规则 `<项目根>\deploy\nginx\locations.conf`；证书、登录凭据、dist 路径见 `markdown/PUBLIC_DEPLOYMENT.md` §2。鉴权已由 Basic Auth 改为 `auth_request` + `.env` 中的 `AUTH_*`。
 - 5057 绑定：`server/pdf_service.py:105` `PORT = 5057`；`:460` `uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")`。
 - 局域网地址：由 Vite 启动横幅输出（如 `Network: http://192.168.1.23:5173`）；`README.md:218` 给出 `ipconfig | findstr /i "IPv4"` 手动查法。防火墙放行：`README.md:221-227` 的 `netsh advfirewall firewall add rule name="Vite5173" ... localport=5173`。
 
@@ -504,6 +506,8 @@
 | 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1200`                                                             |
 | 无外网时哪些功能失效               | `NET-01`~`NET-05`                       | 有道 / edge-tts / AI 站点 URL（通常不动，只需放通网络）                                                        |
 | 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-10`               | 需架构改造，见 §11 可行性评估                                                                                  |
+| 启停公网部署（nginx/隧道）          | `PROC-09` `PROC-10` `PROC-02`           | `deploy/start-public.py` / `deploy/stop-public.py`（手动启停，不设开机自启）                                    |
+| 设置公网登录凭据 / 登录页           | `ENV-11`~`ENV-15` `FILE-10` `PROC-11`   | `deploy/set-auth-password.py` → `.env`；`public/login.html` → `dist/login.html`；后端 `/api/auth/*`              |
 
 ### 12.2 路径 / 解释器类（PATH）
 
@@ -797,6 +801,61 @@
 | 移植动作 | 无需改                                                |
 | 失败症状 | 无                                                    |
 
+#### `ENV-11` 登录用户名 `AUTH_USER`
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `server/auth.js:10,71,129,135`；`deploy/set-auth-password.py:20,49` |
+| 作用     | 表单登录的用户名，登录页输入与 Cookie 校验都用它比对 |
+| 当前值   | `llreader`（`.env`，已 gitignore） |
+| 覆盖方式 | ✅ `.env`；运行 `python deploy\set-auth-password.py <用户名> <密码>` 更新 |
+| 移植动作 | 新机运行设置脚本重新生成；不要写进前端代码 |
+| 失败症状 | 用户名不匹配 → 登录 401；改后旧 Cookie 失效（需重新登录） |
+
+#### `ENV-12` 登录密码盐 `AUTH_PW_SALT`
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `server/auth.js:11,28`；`deploy/set-auth-password.py:20,60` |
+| 作用     | PBKDF2 密码哈希的随机盐（16 字节 → 32 位 hex） |
+| 当前值   | `.env` 中 32 位 hex（已 gitignore） |
+| 覆盖方式 | ✅ 设置脚本自动生成；不要手工填 |
+| 移植动作 | 新机重新生成；与 `AUTH_PW_HASH` 必须成对 |
+| 失败症状 | 盐/哈希不匹配 → 正确密码也 401；缺盐 → 登录返回 503 |
+
+#### `ENV-13` 登录密码哈希 `AUTH_PW_HASH`
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `server/auth.js:12,29-32`；`deploy/set-auth-password.py:20,61-62` |
+| 作用     | PBKDF2-HMAC-SHA256（120000 次、32 字节）的密码哈希，比较用 `timingSafeEqual` |
+| 当前值   | `.env` 中 64 位 hex（已 gitignore） |
+| 覆盖方式 | ✅ 设置脚本自动生成；不保存明文 |
+| 移植动作 | 新机重新运行设置脚本；明文密码只在命令行/登录请求体出现 |
+| 失败症状 | 哈希错误/长度不是 32 字节 → 登录 401；缺值 → 503 |
+
+#### `ENV-14` Cookie 签名密钥 `AUTH_SESSION_SECRET`
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `server/auth.js:13,36,61`；`deploy/set-auth-password.py:20,55-58,68` |
+| 作用     | 对 `ll_session` Cookie 载荷做 HMAC-SHA256 签名，防止伪造 |
+| 当前值   | `.env` 中 64 位 hex（已 gitignore，首次生成后保留） |
+| 覆盖方式 | ✅ 设置脚本生成；已存在则不覆盖 |
+| 移植动作 | 新机首次生成；跨机复制 `.env` 可保持旧 Cookie 有效（不推荐） |
+| 失败症状 | 缺失 → 登录 503 / 所有 Cookie 无效；变更 → 所有旧会话立即失效 |
+
+#### `ENV-15` Cookie Secure 开关 `AUTH_COOKIE_SECURE`
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `server/auth.js:14,109` |
+| 作用     | 控制 `ll_session` 是否带 `Secure` 标志 |
+| 当前值   | 未设，默认 `1`（HTTPS 部署；公网/Quick Tunnel 保持默认） |
+| 覆盖方式 | ✅ `.env` 设 `AUTH_COOKIE_SECURE=0` 仅用于本机 HTTP 调试 |
+| 移植动作 | 新机 HTTPS 部署无需改 |
+| 失败症状 | HTTP 调试时设 1 → 浏览器不回传 Cookie，登录后又跳回登录页 |
+
 ### 12.5 文件 / 目录类（FILE）
 
 #### `FILE-01` MySQL 数据目录 `mysql-data/`
@@ -898,6 +957,17 @@
 | 移植动作 | 新机若无 D 盘或想换目录，改常量；确认启动 PDF 服务的账号对该目录有写权限；前端目录文案（`NotePanel.vue:13,252`、`PdfExportButton.vue:171-172`、`VideoDemoPage.vue:106,190`）同步改 |
 | 失败症状 | 导出报「落盘失败 / 保存文件失败」（权限 / 路径不存在 / 盘符不对）；图片目录混入旧页 → 检查 `NN_` 前缀清理逻辑；文件名缺字符 → 检查 `_safe_export_name()` 非法字符集合 |
 
+#### `FILE-10` 自定义登录页 `public/login.html`
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `public/login.html:7,99,130`；构建产物 `dist/login.html` |
+| 作用     | 公网表单登录页：用户名/密码输入框（可直接粘贴）、错误提示、登录后回跳 `?next=` 指定路径 |
+| 当前值   | 中文界面；提交到同源 `POST /api/auth/login`；不内置任何明文密码 |
+| 覆盖方式 | ✅ 直接改 HTML/CSS/JS；`npm run build` 后生效 |
+| 移植动作 | 新机 `npm ci && npm run build` 生成 `dist/login.html`；nginx `locations.conf` 的 `location = /login.html` 必须匿名放行 |
+| 失败症状 | 登录页 404 → 没构建或 root 指错；登录后不跳转 → 检查 `safeNext()` 与 `/api/auth/login` 响应；页面出现密码 → 说明有人违规写了明文，立即删除 |
+
 ### 12.6 进程 / 命令类（PROC）
 
 #### `PROC-01` `start-all.py` 启动顺序
@@ -987,6 +1057,39 @@
 | 覆盖方式 | ❌ 自动探测 + 兜底                                                         |
 | 移植动作 | 新机服务名不同且探测受限时走 `mysqld` 直接拉起分支                         |
 | 失败症状 | 服务名错 → `net start` 失败；但会回退直接拉起 mysqld                       |
+
+#### `PROC-09` `start-public.py` 公网部署启动
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `deploy/start-public.py:30-31`（`NGINX_DIR` / `CLOUDFLARED` 常量）、`:223` `start_mysql()`、`:255` `start_nginx()`、`:297` `start_tunnel()`、`:326-328` `main()` / `--no-tunnel` |
+| 作用     | 按 MySQL(3306)→后端(3000)→PDF(5057)→nginx(80/443/8080)→Quick Tunnel（默认，可 `--no-tunnel` 跳过）顺序幂等拉起；轮询端口与 `/api/health`、PDF `/health`、8080 `/healthz`，打印公网地址；手动执行，不设开机自启 |
+| 当前值   | `NGINX_DIR=C:\nginx`、`CLOUDFLARED=C:\cloudflared\cloudflared.exe`（均支持 `LL_NGINX_DIR` / `LL_CLOUDFLARED` 环境变量覆盖）；Tunnel 脚本 `deploy/run-quick-tunnel.py`；日志 `logs/backend.log`、`logs/pdf_service.log`、`logs/quick-tunnel.log`、`logs/quick-tunnel-url.txt` |
+| 覆盖方式 | ✅ 环境变量 `LL_NGINX_DIR`、`LL_CLOUDFLARED`；`--no-tunnel` 只要 443 直出 |
+| 移植动作 | 新机确认 `C:\nginx\nginx.exe` 与 `C:\cloudflared\cloudflared.exe` 路径或改代码/设环境变量；venv 放项目父目录；`deploy/nginx/nginx.conf` 内项目路径按 §13 替换 |
+| 失败症状 | nginx 未找到 → 跳过且 80/443 检查失败；PDF venv 缺依赖 → 5057 起不来；隧道 30s 无新地址 → 看 `logs/quick-tunnel.log`；旧入口 `deploy/start-production.py` 等价于本脚本 `--no-tunnel` |
+
+#### `PROC-10` `stop-public.py` 公网部署停止
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `deploy/stop-public.py:26,31`（`NGINX_DIR` / `NGINX_PORTS`）、`:121` `stop_tunnel()`、`:142` `stop_nginx()`、`:169` `stop_mysql()`、`:194-198` `main()` / `--entry-only` / `--keep-db` |
+| 作用     | 依次停隧道守护（命令行含 `run-quick-tunnel.py` 的 python/pythonw）与 `cloudflared.exe` → nginx（`nginx -s stop`，兜底按 80/443/8080 端口 taskkill）→ 后端 3000 → PDF 5057 → MySQL；**不管理 Vite 5173** |
+| 当前值   | 默认停止全部公网服务；相似 `stop-all.py` 的端口定位方式（`netstat -ano` + `taskkill /PID`），MySQL 同 `net stop` / 非管理员强杀 3306 |
+| 覆盖方式 | ✅ `--entry-only` 仅停隧道+nginx；`--keep-db` 保留 MySQL；环境变量 `LL_NGINX_DIR` |
+| 移植动作 | 新机改 `NGINX_DIR` 或用 `LL_NGINX_DIR`；非管理员停 MySQL 会失败（与服务账号/权限有关，同 `PROC-02`） |
+| 失败症状 | 运行中的 `scripts/stop-all.py` 仍会停 3000/5057/MySQL 导致公网 502；`Stop-Process`/`taskkill` 需有权限；端口 8080 被其他程序占用时会误判为 nginx |
+
+#### `PROC-11` `set-auth-password.py` 设置登录凭据
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `deploy/set-auth-password.py:17-20`（常量/键名）、`:46-72`（`main()` 生成盐/哈希/密钥并写 `.env`） |
+| 作用     | 为表单登录设置用户名/密码：PBKDF2-HMAC-SHA256（120000 次）生成 `AUTH_PW_SALT` / `AUTH_PW_HASH`，首次生成 `AUTH_SESSION_SECRET`；明文密码不写文件 |
+| 当前值   | `python deploy\set-auth-password.py llreader <密码>`；已在本机生成 `.env` 中的 `AUTH_*` |
+| 覆盖方式 | ✅ CLI 参数；交互式运行时密码用 `getpass` 不回显 |
+| 移植动作 | 新机必须重新运行；改密码后重启后端（`stop-public.py --entry-only` + `start-public.py`）才生效 |
+| 失败症状 | 登录接口 503 → `AUTH_*` 缺失；改密码后没重启 → 旧哈希仍生效；盐/哈希被手改坏 → 正确密码也 401 |
 
 ### 12.7 EXE / 编辑器类（EXE）
 
@@ -1236,5 +1339,6 @@
 - [ ] **10. 首次启动验证**：`python scripts/start-all.py`（或双击 bat）→ 确认 4 个端口 UP + `/api/health` 200 → 浏览器自动打开（`PROC-01/07`）。
 - [ ] **11. 功能冒烟**：登录首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
 - [ ] **12. Win11/Server2022 特别检查**：`wmic` 是否可用；不可用则改写 `restart-pdf.py` 的 `parent_of()`（`PROC-04/06`）。
+- [ ] **13.（公网部署，可选）**：按 `markdown/DEPLOY_HANDOFF.md` §4 完成 nginx/证书/`llapp` 授权，运行 `python deploy\set-auth-password.py`（`PROC-11`）生成 `.env` 的 `AUTH_*`（`ENV-11`~`ENV-15`），确认 `dist/login.html`（`FILE-10`）已构建；改 `deploy/start-public.py`（`PROC-09`）/`stop-public.py`（`PROC-10`）的 `NGINX_DIR`/cloudflared 路径，用 `python deploy\start-public.py`（或 `--no-tunnel`）启动、`python deploy\stop-public.py` 停止；**不设开机自启**。
 
 > 完成 1–11 后项目即可正常运行；第 12 步只影响「重启 PDF 服务」这一运维操作。若希望「以后只改一个文件就能移植」，需按 §11.3 做架构改造（当前做不到零重建）。
