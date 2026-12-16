@@ -398,7 +398,7 @@
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
 | 有道联想词 | `server/index.js:753` `https://dict.youdao.com/suggest?...`（5s 超时）                                                         | 502 + 「联想词服务暂时不可用」         |
 | 有道查词   | `server/index.js:800,841` `https://dict.youdao.com/result?...`；`fetchYoudaoHtml()` `:697-741` 8s 超时 + 3 次重试 + 伪装 Chrome UA | 等满 8s 重试 3 次才报错，明显卡顿      |
-| 单词发音   | `server/index.js:976` `https://dict.youdao.com/dictvoice?...`；`:996` `warmupTts()` 后台预热失败**完全静默**                   | 无声，且无提示                         |
+| 单词发音   | `src/utils/wordTts.js:5-14` 浏览器 `Audio` 直连 `https://dict.youdao.com/dictvoice?audio=...&type=1|2`；旧兼容端点在 `server/index.js:985,1005` | 无声；浏览器自动播放可能被拦截，且无提示 |
 | 逐段朗读   | `server/tts_synth.py:20,38-40,65-70` edge-tts 走微软在线 WebSocket（端点在库内固定）+ 3 次重试/20s 超时                        | 每段带 `error`，前端报「TTS 进程退出」 |
 | 侧边栏 AI  | `src/App.vue:126-127` 元宝/豆包两个 `https://...`                                                                            | iframe 空白（无外部打开入口）          |
 | 非网络项   | `src/components/RedLineOverlay.vue:852` SVG 覆盖层 `xmlns` 里的 `http://www.w3.org/2000/svg` 只是命名空间，不请求网络（已无 data URI 光标） | 无需处理                       |
@@ -504,7 +504,7 @@
 | 装依赖 / 补 pip 包                 | `DEP-01` `DEP-02` `DEP-03` `DEP-04`     | 新机 `python -m venv` + `pip install`、`npm install`、`npx playwright install`                                 |
 | 解决 PDF 中文方框 / PNG 音标方框  | `PATH-12` `FILE-06`                     | `pdf_export.py:56`/`notes_pdf_export.py:96` 字体 + 阅读器；`favorites_png_export.py:68-83` Arial/DejaVuSans   |
 | 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1200`                                                             |
-| 无外网时哪些功能失效               | `NET-01`~`NET-05`                       | 有道 / edge-tts / AI 站点 URL（通常不动，只需放通网络）                                                        |
+| 无外网时哪些功能失效               | `NET-01`~`NET-05`                       | 有道查词 / 联想词仍走服务端，单词发音浏览器直连 dictvoice；edge-tts / AI 站点 URL 通常不动，只需放通网络       |
 | 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-10`               | 需架构改造，见 §11 可行性评估                                                                                  |
 | 启停公网部署（nginx/隧道）          | `PROC-09` `PROC-10` `PROC-02`           | `deploy/start-public.py` / `deploy/stop-public.py`（手动启停，不设开机自启）                                    |
 | 设置公网登录凭据 / 登录页           | `ENV-11`~`ENV-15` `FILE-10` `PROC-11`   | `deploy/set-auth-password.py` → `.env`；`public/login.html` → `dist/login.html`；后端 `/api/auth/*`              |
@@ -1176,7 +1176,7 @@
 
 | 字段     | 内容                                                                                                                                            |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | `src/composables/useWordTts.js:5,8,14,16`（模块级 `autoPronounce` 与读写）、`src/components/ArticleReader.vue:1480-1490`（左侧工具条喇叭按钮）      |
+| 位置     | `src/composables/useWordTts.js:6-18`（模块级 `autoPronounce` 与读写）、`src/components/ArticleReader.vue:1480-1490`（左侧工具条喇叭按钮）      |
 | 作用     | 自动查词与手动查词共用 `autoPlayAudio()` 入口，一个开关统一控制查词结果是否自动发音；不影响手动点音标播放                                       |
 | 当前值   | `localStorage.wordAutoPronounce`，缺省 `false`（首次无键按关闭处理，之后恢复上次状态）                                                         |
 | 覆盖方式 | 无（仅左侧工具条按钮；浏览器本地）                                                                                                              |
@@ -1257,14 +1257,14 @@
 
 #### `NET-03` 有道发音
 
-| 字段     | 内容                                         |
-| -------- | -------------------------------------------- |
-| 位置     | `server/index.js:976,996`                    |
-| 作用     | 单词英 / 美发音代理                          |
-| 当前值   | `https://dict.youdao.com/dictvoice?...`      |
-| 覆盖方式 | ❌ 硬编码                                    |
-| 移植动作 | 放通网络                                     |
-| 失败症状 | 发音无声；后台预热失败**完全静默**（无提示） |
+| 字段     | 内容                                                                                 |
+| -------- | ------------------------------------------------------------------------------------ |
+| 位置     | `src/utils/wordTts.js:5-14`；旧兼容端点 `server/index.js:985,1005`                   |
+| 作用     | 当前前端单词英 / 美发音浏览器直连播放；旧端点仅为旧客户端兼容                        |
+| 当前值   | `https://dict.youdao.com/dictvoice?audio=...&type=1|2`                               |
+| 覆盖方式 | ❌ 硬编码                                                                            |
+| 移植动作 | 放通浏览器到该域名的 443；公网部署需允许浏览器直连外部 HTTPS                         |
+| 失败症状 | 发音无声；自动播放可能被浏览器策略拦截；`play().catch()` 静默失败（无提示）          |
 
 #### `NET-04` Edge TTS
 
@@ -1335,7 +1335,7 @@
 - [ ] **6. 修双击 bat 硬编码**：`start-all.bat`/`stop-all.bat` 的 `PROJECT_DIR`、`VENV_PY` 改新路径或改相对推导（`PATH-08/09`）。
 - [ ] **7. 核对端口未被占用**：3306 / 3000 / 5173 / 5057（`PORT-01`~`04`）；冲突时按 §12.3 同步改所有位置（PDF 端口还要重新构建前端）。
 - [ ] **8. 核对编辑器路径**（可选）：换编辑器时改 `vite.config.js` 候选与 `focus_editor.py:207`；需要置前则装 pywin32 并设 `VITE_FOCUS_EDITOR=1`（`EXE-01/03`、`ENV-05`、`DEP-03`）。
-- [ ] **9. 网络可达性**：放通有道 443、edge-tts WebSocket、AI 站点、Git SSH 22（`NET-01`~`05`）。
+- [ ] **9. 网络可达性**：放通有道查词 / 联想词的 443（服务端）、有道 dictvoice 的 443（浏览器直连单词发音）、edge-tts WebSocket、AI 站点、Git SSH 22（`NET-01`~`05`）。
 - [ ] **10. 首次启动验证**：`python scripts/start-all.py`（或双击 bat）→ 确认 4 个端口 UP + `/api/health` 200 → 浏览器自动打开（`PROC-01/07`）。
 - [ ] **11. 功能冒烟**：登录首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
 - [ ] **12. Win11/Server2022 特别检查**：`wmic` 是否可用；不可用则改写 `restart-pdf.py` 的 `parent_of()`（`PROC-04/06`）。

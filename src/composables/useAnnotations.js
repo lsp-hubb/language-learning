@@ -7,6 +7,7 @@ import {
 } from '@/api'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
 import { applyExpandedSelection, trimAnnotationEdges } from '@/utils/selectionText'
+import { createWordAudio, disposeWordAudios, playWordAudio } from '@/utils/wordTts'
 
 export function useAnnotations(route, wordResult, closeWordCard, onTextSelection) {
   const annotations = ref([])
@@ -53,39 +54,24 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
   }
 
   // ===== 批注悬停发音 =====
+  // 浏览器 audio 直连有道 dictvoice，不经过 /api/tts；缓存交给浏览器 HTTP 缓存。
   const annotAudioCache = {}
   let annotLastWord = ''
-  // 悬停切换单词时，旧请求回包不得写入新词的缓存（否则覆盖 URL 且不 revoke）
+  // 悬停切换单词时，代次守卫避免旧词音频被误播。
   let annotPreloadToken = 0
 
-  function ttsUrl(word, accent) {
-    return `/api/tts?word=${encodeURIComponent(word)}&accent=${accent}`
-  }
-
-  async function preloadAnnotAudio(word) {
-    if (!word || word === annotLastWord) return
-    for (const key of Object.keys(annotAudioCache)) {
-      URL.revokeObjectURL(annotAudioCache[key])
-      delete annotAudioCache[key]
-    }
+  function preloadAnnotAudio(word) {
+    if (!word || word === annotLastWord) return annotPreloadToken
+    disposeWordAudios(annotAudioCache)
     const token = ++annotPreloadToken
     annotLastWord = word
-    await Promise.all(
-      ['uk', 'us'].map(async (accent) => {
-        try {
-          const resp = await fetch(ttsUrl(word, accent))
-          if (!resp.ok || token !== annotPreloadToken || word !== annotLastWord) return
-          const blob = await resp.blob()
-          if (token !== annotPreloadToken || word !== annotLastWord) return
-          annotAudioCache[accent] = URL.createObjectURL(blob)
-        } catch {}
-      }),
-    )
+    annotAudioCache.uk = createWordAudio(word, 'uk')
+    annotAudioCache.us = createWordAudio(word, 'us')
+    return token
   }
 
   function playAnnotAudio(accent) {
-    const url = annotAudioCache[accent]
-    if (url) new Audio(url).play().catch(() => {})
+    playWordAudio(annotAudioCache[accent])
   }
 
   // ===== 数据加载 =====
@@ -356,9 +342,8 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
       })
       // 悬停批注文本时自动发音（仅单个单词）
       if (isSingleWord) {
-        preloadAnnotAudio(word).then(() => {
-          if (word === annotLastWord) playAnnotAudio('uk')
-        })
+        preloadAnnotAudio(word)
+        if (word === annotLastWord) playAnnotAudio('uk')
       }
     }, 200)
   }
@@ -504,10 +489,7 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
     clearTimeout(recentTimer)
     annotPreloadToken++
     annotLastWord = ''
-    for (const key of Object.keys(annotAudioCache)) {
-      URL.revokeObjectURL(annotAudioCache[key])
-      delete annotAudioCache[key]
-    }
+    disposeWordAudios(annotAudioCache)
   }
 
   return {

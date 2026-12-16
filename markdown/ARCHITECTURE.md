@@ -139,7 +139,7 @@ Language-learning/
 │   │   └── fileExplorer.js             # Pinia 状态管理
 │   ├── composables/                    # 可组合函数
 │   │   ├── useWordLookup.js            # 单词查询 + 文本选择
-│   │   ├── useWordTts.js               # 查词英/美式发音（有道 /api/tts + Blob 缓存）
+│   │   ├── useWordTts.js               # 查词英/美式发音（浏览器 audio 直连有道 dictvoice）
 │   │   ├── useReadAloud.js             # 逐段朗读（三音色 currentVoice / Edge TTS /api/tts/read + /batch 并发预取 + 音频 blob 缓存 + 进度驱动高亮）
 │   │   ├── useVideoDemo.js             # 全文朗读视频样片原型（复用 TTS 词轴 → Web Audio 拼音轨 → Canvas 双层高亮 + 收藏句粗体 → Mediabunny 编码 MP4 + 独立 WebVTT 中文字幕轨）
 │   │   ├── useAnnotations.js           # 批注 CRUD + 工具栏/卡片 UI
@@ -432,7 +432,7 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 | ---- | --------------------------- | -------------------------------------------------------------- |
 | GET  | `/lookup?word=hello`        | 查询单词释义（有道词典）                                       |
 | GET  | `/suggest?q=word`           | 有道联想词建议                                                 |
-| GET  | `/tts?word=hello&accent=uk` | TTS 发音代理（代理有道 dictvoice，服务端 MP3 缓存，避免 CORS） |
+| GET  | `/tts?word=hello&accent=uk` | 旧客户端兼容端点（仍代理有道 dictvoice 并缓存；当前前端单词发音已浏览器直连） |
 
 ### Python 脚本（已移除）
 
@@ -453,14 +453,12 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 }
 ```
 
-**TTS 发音代理特性**：
+**单词发音直连 / 旧 TTS 兼容端点**：
 
-- 代理有道 dictvoice 接口，返回 MP3 音频，避免浏览器 CORS
-- 服务端内存缓存（最大 500 条「单词+口音」，MP3 Buffer，**无 TTL**；命中不调整顺序，实为**插入顺序 FIFO** 而非 LRU）
-- 请求去重（`pendingTts`）：同一单词+口音并发请求复用同一个 Promise，响应头 `X-Cache: HIT / DEDUP / MISS`
-- `accent=uk` → 有道 `type=1`，其余值 → `type=2`；单词限 50 字符且只含 `[a-zA-Z\s'-]`
-- Keep-Alive Agent（`ttsAgent`）：复用 TCP 连接到有道，`maxSockets: 2`
-- `warmupTts()`：发起查词请求时即与释义查询并行预热 TTS 缓存（不等待查词成功），不阻塞释义返回
+- 当前前端：划词卡片与批注悬停发音由 `src/utils/wordTts.js` 构造 `https://dict.youdao.com/dictvoice?audio=...&type=...`，用 HTMLAudioElement 直接播放；`accent=uk` → `type=1`，其余 → `type=2`
+- 当前前端缓存：浏览器 HTTP 缓存 + 组件内 `Audio` 对象缓存；卸载时暂停并移除 `src`；自动播放失败由 `play().catch()` 静默处理（浏览器策略可能拦截）
+- 旧兼容端点：`GET /api/tts` 仍代理有道 dictvoice，服务端内存缓存最大 500 条「单词+口音」（MP3 Buffer，**无 TTL**；命中不调整顺序，实为**插入顺序 FIFO** 而非 LRU）、请求去重（`pendingTts`）、响应头 `X-Cache: HIT / DEDUP / MISS`、Keep-Alive Agent（`ttsAgent`，`maxSockets: 2`）
+- 查词流程不再调用 `warmupTts()`；只有旧客户端显式请求 `/api/tts` 时才代理和缓存
 - 释义为空时，`translation` 由 `extractYoudaoTranslation()` 从整段翻译中提取，作为兜底展示
 
 **性能优化特性**：
@@ -1092,7 +1090,6 @@ api.lookupWord(word, signal) → 相对路径 /api/lookup
 server/index.js → /api/lookup
     ├── 检查内存缓存（LRU, max 2000）
     ├── 检查请求去重（pendingLookups）
-    ├── 并行 warmupTts(word) 预热英/美发音到 ttsCache（不等待查词成功）
     ├── fetch('https://dict.youdao.com/result?word=...&lang=en')
     ├── HTML 解析：
     │     extractYoudaoPhonetic()  → 英/美音标
@@ -1105,15 +1102,15 @@ WordCard.vue / ManualWordCard.vue
     ├── adjustPosition() → 计算卡片位置（优先下方, 空间不足则上方）
     ├── 渲染音标 / 释义列表（释义为空时显示整段翻译兜底）
     ├── 过渡动画（向上/向下展开）
-    ├── autoPlayAudio() → 预下载英/美式发音（通过 /api/tts 代理，Blob 缓存）
-    │     ├── fetch /api/tts?word=...&accent=uk → Blob → URL.createObjectURL
-    │     ├── fetch /api/tts?word=...&accent=us → Blob → URL.createObjectURL
-    │     └── 自动播放英式发音（new Audio().play()；仅当前词仍是本次请求词时才播）
+    ├── autoPlayAudio() → 浏览器 Audio 直连有道 dictvoice（英/美音预加载，不再请求 /api/tts）
+    │     ├── createWordAudio(word,'uk') → https://dict.youdao.com/dictvoice?audio=...&type=1
+    │     ├── createWordAudio(word,'us') → https://dict.youdao.com/dictvoice?audio=...&type=2
+    │     └── 自动播放英式发音（play()；仅当前词仍是本次请求词时才播；autoPronounce 关闭时只预加载不播放）
     └── 音标区 @mouseenter → playAudio('uk'|'us')
-          ├── 从 audioCache 取出 Blob URL → new Audio().play()
+          ├── 从 audioCache 取出 Audio 对象 → play()
           └── 支持点击/悬停两种交互方式
 
-两套发音预下载（`useWordTts.preloadAudio` / `useAnnotations.preloadAnnotAudio`）均带代次 token：快速连续划词或悬停时，旧请求的 blob 回包直接丢弃，不覆盖新词 URL、不泄漏 objectURL；组件卸载后回包不再重建缓存。查词结果触发的 `useWordTts.autoPlayAudio` 另受 `autoPronounce` 开关拦截，这是自动 / 手动查词共用的统一入口。
+两套发音预加载（`useWordTts.preloadAudio` / `useAnnotations.preloadAnnotAudio`）现在直接创建并缓存 `Audio` 对象，缓存交给浏览器 HTTP 缓存；快速连续划词或悬停时旧音频对象会被暂停并移除 `src`，不再有 `/api/tts` 回包或 objectURL 泄漏问题。查词结果触发的 `useWordTts.autoPlayAudio` 仍保留代次 token，并受 `autoPronounce` 开关拦截，这是自动 / 手动查词共用的统一入口。
 
 查询开关：T 键（全局，工具栏「查词」下拉的「自动查词」项等价），关闭时隐藏卡片且不触发查询。关闭后按 E/W 创建批注时，会按选区词**单独发起一次** `lookupWord()`（开关状态不变），结果经 `buildNoteFromLookup()` / `pendingNoteFill` 回填批注注释。另有 `GET /api/suggest` 供手动查词卡片联想词。
 

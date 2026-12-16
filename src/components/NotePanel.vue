@@ -438,7 +438,7 @@ export default {
   name: 'NotePanel',
   components: { AnnotToolbar, AnnotationCard },
   setup() {
-    // 与正文批注悬停共用同一套 TTS（预下载英/美音 + Blob 缓存 + 卸载回收）。
+    // 与正文批注悬停共用同一套 TTS（浏览器直连有道英/美音 + HTTP 缓存 + 卸载回收）。
     // Options API 中 setup 的返回值挂到实例上，methods 里用 this.xxx 调用。
     const { preloadAudio, playAudio } = useWordTts()
     // 笔记英文行共享给正文逐句朗读：inject 的 ref 经 setup 返回后在实例上自动解包为数组，

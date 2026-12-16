@@ -829,10 +829,9 @@ app.get('/api/lookup', async (req, res) => {
     }
   }
 
-  // 3. 发起新请求；TTS 预热与释义查询并行启动
+  // 3. 发起新请求；单词发音已由浏览器 audio 直连有道，不再在此预热 /api/tts
   const lookupPromise = doLookup(word)
   pendingLookups.set(word, lookupPromise)
-  warmupTts(word)
 
   try {
     const result = await lookupPromise
@@ -970,7 +969,7 @@ app.post('/api/canvas-strokes/:articleId', async (req, res) => {
   }
 })
 
-// ===== 有道 TTS 发音代理（服务端缓存 + 请求去重，避免重复请求有道 & 浏览器 CORS） =====
+// ===== 有道 TTS 发音代理（旧客户端兼容端点；当前前端已浏览器直连 dictvoice） =====
 const ttsCache = new Map()
 const TTS_CACHE_MAX = 500
 const pendingTts = new Map()
@@ -1001,24 +1000,8 @@ function storeTtsCache(cacheKey, buf) {
   ttsCache.set(cacheKey, buf)
 }
 
-// 查词成功后后台预热 TTS 缓存，不阻塞响应。
-// 失败时立即从 pendingTts 清除（不留 undefined 让去重分支误判后再发一次请求）。
-function warmupTts(word) {
-  if (!word || word.length > 50 || !/^[a-zA-Z\s'-]+$/.test(word)) return
-  for (const accent of ['uk', 'us']) {
-    const cacheKey = `${word}:${accent}`
-    if (ttsCache.has(cacheKey) || pendingTts.has(cacheKey)) continue
-    const fetchPromise = fetchTtsAudio(word, accent)
-      .then((buf) => { storeTtsCache(cacheKey, buf); return buf })
-      .catch((err) => {
-        console.warn(`[tts] 预热 ${cacheKey} 失败:`, err.message)
-        return null
-      })
-      .finally(() => pendingTts.delete(cacheKey))
-    pendingTts.set(cacheKey, fetchPromise)
-  }
-}
-
+// /api/tts 保留为旧客户端兼容端点；当前前端单词发音已改为浏览器 audio 直连有道，
+// 因此这里不再做查词预热，只有显式请求时才代理和缓存。
 app.get('/api/tts', async (req, res) => {
   let word = (req.query.word || '').trim().toLowerCase()
   const accent = req.query.accent || 'uk'

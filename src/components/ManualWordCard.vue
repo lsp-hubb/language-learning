@@ -14,7 +14,7 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'auto-query-consumed'])
 
-// 统一 TTS 逻辑（预下载 / 播放 / 卸载回收）
+// 统一 TTS 逻辑（浏览器直连有道预加载 / 播放 / 卸载回收）
 const { playAudio, autoPlayAudio } = useWordTts()
 
 const cardRef = ref(null)

@@ -128,7 +128,7 @@ python scripts/stop-all.py    # 前端(5173) → 后端(3000) → PDF(5057) → 
 | DELETE | `/annotations/:id` | 删除批注 |
 | GET | `/lookup?word=xxx` | 查有道词典（LRU 缓存 2000 条，8 秒超时，请求去重） |
 | GET | `/suggest?q=xxx` | 有道联想词建议 |
-| GET | `/tts?word=hello&accent=uk` | TTS 发音代理（服务端 FIFO 缓存 500 条、无 TTL、命中不重排，请求去重，Keep-Alive Agent） |
+| GET | `/tts?word=hello&accent=uk` | 旧客户端兼容端点（服务端 FIFO 缓存 500 条、无 TTL、命中不重排，请求去重，Keep-Alive Agent）；当前前端单词发音已浏览器直连 dictvoice |
 | GET | `/favorites` | 获取所有收藏文章 ID |
 | POST | `/favorites/:articleId` | 切换收藏状态 |
 | GET | `/canvas-strokes/:articleId` | 获取画布笔迹 |
