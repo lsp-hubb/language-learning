@@ -149,11 +149,12 @@
 | `logs/backend.log`、`logs/frontend.log`   | `scripts/start-all.py:156-178` `launch()`；`scripts/restart-backend.py:186-203` | `os.makedirs(<项目根>\logs)`，以 `open(...,'w',encoding='utf-8')` 覆盖写                                                                                                    |
 | `logs/start-all.log`、`logs/stop-all.log` | `scripts/bat/start-all.bat:8,54-58`、`scripts/bat/stop-all.bat:7,58-62`         | 批处理把脚本 stdout/stderr 重定向进去（覆盖写）                                                                                                                             |
 | `logs/pdf-service.log`                    | ⚠️ 仅 `scripts/restart-pdf.py:318,328,362` 错误信息提及                         | `launch_hidden()`（`:236-239`）实际 DEVNULL，**该日志不会产生**                                                                                                             |
+| `logs/quick-tunnel-url/quick-tunnel-url.txt` | `deploy/run-quick-tunnel.py:24,45-47`、`deploy/start-public.py:33`           | Quick Tunnel 当前公网地址，单独放 `logs/quick-tunnel-url/`；守护启动时清空，抓到新地址后覆盖写                                                                                |
 | `.env`                                    | 用户自行新建                                                                    | 项目根，已 gitignore（`.gitignore:17`）；仓库中**没有**实际文件，示例见 `docs/MySQL连接配置说明.md:34-46`、`docs/migrate-to-new-pc.md:129-143`、`ARCHITECTURE.md:1286-1301` |
 | `__pycache__/`、`*.pyc`                   | Python 运行时                                                                   | `.gitignore:54-56` 忽略；当前磁盘上未发现                                                                                                                                   |
 | `db/language_learning.sql`                | `mysqldump`                                                                     | Git 跟踪的数据备份，见 §3.1                                                                                                                                                 |
 
-> `.gitignore:1-3` 忽略 `logs` 与 `*.log`；当前磁盘上 `logs/` 目录尚不存在，运行时创建。
+> `.gitignore:1-3` 忽略 `logs` 与 `*.log`；当前磁盘上 `logs/` 已存在，`.log` 为运行时生成。Quick Tunnel 地址单独放在 `logs/quick-tunnel-url/quick-tunnel-url.txt`，不要再用旧路径 `logs/quick-tunnel-url.txt`。
 
 ---
 
@@ -508,6 +509,7 @@
 | 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-10`               | 需架构改造，见 §11 可行性评估                                                                                  |
 | 启停公网部署（nginx/隧道）          | `PROC-09` `PROC-10` `PROC-02`           | `deploy/start-public.py` / `deploy/stop-public.py`（手动启停，不设开机自启）                                    |
 | 设置公网登录凭据 / 登录页           | `ENV-11`~`ENV-15` `FILE-10` `PROC-11`   | `deploy/set-auth-password.py` → `.env`；`public/login.html` → `dist/login.html`；后端 `/api/auth/*`              |
+| 查 / 迁移 Quick Tunnel 地址         | `FILE-11` `PROC-09`                     | `logs\quick-tunnel-url\quick-tunnel-url.txt`；改路径需同步改两个部署脚本和本文                                 |
 
 ### 12.2 路径 / 解释器类（PATH）
 
@@ -893,14 +895,14 @@
 
 #### `FILE-04` 日志目录 `logs/`
 
-| 字段     | 内容                                                          |
-| -------- | ------------------------------------------------------------- |
-| 位置     | `scripts/start-all.py:156-178` `launch()`；两个 `.bat` 重定向 |
-| 作用     | 后端 / 前端 / 启停脚本的输出日志                              |
-| 当前值   | `<项目根>\logs`（当前磁盘不存在，运行时创建）                 |
-| 覆盖方式 | 无（固定项目根下）                                            |
-| 移植动作 | 无需改；排查问题时看这里                                      |
-| 失败症状 | 无日志时先确认是否绕过 bat 直接跑 .py（此时无重定向）         |
+| 字段     | 内容                                                                                                  |
+| -------- | ----------------------------------------------------------------------------------------------------- |
+| 位置     | `scripts/start-all.py:156-178` `launch()`；两个 `.bat` 重定向；`deploy/run-quick-tunnel.py:24,45-47` |
+| 作用     | 后端 / 前端 / 启停脚本输出日志，以及 Quick Tunnel 当前地址                                            |
+| 当前值   | `<项目根>\logs` 已存在；`.log` 运行时生成；地址文件为 `logs\quick-tunnel-url\quick-tunnel-url.txt`    |
+| 覆盖方式 | 无（固定项目根下）                                                                                    |
+| 移植动作 | 无需改；排查问题时看这里，查公网地址看 `FILE-11`                                                     |
+| 失败症状 | 无日志时先确认是否绕过 bat 直接跑 .py（此时无重定向）；隧道地址找不到时看 `FILE-11`                  |
 
 #### `FILE-05` `__pycache__/` / `*.pyc`
 
@@ -967,6 +969,17 @@
 | 覆盖方式 | ✅ 直接改 HTML/CSS/JS；`npm run build` 后生效 |
 | 移植动作 | 新机 `npm ci && npm run build` 生成 `dist/login.html`；nginx `locations.conf` 的 `location = /login.html` 必须匿名放行 |
 | 失败症状 | 登录页 404 → 没构建或 root 指错；登录后不跳转 → 检查 `safeNext()` 与 `/api/auth/login` 响应；页面出现密码 → 说明有人违规写了明文，立即删除 |
+
+#### `FILE-11` Quick Tunnel 地址文件 `logs/quick-tunnel-url/quick-tunnel-url.txt`
+
+| 字段     | 内容 |
+| -------- | ---- |
+| 位置     | `deploy/run-quick-tunnel.py:24,44-47,53-57`、`deploy/start-public.py:33,289-292` |
+| 作用     | 保存当前 Quick Tunnel 临时公网地址，供 `start-public.py` 打印、运维脚本和用户读取 |
+| 当前值   | `logs/quick-tunnel-url/quick-tunnel-url.txt`；纯文本一行 URL；新守护启动时清空，抓到地址后覆盖写 |
+| 覆盖方式 | 无（脚本内 `URL_FILE` 常量）；改路径必须同步改 `run-quick-tunnel.py`、`start-public.py` 和文档 |
+| 移植动作 | 保留 `logs/quick-tunnel-url/` 目录结构；运行隧道守护的账号需有写权限 |
+| 失败症状 | 文件不存在或为空 → `start-public.py` 报 30s 内未获得新 URL；脚本仍读旧路径 → 地址不再更新 |
 
 ### 12.6 进程 / 命令类（PROC）
 
@@ -1062,9 +1075,9 @@
 
 | 字段     | 内容 |
 | -------- | ---- |
-| 位置     | `deploy/start-public.py:30-31`（`NGINX_DIR` / `CLOUDFLARED` 常量）、`:223` `start_mysql()`、`:255` `start_nginx()`、`:297` `start_tunnel()`、`:326-328` `main()` / `--no-tunnel` |
+| 位置     | `deploy/start-public.py:30-33`（`NGINX_DIR` / `CLOUDFLARED` / `URL_FILE` 常量）、`:223` `start_mysql()`、`:255` `start_nginx()`、`:297` `start_tunnel()`、`:326-328` `main()` / `--no-tunnel` |
 | 作用     | 按 MySQL(3306)→后端(3000)→PDF(5057)→nginx(80/443/8080)→Quick Tunnel（默认，可 `--no-tunnel` 跳过）顺序幂等拉起；轮询端口与 `/api/health`、PDF `/health`、8080 `/healthz`，打印公网地址；手动执行，不设开机自启 |
-| 当前值   | `NGINX_DIR=C:\nginx`、`CLOUDFLARED=C:\cloudflared\cloudflared.exe`（均支持 `LL_NGINX_DIR` / `LL_CLOUDFLARED` 环境变量覆盖）；Tunnel 脚本 `deploy/run-quick-tunnel.py`；日志 `logs/backend.log`、`logs/pdf_service.log`、`logs/quick-tunnel.log`、`logs/quick-tunnel-url.txt` |
+| 当前值   | `NGINX_DIR=C:\nginx`、`CLOUDFLARED=C:\cloudflared\cloudflared.exe`（均支持 `LL_NGINX_DIR` / `LL_CLOUDFLARED` 环境变量覆盖）；Tunnel 脚本 `deploy/run-quick-tunnel.py`；日志 `logs/backend.log`、`logs/pdf_service.log`、`logs/quick-tunnel.log`；地址文件 `logs/quick-tunnel-url/quick-tunnel-url.txt`（见 `FILE-11`） |
 | 覆盖方式 | ✅ 环境变量 `LL_NGINX_DIR`、`LL_CLOUDFLARED`；`--no-tunnel` 只要 443 直出 |
 | 移植动作 | 新机确认 `C:\nginx\nginx.exe` 与 `C:\cloudflared\cloudflared.exe` 路径或改代码/设环境变量；venv 放项目父目录；`deploy/nginx/nginx.conf` 内项目路径按 §13 替换 |
 | 失败症状 | nginx 未找到 → 跳过且 80/443 检查失败；PDF venv 缺依赖 → 5057 起不来；隧道 30s 无新地址 → 看 `logs/quick-tunnel.log`；旧入口 `deploy/start-production.py` 等价于本脚本 `--no-tunnel` |
@@ -1339,6 +1352,6 @@
 - [ ] **10. 首次启动验证**：`python scripts/start-all.py`（或双击 bat）→ 确认 4 个端口 UP + `/api/health` 200 → 浏览器自动打开（`PROC-01/07`）。
 - [ ] **11. 功能冒烟**：登录首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
 - [ ] **12. Win11/Server2022 特别检查**：`wmic` 是否可用；不可用则改写 `restart-pdf.py` 的 `parent_of()`（`PROC-04/06`）。
-- [ ] **13.（公网部署，可选）**：按 `markdown/DEPLOY_HANDOFF.md` §4 完成 nginx/证书/`llapp` 授权，运行 `python deploy\set-auth-password.py`（`PROC-11`）生成 `.env` 的 `AUTH_*`（`ENV-11`~`ENV-15`），确认 `dist/login.html`（`FILE-10`）已构建；改 `deploy/start-public.py`（`PROC-09`）/`stop-public.py`（`PROC-10`）的 `NGINX_DIR`/cloudflared 路径，用 `python deploy\start-public.py`（或 `--no-tunnel`）启动、`python deploy\stop-public.py` 停止；**不设开机自启**。
+- [ ] **13.（公网部署，可选）**：按 `markdown/DEPLOY_HANDOFF.md` §4 完成 nginx/证书/`llapp` 授权，运行 `python deploy\set-auth-password.py`（`PROC-11`）生成 `.env` 的 `AUTH_*`（`ENV-11`~`ENV-15`），确认 `dist/login.html`（`FILE-10`）已构建；改 `deploy/start-public.py`（`PROC-09`）/`stop-public.py`（`PROC-10`）的 `NGINX_DIR`/cloudflared 路径；Quick Tunnel 地址目录保持 `logs\quick-tunnel-url\`（`FILE-11`），不要改回旧路径；用 `python deploy\start-public.py`（或 `--no-tunnel`）启动、`python deploy\stop-public.py` 停止；**不设开机自启**。
 
 > 完成 1–11 后项目即可正常运行；第 12 步只影响「重启 PDF 服务」这一运维操作。若希望「以后只改一个文件就能移植」，需按 §11.3 做架构改造（当前做不到零重建）。

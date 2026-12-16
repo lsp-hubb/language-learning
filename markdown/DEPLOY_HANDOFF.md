@@ -66,7 +66,7 @@
 | `deploy/start-public.py` | **公网部署一键启动**（对应 `scripts/start-all.py`）：MySQL(3306) → Express(3000) → PDF(5057) → nginx(80/443/8080) → Quick Tunnel（默认启，`--no-tunnel` 可关）；幂等跳过已运行服务，轮询端口与健康检查，打印公网地址 | ✅ 是 |
 | `deploy/stop-public.py` | **公网部署一键停止**（对应 `scripts/stop-all.py`）：停隧道守护 + cloudflared → nginx → 后端 3000 → PDF 5057 → MySQL；支持 `--entry-only`、`--keep-db`；不触碰 Vite 5173 | ✅ 是 |
 | `deploy/start-production.py` | 兼容旧入口：等价于 `start-public.py --no-tunnel`（只拉起 MySQL/3000/5057/nginx，不启 Quick Tunnel） | ✅ 是 |
-| `deploy/run-quick-tunnel.py` | Cloudflare Quick Tunnel 守护脚本：拉起 `cloudflared tunnel --url http://127.0.0.1:8080`，抓取临时地址写入 `logs/quick-tunnel-url.txt`，退出自动重连 | ✅ 是 |
+| `deploy/run-quick-tunnel.py` | Cloudflare Quick Tunnel 守护脚本：拉起 `cloudflared tunnel --url http://127.0.0.1:8080`，抓取临时地址写入 `logs/quick-tunnel-url/quick-tunnel-url.txt`，退出自动重连 | ✅ 是 |
 | `markdown/PUBLIC_DEPLOYMENT.md` | 公网访问方案完整说明（架构、落盘路径、账号、MySQL 降权、运维、验证、换机清单） | ✅ 是 |
 | `markdown/DEPLOY_HANDOFF.md` | 本文：本次改动交接与另一台电脑拉取后的操作手册 | ✅ 是 |
 | `deploy/htpasswd` | 旧 Basic Auth 文件（历史遗留，已不再参与鉴权） | ❌ 被 `.gitignore` 忽略 |
@@ -78,7 +78,7 @@
 - `C:\nginx\nginx.exe`（本机 1.27.3），配置文件放在 `C:\nginx\conf\nginx.conf`
 - `C:\cloudflared\cloudflared.exe`（本机 2026.12.0），仅 Quick Tunnel 方案需要
 - MySQL 应用账号 `llapp`@`127.0.0.1` 及授权、项目根 `.env`（`DB_USER=llapp` + `AUTH_*` 登录哈希/会话密钥）
-- 本机 `db-backup-20261215-135851.sql`（全量备份，已被 gitignore，不随 Git 走）
+- 最新迁移数据 `Z:\PythonProject\Languagedata\migration-bundle-20261216-191304.zip`（含全量 SQL + `server\.tts-cache` 音频缓存；项目根不再保留备份副本）
 - **部署方式为手动启停，不设置开机自启**：使用 `deploy/start-public.py` / `deploy/stop-public.py`（见 §4.8、§4.10），不注册任务计划程序。
   说明：本机此前存在旧任务计划 `LanguageLearning-Production`（登录时运行 `start-production.py`），本次部署不依赖它；如需彻底取消开机自启，可在任务计划程序中删除或禁用它。
 
@@ -94,7 +94,7 @@
 ```powershell
 cd D:\PythonFiles\Language-learning
 git status --short
-git check-ignore -v deploy/htpasswd deploy/nginx/ssl/server.crt .env db-backup-20261215-135851.sql
+git check-ignore -v deploy/htpasswd deploy/nginx/ssl/server.crt .env db-backup-20261216-191004.sql
 ```
 
 预期：`deploy/htpasswd`、`deploy/nginx/ssl/*`、`.env`、`db-backup-*.sql` 都应命中 `.gitignore`。
@@ -288,8 +288,8 @@ mysql -u root -p language_learning < db\language_learning.sql
 ```
 
 > ⚠️ 仓库里的 `db/language_learning.sql` 是较早的快照（本机 2026-11-10 导出，315 KB）；
-> 本机还有更新的全量备份 `db-backup-20261215-135851.sql`（已 gitignore）。若另一台电脑需要最新数据，
-> 把最新备份安全传过去导入（`mysql -u root -p language_learning < db-backup-xxx.sql`），不要走公开仓库。
+> 最新全量数据已整理到 `Z:\PythonProject\Languagedata\migration-bundle-20261216-191304.zip`（含 SQL + 音频缓存），项目根目录的备份副本已清理。
+> 若另一台电脑需要最新数据，安全传过去解压后导入（`mysql -u root -p -e "source D:/Language-learning/db-backup-20261216-191004.sql"`），不要走公开仓库。
 
 建应用账号并授权（`ALTER` 给启动迁移用；`CREATE` / `REFERENCES` 给 `CREATE TABLE IF NOT EXISTS` 及其外键用，三个都不能省）：
 
@@ -370,7 +370,7 @@ python deploy\stop-public.py --entry-only
 python deploy\stop-public.py --keep-db
 ```
 
-- `start-public.py` 行为：MySQL 未起则 `net start MySQL80`（失败回退直接启 `mysqld`）→ 后端 3000（`node server/index.js`，日志 `logs/backend.log`）→ PDF 5057（自动探测可用的 `<项目父目录>\.venv\Scripts\python.exe`，日志 `logs/pdf_service.log`）→ nginx（`C:\nginx\nginx.exe`）→ 启动/复用 Quick Tunnel 守护并等待新的 `logs/quick-tunnel-url.txt` → 轮询端口与健康检查（`/api/health`、PDF `/health`、8080 `/healthz`）→ 打印公网地址。已运行的服务跳过，可重复执行（幂等）。
+- `start-public.py` 行为：MySQL 未起则 `net start MySQL80`（失败回退直接启 `mysqld`）→ 后端 3000（`node server/index.js`，日志 `logs/backend.log`）→ PDF 5057（自动探测可用的 `<项目父目录>\.venv\Scripts\python.exe`，日志 `logs/pdf_service.log`）→ nginx（`C:\nginx\nginx.exe`）→ 启动/复用 Quick Tunnel 守护并等待新的 `logs/quick-tunnel-url/quick-tunnel-url.txt` → 轮询端口与健康检查（`/api/health`、PDF `/health`、8080 `/healthz`）→ 打印公网地址。已运行的服务跳过，可重复执行（幂等）。
 - `stop-public.py` 行为：按 §4.10 顺序停掉公网部署全部服务；**不触碰开发态 Vite 5173**；`--entry-only` 仅停隧道与 nginx；`--keep-db` 保留 MySQL。
 - 两个脚本都**不注册任务计划、不设置开机自启**；需要时手动执行。
 - 兼容旧入口：`deploy\start-production.py` 仍可用，等价于 `start-public.py --no-tunnel`。
@@ -391,7 +391,7 @@ python deploy\stop-public.py --keep-db
 # 直接跑一键启动脚本即可（默认包含隧道）：
 python "<项目路径>\Language-learning\deploy\start-public.py"
 # 查询当前公网地址（每次重启隧道都会变，以该文件为准）
-Get-Content <项目路径>\Language-learning\logs\quick-tunnel-url.txt
+Get-Content <项目路径>\Language-learning\logs\quick-tunnel-url\quick-tunnel-url.txt
 ```
 
 - 原理：cloudflared 把 `https://<随机>.trycloudflare.com` 经隧道转发到 nginx 的 `127.0.0.1:8080` 源站（同样经 `auth_request` 校验签名 Cookie），前端/API/PDF 与 443 入口共用 `locations.conf`。
@@ -407,12 +407,12 @@ Get-Content <项目路径>\Language-learning\logs\quick-tunnel-url.txt
 | 一键停止全部公网服务（隧道/nginx/3000/5057/MySQL） | `python deploy\stop-public.py` |
 | 只停公网入口（隧道 + nginx），保留本机后端/PDF/MySQL | `python deploy\stop-public.py --entry-only` |
 | 全停但保留 MySQL | `python deploy\stop-public.py --keep-db` |
-| 只看当前公网地址 | `Get-Content logs\quick-tunnel-url.txt` |
+| 只看当前公网地址 | `Get-Content logs\quick-tunnel-url\quick-tunnel-url.txt` |
 | 兼容旧入口（不启隧道） | `python deploy\start-production.py` |
 
 脚本行为与边界：
 
-- `start-public.py`：MySQL → 3000 → 5057 → nginx(80/443/8080) → Quick Tunnel（默认）→ 端口/HTTP 健康检查；幂等跳过已运行服务与已存在的隧道守护，打印当前公网地址。日志：`logs/backend.log`、`logs/pdf_service.log`、`logs/quick-tunnel.log`、`logs/quick-tunnel-url.txt`。
+- `start-public.py`：MySQL → 3000 → 5057 → nginx(80/443/8080) → Quick Tunnel（默认）→ 端口/HTTP 健康检查；幂等跳过已运行服务与已存在的隧道守护，打印当前公网地址。日志：`logs/backend.log`、`logs/pdf_service.log`、`logs/quick-tunnel.log`、`logs/quick-tunnel-url/quick-tunnel-url.txt`。
 - `stop-public.py`：停隧道守护与 `cloudflared.exe` → `nginx -s stop`（兜底按 80/443/8080 端口结束）→ 后端 3000 → PDF 5057 → MySQL；可用参数跳过部分停止；**不管 Vite 5173**。
 - 原有 `scripts/start-all.py` / `stop-all.py` 只管 5173/3000/5057/MySQL，不管理 nginx 与隧道；`stop-all.py` 停掉 3000/5057/MySQL 会让运行中的 nginx 返回 502，不要混用。
 - 两个脚本都**不设置开机自启**。本机若残留旧任务计划 `LanguageLearning-Production`（触发「登录时」），它不由这两个脚本管理；要取消自动启动请在任务计划程序里禁用或删除它。
@@ -482,7 +482,7 @@ curl -s -I http://127.0.0.1/ | Select-String '301|Location'
 | 登录后 `/pdf-api/health` | 200，`{"ok":true,"engine":"pymupdf","version":"..."}` |
 | `/healthz` | 200，`ok`（免鉴权） |
 | 登出后 | 页面恢复 302 / API 恢复 401 |
-| Quick Tunnel（若用） | 访问 `logs\quick-tunnel-url.txt` 中的地址，走同一套表单登录链路 |
+| Quick Tunnel（若用） | 访问 `logs\quick-tunnel-url\quick-tunnel-url.txt` 中的地址，走同一套表单登录链路 |
 | 浏览器操作 | 打开登录页粘贴账号密码 → 进入应用，查词、批注、朗读、导出 PDF/图片正常（PDF/图片落盘目录在 `server/pdf_service.py` 的 `EXPORT_IMAGE_DIR`，确认目标盘目录存在） |
 
 > 自签证书下 curl 必须加 `-k`；换成正式证书后去掉 `-k`。密码只在登录页或 curl 请求体中使用，不要拼进 URL。
@@ -499,9 +499,9 @@ curl -s -I http://127.0.0.1/ | Select-String '301|Location'
 | `/api/health` 500 | MySQL 没启动、`.env` 的 `DB_*` 不对、或库未导入；先按 §4.6 验证 |
 | PDF 导出失败 / 工具栏 PDF 按钮红灯 | 5057 未启动；或 venv 缺 `PyMuPDF/reportlab`：`pip install fastapi "uvicorn[standard]" PyMuPDF reportlab` |
 | 浏览器请求 `/pdf-api` 404 或打到本机失败 | 确认拉取到的新版 `src/utils/pdfService.js` 是 `'/pdf-api'`，`vite.config.js` 和 nginx `locations.conf` 都含 `/pdf-api` 代理 |
-| Quick Tunnel 地址打不开 / DNS 解析失败 | 隧道已重启地址变了（看 `logs/quick-tunnel-url.txt`）；或本机 DNS 负缓存，按 §4.9 排查 |
-| cloudflared 进程还在，但公网地址打不开，`logs/quick-tunnel.log` 反复出现 `Unauthorized: Tunnel not found` | 服务端的 Quick Tunnel 注册已失效（长时间运行/异常后可能发生）；先 `python deploy\stop-public.py` 再 `python deploy\start-public.py` 重建隧道，读取 `logs/quick-tunnel-url.txt` 的新地址并复验 |
-| `start-public.py` 报 `quick tunnel did not report a new URL within 30s`，日志出现 `quick tunnel provisioning failed with status 429` | Cloudflare 对短时间内反复创建 Quick Tunnel 限流；守护进程每 10s 自动重试，等待 1–2 分钟后看 `logs/quick-tunnel.log` 出现 `public url: ...`，再读取 `logs/quick-tunnel-url.txt`；期间不要反复重启隧道，旧地址在重试期间已不可用 |
+| Quick Tunnel 地址打不开 / DNS 解析失败 | 隧道已重启地址变了（看 `logs/quick-tunnel-url/quick-tunnel-url.txt`）；或本机 DNS 负缓存，按 §4.9 排查 |
+| cloudflared 进程还在，但公网地址打不开，`logs/quick-tunnel.log` 反复出现 `Unauthorized: Tunnel not found` | 服务端的 Quick Tunnel 注册已失效（长时间运行/异常后可能发生）；先 `python deploy\stop-public.py` 再 `python deploy\start-public.py` 重建隧道，读取 `logs/quick-tunnel-url/quick-tunnel-url.txt` 的新地址并复验 |
+| `start-public.py` 报 `quick tunnel did not report a new URL within 30s`，日志出现 `quick tunnel provisioning failed with status 429` | Cloudflare 对短时间内反复创建 Quick Tunnel 限流；守护进程每 10s 自动重试，等待 1–2 分钟后看 `logs/quick-tunnel.log` 出现 `public url: ...`，再读取 `logs/quick-tunnel-url/quick-tunnel-url.txt`；期间不要反复重启隧道，旧地址在重试期间已不可用 |
 | 3000/5057 在局域网/公网直接可访问（绕过鉴权） | 确认 `server/index.js` 已改为 `app.listen(PORT, '127.0.0.1', ...)` 且 `server/pdf_service.py` 仍 `host="127.0.0.1"` |
 | 登录页打不开 / 404 | 没重新 `npm run build` 生成 `dist/login.html`；或 `locations.conf` 的 `location = /login.html` 被旧配置覆盖 |
 | 登录接口返回 `503 登录凭据未配置` | `.env` 缺 `AUTH_*`；运行 `python deploy\set-auth-password.py <用户名> <密码>` 后重启后端 |

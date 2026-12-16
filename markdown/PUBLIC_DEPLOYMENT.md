@@ -105,7 +105,7 @@ python "D:\PythonFiles\Language-learning\deploy\stop-public.py" --entry-only
 python "D:\PythonFiles\Language-learning\deploy\stop-public.py" --keep-db
 
 # 查看当前 Quick Tunnel 公网地址
-Get-Content "D:\PythonFiles\Language-learning\logs\quick-tunnel-url.txt"
+Get-Content "D:\PythonFiles\Language-learning\logs\quick-tunnel-url\quick-tunnel-url.txt"
 
 # nginx 校验 / 重载（停止请用 stop-public.py 或 nginx -s stop）
 Push-Location C:\nginx; .\nginx.exe -t; .\nginx.exe -s reload; Pop-Location

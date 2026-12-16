@@ -5,7 +5,7 @@ Quick Tunnel 守护脚本（无需域名 / Cloudflare 账号的公网访问方�
   1. 拉起 C:\\cloudflared\\cloudflared.exe tunnel --url http://127.0.0.1:8080
      （指向 nginx 的 127.0.0.1:8080 源站，表单登录 Cookie 校验与静态/API/PDF 反代都在那层）
   2. 从 cloudflared 输出里抓取临时公网地址 https://<随机>.trycloudflare.com，
-     写入 logs/quick-tunnel-url.txt（地址每次重启都会变，以本文件为最新）
+     写入 logs/quick-tunnel-url/quick-tunnel-url.txt（地址每次重启都会变，以本文件为最新）
   3. 进程退出（配额 429 / 网络中断）后自动重连，循环重试
 
 不设置开机自启；手动启动：由 deploy/start-public.py 拉起（或单独）：
@@ -21,7 +21,7 @@ import time
 DEPLOY_DIR = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(DEPLOY_DIR)
 LOGS = os.path.join(APP, "logs")
-URL_FILE = os.path.join(LOGS, "quick-tunnel-url.txt")
+URL_FILE = os.path.join(LOGS, "quick-tunnel-url", "quick-tunnel-url.txt")
 LOG_FILE = os.path.join(LOGS, "quick-tunnel.log")
 CLOUDFLARED = os.environ.get("LL_CLOUDFLARED") or r"C:\cloudflared\cloudflared.exe"
 TARGET = "http://127.0.0.1:8080"
@@ -42,7 +42,7 @@ def log(msg):
 
 
 def write_url(url):
-    os.makedirs(LOGS, exist_ok=True)
+    os.makedirs(os.path.dirname(URL_FILE), exist_ok=True)
     with open(URL_FILE, "w", encoding="utf-8") as f:
         f.write(url + "\n")
     log(f"public url: {url}")
@@ -50,6 +50,7 @@ def write_url(url):
 
 def main():
     os.makedirs(LOGS, exist_ok=True)
+    os.makedirs(os.path.dirname(URL_FILE), exist_ok=True)
     # 新守护启动时清掉旧地址，避免上次隧道失效后仍被误认为可用。
     try:
         with open(URL_FILE, "w", encoding="utf-8"):

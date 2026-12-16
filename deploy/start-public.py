@@ -30,7 +30,7 @@ LOGS = os.path.join(APP, "logs")
 NGINX_DIR = os.environ.get("LL_NGINX_DIR") or r"C:\nginx"
 CLOUDFLARED = os.environ.get("LL_CLOUDFLARED") or r"C:\cloudflared\cloudflared.exe"
 TUNNEL_SCRIPT = os.path.join(DEPLOY_DIR, "run-quick-tunnel.py")
-URL_FILE = os.path.join(LOGS, "quick-tunnel-url.txt")
+URL_FILE = os.path.join(LOGS, "quick-tunnel-url", "quick-tunnel-url.txt")
 TUNNEL_LOG = os.path.join(LOGS, "quick-tunnel.log")
 
 MYSQL_PORT = 3306
