@@ -26,7 +26,7 @@
 | 配置          | `.env`                    | 项目根，需自行新建，已 gitignore                                            |
 | 浏览器下载    | 仅文件夹包                | `Blob` + `URL.createObjectURL` + `<a download>.click()`（PDF / 图片 / 视频 / 字幕均已改后端落盘） |
 | 本地状态      | `localStorage`            | 16 个键，见 §6.5                                                            |
-| 端口          | 3306 / 3000 / 5173 / 5057；公网 80/443（nginx） | 启停脚本用 `netstat -ano` + `taskkill` 管理；公网入口见 `markdown/PUBLIC_DEPLOYMENT.md` |
+| 端口          | 3306 / 3000 / 5173 / 5057                         | 启停脚本用 `netstat -ano` + `taskkill` 管理；无公网入口                               |
 
 ---
 
@@ -35,16 +35,15 @@
 | 端口 | 服务         | 实现                                      | 绑定地址                                   | 由谁拉起                              | 磁盘关联                              |
 | ---- | ------------ | ----------------------------------------- | ------------------------------------------ | ------------------------------------- | ------------------------------------- |
 | 3306 | MySQL 8.0    | `mysqld.exe` + 服务                       | 本机                                       | `start-all.py` / `net start MySQL80`  | `datadir=<项目根>\mysql-data`         |
-| 3000 | Express 后端 | `node server/index.js`                    | `127.0.0.1`（`app.listen(PORT,'127.0.0.1')`） | `start-all.py` / `restart-backend.py` / `deploy/start-public.py` | 加载 `.env`；写 TTS 磁盘缓存、日志 |
+| 3000 | Express 后端 | `node server/index.js`                    | `127.0.0.1`（`app.listen(PORT,'127.0.0.1')`） | `start-all.py` / `restart-backend.py` | 加载 `.env`；写 TTS 磁盘缓存、日志 |
 | 5173 | Vite 前端    | `node node_modules/vite/bin/vite.js`      | `0.0.0.0`（仅开发态，LAN 可达）            | `start-all.py`                        | 探测编辑器 EXE / pythonw；打印 LAN IP |
-| 80/443 | nginx 公网入口 | `C:\nginx\nginx.exe`                    | `0.0.0.0`                                  | `deploy/start-public.py`（手动启停，不设开机自启）/ `deploy/stop-public.py` | TLS 证书 / 表单登录 Cookie（`auth_request`）/ dist 静态托管 |
-| 5057 | PDF / 集中视图图片服务 | `<venv>\python.exe server/pdf_service.py` | `127.0.0.1`（仅本机）              | `start-all.py` / `restart-pdf.py` / `deploy/start-public.py` | 排版全内存，最终产物按 `save` 写盘 |
+| 5057 | PDF / 集中视图图片服务 | `<venv>\python.exe server/pdf_service.py` | `127.0.0.1`（仅本机）              | `start-all.py` / `restart-pdf.py` | 排版全内存，最终产物按 `save` 写盘 |
 
 - 端口常量：`scripts/start-all.py:39-42`（`BACKEND_PORT=3000 / FRONTEND_PORT=5173 / MYSQL_PORT=3306 / PDF_PORT=5057`）。
 - 端口占用判定统一为：`netstat -ano` 中匹配 `:<port> ` + `LISTENING`，取行末 PID。证据：`scripts/start-all.py:101-103`、`scripts/stop-all.py:69-81`、`scripts/restart-backend.py:83-99`、`scripts/restart-pdf.py:92-108`。
-- 后端监听：`server/index.js:38` `const PORT = process.env.SERVER_PORT || 3000`；`app.listen(PORT, '127.0.0.1', ...)`（仅回环，公网经 nginx 反代）；`app.set('trust proxy', 1)` 取真实 IP。
+- 后端监听：`server/index.js:36` `const PORT = process.env.SERVER_PORT || 3000`；`app.listen(PORT, '127.0.0.1', ...)`（仅回环，不对外暴露）。
 - 前端代理：`vite.config.js` `/api → http://localhost:3000`、`/pdf-api → http://127.0.0.1:5057`（均 `changeOrigin:true`，后者 rewrite 去前缀）。
-- nginx 入口：程序 `C:\nginx\nginx.exe`，配置副本 `<项目根>\deploy\nginx\nginx.conf`，公共规则 `<项目根>\deploy\nginx\locations.conf`；证书、登录凭据、dist 路径见 `markdown/PUBLIC_DEPLOYMENT.md` §2。鉴权已由 Basic Auth 改为 `auth_request` + `.env` 中的 `AUTH_*`。
+- 本项目仅本地 / 局域网部署：无 nginx、TLS、登录页、Cookie 鉴权或内网穿透入口；页面由 Vite 5173 提供，后端与 PDF 服务只监听回环。
 - 5057 绑定：`server/pdf_service.py:105` `PORT = 5057`；`:460` `uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")`。
 - 局域网地址：由 Vite 启动横幅输出（如 `Network: http://192.168.1.23:5173`）；`README.md:218` 给出 `ipconfig | findstr /i "IPv4"` 手动查法。防火墙放行：`README.md:221-227` 的 `netsh advfirewall firewall add rule name="Vite5173" ... localport=5173`。
 
@@ -89,7 +88,6 @@
 
 ### 2.5 其它硬编码 Python 相关路径
 
-- `scripts/reimport_all.cjs:8` `const TXT_DIR = process.env.TXT_DIR || 'D:\\PythonFiles\\temp\\2021.10分散';`（一次性 TXT 导入脚本，非日常运行路径）。
 - 全仓搜索**未发现** `sys.executable` 的使用——所有路径由 `PYTHON_HOME` / `detect_python()` / `shutil.which` 推导。
 
 ---
@@ -122,8 +120,8 @@
 | 音色集合       | `ttsCache.js:10-11`                                                                                                                                                            | `READ_TTS_VOICES` 三音色 × `READ_TTS_RATE='+0%'`（决定 key universe）                                                                                                                                                                                                                                                                                                  |
 | 原子写         | `ttsCache.js:49-61` `writeTtsDiskFile()`（返回是否成功）                                                                                                                       | 先写 `<key>.json.<pid>.tmp`，再 `renameSync(tmp, file)`，避免半截文件；导入边车时统计写失败数                                                                                                                                                                                                                                                                          |
 | 无用缓存清理   | `server/index.js:1119` `cleanupUnusedTtsCache()`（起止约 `:1119-1159`）、`:1166` `cleanupTtsCacheAfterDelete()`                                                                | `collectLiveTtsKeys()` 读 `SELECT content FROM articles`（含回收站）按前端规则切段 × 三音色算 key 集合；`readdirSync` 目录，不在集合中的 `.json` 与 1 分钟前的 `.tmp` 用 `unlinkSync` 删除；并发调用合并补跑。删除类额外走 `cleanupTtsCacheAfterDelete()`：立即清 + 25s 延迟补清（多次删除合并为单个定时器，覆盖「前端取消在途请求后，后端合成仍完成写盘」晚于首轮清理的竞态，定时器 unref） |
-| 随包迁移（P3） | `server/index.js` `app.use('/api/folders/export-audio', audioExportRouter)`、`server/folderBundle.js` 的 `buildAudioSidecar/validateAudioSidecar/writeAudioSidecar`            | 主包 v2 内嵌 `audioManifest`，勾选才生成 `.llaudio.json` 边车；导入在 DB 事务提交后落盘；详见 `markdown/FOLDER_IMPORT_EXPORT.md §13`                                                                                                                                                                                                                                   |
-| 独立音频导入   | `server/index.js` `app.use('/api/tts/import-sidecar', audioSidecarImportRouter)`（自带 100mb 解析，挂在全局 2mb 前）、`server/folderBundle.js` `validateAudioSidecarForImport` | 文本先导入、音频后补的可选步骤：body 仅 `audioSidecar`，用 `collectLiveTtsKeys()` 当前库 live keys 作白名单（无主包对象），校验通过后原子写盘；超 100MB 返回 413                                                                                                                                                                                                       |
+| 随包迁移（P3/P4） | `server/index.js` `app.use('/api/folders/export-audio', audioExportRouter)`、`server/folderBundle.js` 的 `buildAudioSidecar/validateAudioSidecar/writeAudioSidecar`；前端 `src/utils/folderBundle.js` `exportBundleZip/readBundleZipFile` | 主包 v2 内嵌 `audioManifest`，选择「含音频 ZIP」时生成 `.llaudio.json` 并作为 ZIP 内第二个文件；导入在 DB 事务提交后落盘；详见 `markdown/FOLDER_IMPORT_EXPORT.md §13` |
+| 独立音频导入   | `server/index.js` `app.use('/api/tts/import-sidecar', audioSidecarImportRouter)`（自带 500mb 解析，挂在全局 2mb 前）、`server/folderBundle.js` `validateAudioSidecarForImport` | 文本先导入、音频后补的可选步骤：body 仅 `audioSidecar`，用 `collectLiveTtsKeys()` 当前库 live keys 作白名单（无主包对象），校验通过后原子写盘；超 500MB 返回 413 |
 | 触发时机       | `server/index.js:1448`（启动）、`:472`（正文变更）、`:582`（文章硬删，延迟补清）、`:372`（文件夹永久删，延迟补清）                                                             | 服务启动、`PUT /api/articles/:id` 正文真变、文章 / 文件夹永久删除后异步执行；删除类含 25s 延迟补清；软删 / 恢复不触发                                                                                                                                                                                                                                                  |
 | 命中顺序       | `ARCHITECTURE.md:942`                                                                                                                                                          | 内存 → 磁盘（回填内存）→ 合成（写回两级）；响应头 `X-Cache: HIT/DISK/DEDUP/MISS`                                                                                                                                                                                                                                                                                       |
 | Git 忽略       | `.gitignore:58-59`                                                                                                                                                             | `.tts-cache/`                                                                                                                                                                                                                                                                                                                                                          |
@@ -149,12 +147,11 @@
 | `logs/backend.log`、`logs/frontend.log`   | `scripts/start-all.py:156-178` `launch()`；`scripts/restart-backend.py:186-203` | `os.makedirs(<项目根>\logs)`，以 `open(...,'w',encoding='utf-8')` 覆盖写                                                                                                    |
 | `logs/start-all.log`、`logs/stop-all.log` | `scripts/bat/start-all.bat:8,54-58`、`scripts/bat/stop-all.bat:7,58-62`         | 批处理把脚本 stdout/stderr 重定向进去（覆盖写）                                                                                                                             |
 | `logs/pdf-service.log`                    | ⚠️ 仅 `scripts/restart-pdf.py:318,328,362` 错误信息提及                         | `launch_hidden()`（`:236-239`）实际 DEVNULL，**该日志不会产生**                                                                                                             |
-| `logs/quick-tunnel-url/quick-tunnel-url.txt` | `deploy/run-quick-tunnel.py:24,45-47`、`deploy/start-public.py:33`           | Quick Tunnel 当前公网地址，单独放 `logs/quick-tunnel-url/`；守护启动时清空，抓到新地址后覆盖写                                                                                |
 | `.env`                                    | 用户自行新建                                                                    | 项目根，已 gitignore（`.gitignore:17`）；仓库中**没有**实际文件，示例见 `docs/MySQL连接配置说明.md:34-46`、`docs/migrate-to-new-pc.md:129-143`、`ARCHITECTURE.md:1286-1301` |
 | `__pycache__/`、`*.pyc`                   | Python 运行时                                                                   | `.gitignore:54-56` 忽略；当前磁盘上未发现                                                                                                                                   |
 | `db/language_learning.sql`                | `mysqldump`                                                                     | Git 跟踪的数据备份，见 §3.1                                                                                                                                                 |
 
-> `.gitignore:1-3` 忽略 `logs` 与 `*.log`；当前磁盘上 `logs/` 已存在，`.log` 为运行时生成。Quick Tunnel 地址单独放在 `logs/quick-tunnel-url/quick-tunnel-url.txt`，不要再用旧路径 `logs/quick-tunnel-url.txt`。
+> `.gitignore:1-3` 忽略 `logs` 与 `*.log`；当前磁盘上 `logs/` 为本地脚本运行时日志目录，不承载任何公网部署状态。
 
 ---
 
@@ -241,7 +238,7 @@
 
 ### 5.5 `package.json` 脚本与运行时
 
-`package.json:7-13`：`dev: vite`、`dev:server: node server/index.js`、`build`、`preview`、`test:unit: vitest`、`test:e2e: playwright test`、`format: prettier ... src/`；`engines.node: ^20.19.0 || >=22.12.0`（`:36-38`）。依赖含 `dotenv ^17.4.2`、`mediabunny`（`:16-24`，视频样片原型用 WebCodecs 编码 MP4，见 `markdown/VIDEO_DEMO.md`）。
+`package.json`：脚本同前；`engines.node: ^20.19.0 || >=22.12.0`。依赖含 `dotenv ^17.4.2`、`mediabunny`（视频样片 WebCodecs 编码）、`jszip`（P4 文件夹包 ZIP 单文件打包 / 解包）。
 
 ---
 
@@ -254,13 +251,13 @@
 | PDF（`FILE-09`）             | `src/components/PdfExportButton.vue:102,150,153-172`、`server/pdf_service.py:247,310-318` | 顶部「导出 → 导出 PDF」→ `POST /api/export-pdf` 带 `save:true` → 后端排版合并后 `_write_export_file()` 写 `<文章标题>.pdf` 到 `D:\EdgeDownload\外刊内容导出`（同名覆盖）→ JSON `{ok,dir,file,includeNotes}`，前端只弹提示，**不经过 Edge 下载** |
 | 集中图片（`FILE-09`）        | `src/components/NotePanel.vue:13-14,1071,1083`、`server/pdf_service.py:109,160,400,428-434` | 顶部「收藏」右侧「下载图片」（复习页在集中视图头部）→ `POST /api/export-marked-images` 带 `save:true` → 后端逐页 PNG 写同一目录，先删上次的 `NN_*.png` 再写，返回 JSON `{ok,dir,files}` → 前端只弹提示，不下载 ZIP、不预览 |
 | 视频 / 字幕（`FILE-09`、`FE-07`） | `src/views/VideoDemoPage.vue:254-277,347-348`、`src/utils/pdfService.js:7-20`、`server/pdf_service.py:337-357` | 「生成视频」打开样片页 → 生成完成后自动 `POST /api/save-export-file?name=…` 上传 MP4 原始字节；SRT / ASS / LRC / VTT 按钮同样上传 → 后端 `_safe_export_name()` 清洗文件名后写同一目录（同名覆盖）；前端保留 `<video>` 预览，不再 `<a download>` |
-| 文件夹包（`.llfolder.json`） | `src/utils/folderBundle.js:70-79`               | 唯一仍走浏览器的产物：`Blob` → `createObjectURL` → `a.download='…llfolder.json'` + `a.click()` → 1s 后 revoke                                                                                   |
+| 文件夹包（`.llfolder.zip`） | `src/utils/folderBundle.js` `exportBundleZip()` | 唯一仍走浏览器的产物：主包 + 可选边车经 JSZip 打包 → `Blob` → `createObjectURL` → `a.download='…llfolder.zip'` + `a.click()` → 1s 后 revoke；包内仍为纯 JSON |
 
-### 6.2 文件上传 / 100 MB 限制
+### 6.2 文件上传 / 500 MB 限制
 
-- `src/components/FolderImportDialog.vue:13` `limitMB = MAX_BUNDLE_BYTES / 1024 / 1024`；`<input type="file" accept=".json,.llfolder.json,application/json">`（`:140-146`）与拖拽 `onDrop`（`:65-95`）。
-- `src/utils/folderBundle.js` 顶部 `MAX_BUNDLE_BYTES = 100*1024*1024`（v2 增 `SUPPORTED_BUNDLE_VERSIONS=[1,2]`、边车常量）；`readBundleFile()` 检查 `file.size` → `file.text()` + `JSON.parse` → format/version 校验；P3 增 `exportAudioSidecar()` / `readAudioSidecarFile()`。
-- 后端：`server/index.js:67` 音频边车导出路由、`:42` `/api/folders/import`、`:94` `/api/tts/import-sidecar` 均注册在全局 `express.json({limit:'2mb'})` **之前**（各自带 100mb 解析）；`server/folderBundle.js` 的 `createImportRouter()` 含校验 / 导入路由与 `createImportRouter` 内的边车落盘（DB 提交后）。
+- `src/components/FolderImportDialog.vue` `limitMB = MAX_BUNDLE_BYTES / 1024 / 1024`；主包 `<input accept=".llfolder.zip,.llfolder.json,application/zip,application/json">` 与拖拽 `onDrop`，ZIP 自动解包；音频拖拽区仍接受 `.llaudio.json`。
+- `src/utils/folderBundle.js` 顶部 `MAX_BUNDLE_BYTES = 500*1024*1024`（v2 支持 `SUPPORTED_BUNDLE_VERSIONS=[1,2]`、边车常量）；`readBundleFile()` 检查 `file.size` → `file.text()` + `JSON.parse` → format/version 校验；P4 增 `exportBundleZip()` / `readBundleZipFile()`（JSZip 打包 / 解包，主包、边车、ZIP 总大小统一 500 MB 校验）。
+- 后端：`server/index.js` 音频边车导出路由、`/api/folders/import`、`/api/tts/import-sidecar` 均注册在全局 `express.json({limit:'2mb'})` **之前**（各自带 500mb 解析）；`server/folderBundle.js` 的 `createImportRouter()` 含校验 / 导入路由与 DB 提交后的边车落盘。
 - 前端超时：`src/api/index.js:87-101` `validateFolderBundle` / `importFolder` 放宽到 120000 ms。
 
 ### 6.3 页面关闭兜底投递：`sendCanvasStrokesBeacon()`
@@ -308,7 +305,6 @@
 | `VITE_API_BASE_URL`                                           | `src/api/index.js:1-2`                                     | `/api`                                                                |
 | `VITE_FOCUS_EDITOR`                                           | `vite.config.js:118`                                       | 未设（默认关闭编辑器置前）                                            |
 | `LOCALAPPDATA`                                                | `vite.config.js:24`                                        | 定位 VS Code / CodeBuddy 用户级安装                                   |
-| `TXT_DIR` / `FOLDER_ID`                                       | `scripts/reimport_all.cjs:8,10`                            | `D:\PythonFiles\temp\2021.10分散` / 空                                |
 | `ProgramFiles`                                                | `scripts/start-all.py:55`、`scripts/restart-backend.py:56` | `C:\Program Files`                                                    |
 | `PYTHONUTF8`                                                  | `scripts/bat/*.bat:46/50`                                  | `1`（启动 PDF 服务前设置）                                            |
 | `PYTHONIOENCODING`                                            | `server/index.js:1200`（注入子进程）                       | `utf-8`                                                               |
@@ -318,8 +314,7 @@
 - `server/index.js:3` `import 'dotenv/config'` 加载项目根 `.env`。
 - `vite.config.js:195-209` `@` alias → `./src`；`server: { host:'0.0.0.0', port:5173 }`；`/api` 代理。
 - `jsconfig.json:1-8` `@/* → ./src/*`，排除 `node_modules` / `dist`。
-- `vitest.config.js:1-14` `mergeConfig(viteConfig, ...)`、`environment:'jsdom'`、排除 `e2e/**`——⚠️ vitest 也会加载 `vite.config.js` 里的编辑器 / pythonw 探测与插件。
-- `playwright.config.js:13-44,100-109` `testDir:'./e2e'`；`baseURL = CI ? http://localhost:4173 : http://localhost:5173`；`webServer.command = CI ? 'npm run preview' : 'npm run dev'`；`reuseExistingServer: !CI`。
+- `vitest.config.js:1-12` `mergeConfig(viteConfig, ...)`、`environment:'jsdom'`——⚠️ vitest 也会加载 `vite.config.js` 里的编辑器 / pythonw 探测与插件。
 
 ### 7.3 `.gitignore` 中与磁盘相关的忽略项
 
@@ -335,10 +330,9 @@
 2. **MySQL datadir**：把 `mysql-data/` 整目录随项目复制，并确认 `my.ini` 的 `datadir` 指向新路径、`NT AUTHORITY\NetworkService` 有写权限，见 `docs/migrate-to-new-pc.md:264-273`。
 3. **`server/index.js:1065`**：`PYTHON_HOME` 常量（或用同名环境变量覆盖）。
 4. **`scripts/bat/start-all.bat` / `stop-all.bat`**：`PROJECT_DIR`、`VENV_PY` 两行写死路径。
-5. **`scripts/reimport_all.cjs:8,10`**：`TXT_DIR` / `FOLDER_ID`（仅用一次性导入时）。
-6. **编辑器 / pythonw 探测**：`vite.config.js:26-31` 的 VS Code / CodeBuddy 候选路径、`:99-104` 的 `.venv` 候选路径（一般靠 `where` 兜底，不必改）。
-7. **`.tts-cache/`**：可选随项目迁移；不迁移也能重建（下次朗读重新合成）。
-8. **`db/language_learning.sql`**：数据备份，Git 同步；新库需先 `/api/init` 或导入 SQL，再重启后端补列。
+5. **编辑器 / pythonw 探测**：`vite.config.js:26-31` 的 VS Code / CodeBuddy 候选路径、`:99-104` 的 `.venv` 候选路径（一般靠 `where` 兜底，不必改）。
+6. **`.tts-cache/`**：可选随项目迁移；不迁移也能重建（下次朗读重新合成）。
+7. **`db/language_learning.sql`**：数据备份，Git 同步；新库需先 `/api/init` 或导入 SQL，再重启后端补列。
 9. **`netsh` 防火墙放行 5173**（LAN 访问需要，见 §1）。
 10. **导出文件目录**：`server/pdf_service.py:109` `EXPORT_IMAGE_DIR = D:\EdgeDownload\外刊内容导出`（PDF / 图片 / 视频 / 字幕共用）；新机若不存在该盘/目录，后端会自动创建，需保证运行 PDF 服务的账号对该路径有写权限（`FILE-09`）。
 
@@ -373,8 +367,7 @@
 | 唯一的 pip 安装说明                                        | `docs/python-env.md:29-34` `pip install fastapi "uvicorn[standard]" PyMuPDF reportlab` / `pywin32` / `edge-tts`                                                                                | 无版本锁定，新机装到不兼容版本（如 PyMuPDF 新版 `import fitz` 弃用）行为不一致                                                                            |
 | Python 侧依赖分布                                          | `server/pdf_service.py:66,71,89,458-460`（fastapi/fitz/收藏图片模块/uvicorn）、`server/pdf_export.py:35-42`（fitz/reportlab 全套）、`server/notes_pdf_export.py:80-87`、`server/tts_synth.py:20`（edge_tts） | 缺包时 PDF `/health` 返回 `ok:false`、导出 500；缺 edge_tts 时朗读每次 spawn 失败 |
 | Python 脚本**不读** `.env`                                 | 全仓 `*.py` 无 `import dotenv`；dotenv 只在 Node 侧 `server/db.js:2`                                                                                                                           | 别以为 `.env` 里的 Python 变量会自动生效，Python 环境变量须由父进程注入                                                                                   |
-| npm 侧                                                     | `package.json:15-24` 运行时依赖、`:25-35` devDeps 含 `@playwright/test`、`:36-38` `engines.node: ^20.19.0 \|\| >=22.12.0`                                                                      | Node 版本不满足时 Vite 直接退出；`node_modules`（`.gitignore:10`）不会随 Git 迁移，须 `npm install`                                                       |
-| Playwright 浏览器二进制                                    | `playwright.config.js:48-65` 定义 chromium/firefox/webkit；全仓无 `npx playwright install` / `PLAYWRIGHT_BROWSERS_PATH`                                                                        | 浏览器装在 `%LOCALAPPDATA%\ms-playwright`（用户目录，不在项目内），新机 `npm run test:e2e` 报 "Executable doesn't exist"，须手动 `npx playwright install` |
+| npm 侧 | `package.json:15-35` 运行时依赖与 devDeps、`:36-38` `engines.node: ^20.19.0 \|\| >=22.12.0` | Node 版本不满足时 Vite 直接退出；`node_modules`（`.gitignore:10`）不会随 Git 迁移，须 `npm install` |
 
 ### 10.2 venv 在项目外且绑定旧机绝对路径（整包复制必丢）
 
@@ -439,19 +432,19 @@
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 3000 | `vite.config.js:205`（proxy）、`scripts/start-all.py:39`、`scripts/stop-all.py:61`、`scripts/restart-backend.py:42`、`server/index.js:38`         |
 | 5057 | `src/utils/pdfService.js:3`（前端共用）、`server/pdf_service.py:105,460`、`scripts/start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
-| 5173 | `vite.config.js:202`、`playwright.config.js:37,107`、`scripts/start-all.py:40,357`、`scripts/stop-all.py:60`                                      |
-| 3306 | `server/db.js:6`、`scripts/start-all.py:41`、`scripts/stop-all.py:122`、`reimport_all.cjs:25`                                                     |
+| 5173 | `vite.config.js:202`、`scripts/start-all.py:40,357`、`scripts/stop-all.py:60`                                                                     |
+| 3306 | `server/db.js:6`、`scripts/start-all.py:41`、`scripts/stop-all.py:122`                                                                            |
 
 - **项目里没有任何中央配置模块**（无 `config.js` / `config.py` / `settings.*` / `constants.*`，无 `.env` / `.env.example`）。
-- **已经可以 env 覆盖的**：DB 五项、后端端口 `SERVER_PORT`、`PYTHON_HOME`、`TXT_DIR`、`FOLDER_ID`、`LOCALAPPDATA`、`VITE_FOCUS_EDITOR`、`CI`。
+- **已经可以 env 覆盖的**：DB 五项、后端端口 `SERVER_PORT`、`PYTHON_HOME`、`LOCALAPPDATA`、`VITE_FOCUS_EDITOR`。
 - **完全不可 env 覆盖的**：PDF 端口 5057、前端端口 5173、代理目标 3000、四个 Python 启停脚本里的端口、MySQL 服务名、两个 bat 的 `PROJECT_DIR`/`VENV_PY`、前端 `PDF_SERVICE`。
 
 ### 11.2 结论：**部分可行，但「只改一个文件、零重建、全端生效」目前做不到**
 
 ✅ **可以用一个文件统一的部分**（成本：增加适配代码，不改架构）：
 
-- 四个端口 + DB 连接 + `PYTHON_HOME`/`TXT_DIR`：这些本就是常量或已 env 化，统一写进一份 `.env`（Node 侧已有 `dotenv@^17.4.2`），再让 4 个 Python 脚本读它（引入 `python-dotenv` 或手写十几行解析），两个 bat 改为 `%~dp0..` 相对推导 + 从同一文件读取。**收敛到 1 个 `.env` 现实可行。**
-- 路径/EXE 类大多是「动态探测 + 硬编码兜底」（`where code`、`shutil.which`），真正必须改的硬编码只剩 bat 的 `PROJECT_DIR`/`VENV_PY`、`server/index.js` 的 `PYTHON_HOME` 默认值、`reimport_all.cjs` 的 `TXT_DIR`——可归到同一文件。
+- 四个端口 + DB 连接 + `PYTHON_HOME`：这些本就是常量或已 env 化，统一写进一份 `.env`（Node 侧已有 `dotenv@^17.4.2`），再让 4 个 Python 脚本读它（引入 `python-dotenv` 或手写十几行解析），两个 bat 改为 `%~dp0..` 相对推导 + 从同一文件读取。**收敛到 1 个 `.env` 现实可行。**
+- 路径/EXE 类大多是「动态探测 + 硬编码兜底」（`where code`、`shutil.which`），真正必须改的硬编码只剩 bat 的 `PROJECT_DIR`/`VENV_PY`、`server/index.js` 的 `PYTHON_HOME` 默认值——可归到同一文件。
 
 ❌ **无法靠单一接口文件解决的部分**（必须另做安装/环境步骤）：
 
@@ -497,19 +490,16 @@
 | 换 Python 解释器 / 虚拟环境        | `PATH-01` `PATH-04` `PATH-10` `ENV-03`  | `server/index.js:1065`、两个 `.bat`、`scripts/start-all.py:328`                                                 |
 | 换数据库连接（密码 / 端口 / 库名） | `ENV-01` `PORT-01`                      | 项目根 `.env`（新建）、`server/db.js:5-9`                                                                      |
 | 改后端端口                         | `PORT-02` `ENV-02`                      | `.env` 的 `SERVER_PORT` + `vite.config.js:205` 代理 target                                                     |
-| 改前端端口                         | `PORT-03`                               | `vite.config.js:202`、`start-all.py:40,357`、`stop-all.py:60`、`playwright.config.js:37,107`                   |
+| 改前端端口                         | `PORT-03`                               | `vite.config.js:202`、`start-all.py:40,357`、`stop-all.py:60`                                                  |
 | 改 PDF 端口                        | `PORT-04` `FE-01`                       | `server/pdf_service.py:105`、`src/utils/pdfService.js:3`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
 | 换导出文件目录（PDF/图/视频/字幕） | `FILE-09` `PORT-04` `FE-01` `FE-07`    | `server/pdf_service.py:109` `EXPORT_IMAGE_DIR`；`NotePanel.vue:13,252`、`PdfExportButton.vue:170`、`VideoDemoPage.vue:105,190` 的目录文案同步改 |
 | 换 MySQL 数据目录 / 服务名         | `FILE-01` `PROC-08` `PATH-11` `PATH-12` | `my.ini` 的 `datadir` + ACL 授权 + `start-all.py:66-86,214-222`                                                |
 | 换编辑器（VS Code→Cursor 等）      | `EXE-01` `EXE-02` `EXE-03`              | `vite.config.js:26-31`、`focus_editor.py:207`                                                                  |
-| 装依赖 / 补 pip 包                 | `DEP-01` `DEP-02` `DEP-03` `DEP-04`     | 新机 `python -m venv` + `pip install`、`npm install`、`npx playwright install`                                 |
+| 装依赖 / 补 pip 包                 | `DEP-01` `DEP-02` `DEP-03`              | 新机 `python -m venv` + `pip install`、`npm install`                                                          |
 | 解决 PDF 中文方框 / PNG 音标方框  | `PATH-12` `FILE-06`                     | `pdf_export.py:56`/`notes_pdf_export.py:96` 字体 + 阅读器；`favorites_png_export.py:68-83` Arial/DejaVuSans   |
 | 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1200`                                                             |
 | 无外网时哪些功能失效               | `NET-01`~`NET-05`                       | 有道查词 / 联想词仍走服务端，单词发音浏览器直连 dictvoice；edge-tts / AI 站点 URL 通常不动，只需放通网络       |
-| 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-10`               | 需架构改造，见 §11 可行性评估                                                                                  |
-| 启停公网部署（nginx/隧道）          | `PROC-09` `PROC-10` `PROC-02`           | `deploy/start-public.py` / `deploy/stop-public.py`（手动启停，不设开机自启）                                    |
-| 设置公网登录凭据 / 登录页           | `ENV-11`~`ENV-15` `FILE-10` `PROC-11`   | `deploy/set-auth-password.py` → `.env`；`public/login.html` → `dist/login.html`；后端 `/api/auth/*`              |
-| 查 / 迁移 Quick Tunnel 地址         | `FILE-11` `PROC-09`                     | `logs\quick-tunnel-url\quick-tunnel-url.txt`；改路径需同步改两个部署脚本和本文                                 |
+| 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-09`               | 需架构改造，见 §11 可行性评估                                                                                  |
 
 ### 12.2 路径 / 解释器类（PATH）
 
@@ -556,17 +546,6 @@
 | 覆盖方式 | 无（固定 server 目录下）                                                             |
 | 移植动作 | 可选：随项目拷贝以保留音频；不拷也能重建（下次朗读重新合成）                         |
 | 失败症状 | 目录不可写时合成结果无法落盘，每次朗读都重新在线合成（慢但不崩）                     |
-
-#### `PATH-07` TXT 导入源目录 `TXT_DIR`
-
-| 字段     | 内容                                                                                         |
-| -------- | -------------------------------------------------------------------------------------------- |
-| 位置     | `scripts/reimport_all.cjs:8` `process.env.TXT_DIR \|\| 'D:\\PythonFiles\\temp\\2021.10分散'` |
-| 作用     | 一次性 TXT 批量导入脚本的源目录（非日常运行路径）                                            |
-| 当前值   | `D:\PythonFiles\temp\2021.10分散`                                                            |
-| 覆盖方式 | ✅ 环境变量 `TXT_DIR`                                                                        |
-| 移植动作 | 仅用导入功能时设 `TXT_DIR=<新目录>`；`:17-21` 会校验目录存在，不存在直接退出                 |
-| 失败症状 | 控制台「TXT 目录不存在」并 exit(1)                                                           |
 
 #### `PATH-08` bat 项目根 `PROJECT_DIR`
 
@@ -638,14 +617,14 @@
 
 #### `PORT-01` MySQL 端口 3306
 
-| 字段     | 内容                                                                                  |
-| -------- | ------------------------------------------------------------------------------------- |
-| 位置     | `server/db.js:6`、`scripts/start-all.py:41`、`stop-all.py:122`、`reimport_all.cjs:25` |
-| 作用     | 数据库连接端口 + 启停脚本的端口探测 / 强杀目标                                        |
-| 当前值   | `3306`                                                                                |
-| 覆盖方式 | 部分：`DB_PORT` 可改 db.js / reimport（`.env`）；**启停脚本里写死**                   |
-| 移植动作 | 改端口需同时改 4 处；默认建议保留 3306                                                |
-| 失败症状 | 端口不一致 → 后端连不上库；`stop-all.py` 强杀占 3306 的其它进程（有害）               |
+| 字段     | 内容                                                                     |
+| -------- | ------------------------------------------------------------------------ |
+| 位置     | `server/db.js:6`、`scripts/start-all.py:41`、`stop-all.py:122`          |
+| 作用     | 数据库连接端口 + 启停脚本的端口探测 / 强杀目标                          |
+| 当前值   | `3306`                                                                   |
+| 覆盖方式 | 部分：`DB_PORT` 可改 db.js（`.env`）；**启停脚本里写死**                 |
+| 移植动作 | 改端口需同时改 3 处；默认建议保留 3306                                  |
+| 失败症状 | 端口不一致 → 后端连不上库；`stop-all.py` 强杀占 3306 的其它进程（有害） |
 
 #### `PORT-02` 后端端口 3000
 
@@ -660,14 +639,14 @@
 
 #### `PORT-03` 前端端口 5173
 
-| 字段     | 内容                                                                                         |
-| -------- | -------------------------------------------------------------------------------------------- |
-| 位置     | `vite.config.js:202`、`start-all.py:40,357`、`stop-all.py:60`、`playwright.config.js:37,107` |
-| 作用     | Vite 监听（`0.0.0.0`，LAN 可达）+ 浏览器打开地址 + E2E baseURL                               |
-| 当前值   | `5173`（CI 预览用 4173）                                                                     |
-| 覆盖方式 | ❌ 硬编码，需改多处                                                                          |
-| 移植动作 | 改端口须同步浏览器 URL、停止脚本、E2E 配置；LAN 访问需防火墙放行（见 §1）                    |
-| 失败症状 | 浏览器打开旧端口无响应；E2E 测试连不上                                                       |
+| 字段     | 内容                                                                         |
+| -------- | ---------------------------------------------------------------------------- |
+| 位置     | `vite.config.js:202`、`start-all.py:40,357`、`stop-all.py:60`                |
+| 作用     | Vite 监听（`0.0.0.0`，LAN 可达）+ 浏览器打开地址                             |
+| 当前值   | `5173`                                                                       |
+| 覆盖方式 | ❌ 硬编码，需改多处                                                          |
+| 移植动作 | 改端口须同步浏览器 URL、停止脚本；LAN 访问需防火墙放行（见 §1）              |
+| 失败症状 | 浏览器打开旧端口无响应                                                       |
 
 #### `PORT-04` PDF 服务端口 5057
 
@@ -679,17 +658,6 @@
 | 覆盖方式 | ❌ 全硬编码；前端那处还需**重新构建**（见 `FE-01`）                                                                               |
 | 移植动作 | 改端口要改 5 处；一般保持默认，确保 5057 未被占用                                                                                 |
 | 失败症状 | PDF 按钮红灯「服务未启动」；PDF / 集中视图图片导出无反应                                                                       |
-
-#### `PORT-05` 预览端口 4173
-
-| 字段     | 内容                               |
-| -------- | ---------------------------------- |
-| 位置     | `playwright.config.js:37,107`      |
-| 作用     | CI 环境下 `npm run preview` 的端口 |
-| 当前值   | `4173`                             |
-| 覆盖方式 | ❌ 硬编码                          |
-| 移植动作 | 一般不动；仅 CI 流水线端口冲突时改 |
-| 失败症状 | E2E 在 CI 连不上预览服务           |
 
 ### 12.4 环境变量类（ENV）
 
@@ -759,17 +727,6 @@
 | 移植动作 | 无需改；新机用户目录自动不同                           |
 | 失败症状 | 缺失时少一组候选路径，靠 `where code` 兜底             |
 
-#### `ENV-07` TXT 导入 `TXT_DIR` / `FOLDER_ID`
-
-| 字段     | 内容                                                       |
-| -------- | ---------------------------------------------------------- |
-| 位置     | `scripts/reimport_all.cjs:8,10`                            |
-| 作用     | 一次性导入的源目录与目标文件夹 ID                          |
-| 当前值   | `TXT_DIR` 见 `PATH-07`；`FOLDER_ID` 空（**必须显式设置**） |
-| 覆盖方式 | ✅ env                                                     |
-| 移植动作 | 用导入功能时两个都要设                                     |
-| 失败症状 | `FOLDER_ID` 空 → 控制台报错 exit(1)（`:12-15`）            |
-
 #### `ENV-08` `ProgramFiles`
 
 | 字段     | 内容                                               |
@@ -791,72 +748,6 @@
 | 覆盖方式 | ✅ env（但 PDF 服务等其它 Python 进程未被 Node 注入，靠 bat 或系统环境）          |
 | 移植动作 | GBK locale 新机上建议系统级设 `PYTHONUTF8=1`                                      |
 | 失败症状 | 中文日志乱码或 `UnicodeEncodeError`（见 `LOC-01`~`03`）                           |
-
-#### `ENV-10` `CI`
-
-| 字段     | 内容                                                  |
-| -------- | ----------------------------------------------------- |
-| 位置     | `playwright.config.js:25,27,29,37,43,106-108`（8 处） |
-| 作用     | 切换 E2E 的 baseURL / webServer 命令 / 端口           |
-| 当前值   | 未设（本地 dev 模式）                                 |
-| 覆盖方式 | ✅ env（CI 系统自动设）                               |
-| 移植动作 | 无需改                                                |
-| 失败症状 | 无                                                    |
-
-#### `ENV-11` 登录用户名 `AUTH_USER`
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `server/auth.js:10,71,129,135`；`deploy/set-auth-password.py:20,49` |
-| 作用     | 表单登录的用户名，登录页输入与 Cookie 校验都用它比对 |
-| 当前值   | `llreader`（`.env`，已 gitignore） |
-| 覆盖方式 | ✅ `.env`；运行 `python deploy\set-auth-password.py <用户名> <密码>` 更新 |
-| 移植动作 | 新机运行设置脚本重新生成；不要写进前端代码 |
-| 失败症状 | 用户名不匹配 → 登录 401；改后旧 Cookie 失效（需重新登录） |
-
-#### `ENV-12` 登录密码盐 `AUTH_PW_SALT`
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `server/auth.js:11,28`；`deploy/set-auth-password.py:20,60` |
-| 作用     | PBKDF2 密码哈希的随机盐（16 字节 → 32 位 hex） |
-| 当前值   | `.env` 中 32 位 hex（已 gitignore） |
-| 覆盖方式 | ✅ 设置脚本自动生成；不要手工填 |
-| 移植动作 | 新机重新生成；与 `AUTH_PW_HASH` 必须成对 |
-| 失败症状 | 盐/哈希不匹配 → 正确密码也 401；缺盐 → 登录返回 503 |
-
-#### `ENV-13` 登录密码哈希 `AUTH_PW_HASH`
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `server/auth.js:12,29-32`；`deploy/set-auth-password.py:20,61-62` |
-| 作用     | PBKDF2-HMAC-SHA256（120000 次、32 字节）的密码哈希，比较用 `timingSafeEqual` |
-| 当前值   | `.env` 中 64 位 hex（已 gitignore） |
-| 覆盖方式 | ✅ 设置脚本自动生成；不保存明文 |
-| 移植动作 | 新机重新运行设置脚本；明文密码只在命令行/登录请求体出现 |
-| 失败症状 | 哈希错误/长度不是 32 字节 → 登录 401；缺值 → 503 |
-
-#### `ENV-14` Cookie 签名密钥 `AUTH_SESSION_SECRET`
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `server/auth.js:13,36,61`；`deploy/set-auth-password.py:20,55-58,68` |
-| 作用     | 对 `ll_session` Cookie 载荷做 HMAC-SHA256 签名，防止伪造 |
-| 当前值   | `.env` 中 64 位 hex（已 gitignore，首次生成后保留） |
-| 覆盖方式 | ✅ 设置脚本生成；已存在则不覆盖 |
-| 移植动作 | 新机首次生成；跨机复制 `.env` 可保持旧 Cookie 有效（不推荐） |
-| 失败症状 | 缺失 → 登录 503 / 所有 Cookie 无效；变更 → 所有旧会话立即失效 |
-
-#### `ENV-15` Cookie Secure 开关 `AUTH_COOKIE_SECURE`
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `server/auth.js:14,109` |
-| 作用     | 控制 `ll_session` 是否带 `Secure` 标志 |
-| 当前值   | 未设，默认 `1`（HTTPS 部署；公网/Quick Tunnel 保持默认） |
-| 覆盖方式 | ✅ `.env` 设 `AUTH_COOKIE_SECURE=0` 仅用于本机 HTTP 调试 |
-| 移植动作 | 新机 HTTPS 部署无需改 |
-| 失败症状 | HTTP 调试时设 1 → 浏览器不回传 Cookie，登录后又跳回登录页 |
 
 ### 12.5 文件 / 目录类（FILE）
 
@@ -895,14 +786,14 @@
 
 #### `FILE-04` 日志目录 `logs/`
 
-| 字段     | 内容                                                                                                  |
-| -------- | ----------------------------------------------------------------------------------------------------- |
-| 位置     | `scripts/start-all.py:156-178` `launch()`；两个 `.bat` 重定向；`deploy/run-quick-tunnel.py:24,45-47` |
-| 作用     | 后端 / 前端 / 启停脚本输出日志，以及 Quick Tunnel 当前地址                                            |
-| 当前值   | `<项目根>\logs` 已存在；`.log` 运行时生成；地址文件为 `logs\quick-tunnel-url\quick-tunnel-url.txt`    |
-| 覆盖方式 | 无（固定项目根下）                                                                                    |
-| 移植动作 | 无需改；排查问题时看这里，查公网地址看 `FILE-11`                                                     |
-| 失败症状 | 无日志时先确认是否绕过 bat 直接跑 .py（此时无重定向）；隧道地址找不到时看 `FILE-11`                  |
+| 字段     | 内容                                                                                     |
+| -------- | ---------------------------------------------------------------------------------------- |
+| 位置     | `scripts/start-all.py:156-178` `launch()`；`scripts/bat/start-all.bat`、`stop-all.bat` 重定向 |
+| 作用     | 本地后端 / 前端 / 启停脚本输出日志                                                        |
+| 当前值   | `<项目根>\logs`；`.log` 运行时生成；无公网部署状态文件                                   |
+| 覆盖方式 | 无（固定项目根下）                                                                       |
+| 移植动作 | 无需改；排查本地启动问题时看这里                                                         |
+| 失败症状 | 无日志时先确认是否绕过 bat 直接跑 .py（此时无重定向）                                    |
 
 #### `FILE-05` `__pycache__/` / `*.pyc`
 
@@ -926,17 +817,6 @@
 | 移植动作 | 确认新机 PDF 阅读器有中文字形，并有 Arial / DejaVuSans；缺字时改嵌入 TTF（见 §10.3）                                        |
 | 失败症状 | 中文空白或方框（tofu）；PNG 批注音标变黑框（Arial / DejaVuSans 都不存在时）                                                 |
 
-#### `FILE-07` Playwright 浏览器二进制
-
-| 字段     | 内容                                                                                         |
-| -------- | -------------------------------------------------------------------------------------------- |
-| 位置     | 默认 `%LOCALAPPDATA%\ms-playwright`（项目外用户目录）；`playwright.config.js:48-65` 定义项目 |
-| 作用     | E2E 测试的浏览器                                                                             |
-| 当前值   | 用户目录下（不在项目内）                                                                     |
-| 覆盖方式 | 环境变量 `PLAYWRIGHT_BROWSERS_PATH`（当前未用）                                              |
-| 移植动作 | 新机执行 `npx playwright install`                                                            |
-| 失败症状 | E2E 报 "Executable doesn't exist"                                                            |
-
 #### `FILE-08` Git 配置 `.git/config`
 
 | 字段     | 内容                                                                            |
@@ -958,28 +838,6 @@
 | 覆盖方式 | ❌ 需改代码常量 `EXPORT_IMAGE_DIR`（未走环境变量 / `.env`）                                                                             |
 | 移植动作 | 新机若无 D 盘或想换目录，改常量；确认启动 PDF 服务的账号对该目录有写权限；前端目录文案（`NotePanel.vue:13,252`、`PdfExportButton.vue:171-172`、`VideoDemoPage.vue:106,190`）同步改 |
 | 失败症状 | 导出报「落盘失败 / 保存文件失败」（权限 / 路径不存在 / 盘符不对）；图片目录混入旧页 → 检查 `NN_` 前缀清理逻辑；文件名缺字符 → 检查 `_safe_export_name()` 非法字符集合 |
-
-#### `FILE-10` 自定义登录页 `public/login.html`
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `public/login.html:7,99,130`；构建产物 `dist/login.html` |
-| 作用     | 公网表单登录页：用户名/密码输入框（可直接粘贴）、错误提示、登录后回跳 `?next=` 指定路径 |
-| 当前值   | 中文界面；提交到同源 `POST /api/auth/login`；不内置任何明文密码 |
-| 覆盖方式 | ✅ 直接改 HTML/CSS/JS；`npm run build` 后生效 |
-| 移植动作 | 新机 `npm ci && npm run build` 生成 `dist/login.html`；nginx `locations.conf` 的 `location = /login.html` 必须匿名放行 |
-| 失败症状 | 登录页 404 → 没构建或 root 指错；登录后不跳转 → 检查 `safeNext()` 与 `/api/auth/login` 响应；页面出现密码 → 说明有人违规写了明文，立即删除 |
-
-#### `FILE-11` Quick Tunnel 地址文件 `logs/quick-tunnel-url/quick-tunnel-url.txt`
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `deploy/run-quick-tunnel.py:24,44-47,53-57`、`deploy/start-public.py:33,289-292` |
-| 作用     | 保存当前 Quick Tunnel 临时公网地址，供 `start-public.py` 打印、运维脚本和用户读取 |
-| 当前值   | `logs/quick-tunnel-url/quick-tunnel-url.txt`；纯文本一行 URL；新守护启动时清空，抓到地址后覆盖写 |
-| 覆盖方式 | 无（脚本内 `URL_FILE` 常量）；改路径必须同步改 `run-quick-tunnel.py`、`start-public.py` 和文档 |
-| 移植动作 | 保留 `logs/quick-tunnel-url/` 目录结构；运行隧道守护的账号需有写权限 |
-| 失败症状 | 文件不存在或为空 → `start-public.py` 报 30s 内未获得新 URL；脚本仍读旧路径 → 地址不再更新 |
 
 ### 12.6 进程 / 命令类（PROC）
 
@@ -1071,39 +929,6 @@
 | 移植动作 | 新机服务名不同且探测受限时走 `mysqld` 直接拉起分支                         |
 | 失败症状 | 服务名错 → `net start` 失败；但会回退直接拉起 mysqld                       |
 
-#### `PROC-09` `start-public.py` 公网部署启动
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `deploy/start-public.py:30-33`（`NGINX_DIR` / `CLOUDFLARED` / `URL_FILE` 常量）、`:223` `start_mysql()`、`:255` `start_nginx()`、`:297` `start_tunnel()`、`:326-328` `main()` / `--no-tunnel` |
-| 作用     | 按 MySQL(3306)→后端(3000)→PDF(5057)→nginx(80/443/8080)→Quick Tunnel（默认，可 `--no-tunnel` 跳过）顺序幂等拉起；轮询端口与 `/api/health`、PDF `/health`、8080 `/healthz`，打印公网地址；手动执行，不设开机自启 |
-| 当前值   | `NGINX_DIR=C:\nginx`、`CLOUDFLARED=C:\cloudflared\cloudflared.exe`（均支持 `LL_NGINX_DIR` / `LL_CLOUDFLARED` 环境变量覆盖）；Tunnel 脚本 `deploy/run-quick-tunnel.py`；日志 `logs/backend.log`、`logs/pdf_service.log`、`logs/quick-tunnel.log`；地址文件 `logs/quick-tunnel-url/quick-tunnel-url.txt`（见 `FILE-11`） |
-| 覆盖方式 | ✅ 环境变量 `LL_NGINX_DIR`、`LL_CLOUDFLARED`；`--no-tunnel` 只要 443 直出 |
-| 移植动作 | 新机确认 `C:\nginx\nginx.exe` 与 `C:\cloudflared\cloudflared.exe` 路径或改代码/设环境变量；venv 放项目父目录；`deploy/nginx/nginx.conf` 内项目路径按 §13 替换 |
-| 失败症状 | nginx 未找到 → 跳过且 80/443 检查失败；PDF venv 缺依赖 → 5057 起不来；隧道 30s 无新地址 → 看 `logs/quick-tunnel.log`；443 直出用 `--no-tunnel`；`start-production.py` 仅作手动兼容入口保留，不设开机自启 |
-
-#### `PROC-10` `stop-public.py` 公网部署停止
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `deploy/stop-public.py:26,31`（`NGINX_DIR` / `NGINX_PORTS`）、`:121` `stop_tunnel()`、`:142` `stop_nginx()`、`:169` `stop_mysql()`、`:194-198` `main()` / `--entry-only` / `--keep-db` |
-| 作用     | 依次停隧道守护（命令行含 `run-quick-tunnel.py` 的 python/pythonw）与 `cloudflared.exe` → nginx（`nginx -s stop`，兜底按 80/443/8080 端口 taskkill）→ 后端 3000 → PDF 5057 → MySQL；**不管理 Vite 5173** |
-| 当前值   | 默认停止全部公网服务；相似 `stop-all.py` 的端口定位方式（`netstat -ano` + `taskkill /PID`），MySQL 同 `net stop` / 非管理员强杀 3306 |
-| 覆盖方式 | ✅ `--entry-only` 仅停隧道+nginx；`--keep-db` 保留 MySQL；环境变量 `LL_NGINX_DIR` |
-| 移植动作 | 新机改 `NGINX_DIR` 或用 `LL_NGINX_DIR`；非管理员停 MySQL 会失败（与服务账号/权限有关，同 `PROC-02`） |
-| 失败症状 | 运行中的 `scripts/stop-all.py` 仍会停 3000/5057/MySQL 导致公网 502；`Stop-Process`/`taskkill` 需有权限；端口 8080 被其他程序占用时会误判为 nginx |
-
-#### `PROC-11` `set-auth-password.py` 设置登录凭据
-
-| 字段     | 内容 |
-| -------- | ---- |
-| 位置     | `deploy/set-auth-password.py:17-20`（常量/键名）、`:46-72`（`main()` 生成盐/哈希/密钥并写 `.env`） |
-| 作用     | 为表单登录设置用户名/密码：PBKDF2-HMAC-SHA256（120000 次）生成 `AUTH_PW_SALT` / `AUTH_PW_HASH`，首次生成 `AUTH_SESSION_SECRET`；明文密码不写文件 |
-| 当前值   | `python deploy\set-auth-password.py llreader <密码>`；已在本机生成 `.env` 中的 `AUTH_*` |
-| 覆盖方式 | ✅ CLI 参数；交互式运行时密码用 `getpass` 不回显 |
-| 移植动作 | 新机必须重新运行；改密码后重启后端（`stop-public.py --entry-only` + `start-public.py`）才生效 |
-| 失败症状 | 登录接口 503 → `AUTH_*` 缺失；改密码后没重启 → 旧哈希仍生效；盐/哈希被手改坏 → 正确密码也 401 |
-
 ### 12.7 EXE / 编辑器类（EXE）
 
 #### `EXE-01` 编辑器 EXE 探测
@@ -1152,16 +977,16 @@
 | 移植动作 | 改 `PORT-04` 时同步此处并重新构建；LAN 设备用不了 PDF / 集中视图图片导出（仅 127.0.0.1）              |
 | 失败症状 | 地址错 → PDF 按钮红灯 / 集中视图图片导出报错「请先运行 scripts/start-all.py」                         |
 
-#### `FE-02` 浏览器下载（Blob）
+#### `FE-02` 浏览器下载（Blob / ZIP）
 
 | 字段     | 内容                                                                         |
 | -------- | ---------------------------------------------------------------------------- |
-| 位置     | 仅 `src/utils/folderBundle.js:70-79`（PDF / 图片 / 视频 / 字幕均已改后端落盘）  |
-| 作用     | 文件夹包导出：`Blob` → `createObjectURL` → 动态 `<a download>.click()`         |
-| 当前值   | 文件夹包 1s 后 revoke                                                          |
+| 位置     | 仅 `src/utils/folderBundle.js` `exportBundleZip()`（PDF / 图片 / 视频 / 字幕均已改后端落盘） |
+| 作用     | 文件夹包导出：主包 + 可选边车由 JSZip 打成 `.llfolder.zip` → `Blob` → `createObjectURL` → 动态 `<a download>.click()` |
+| 当前值   | `.llfolder.zip`，1s 后 revoke；ZIP 总大小 ≤ 500 MB                            |
 | 覆盖方式 | 无（纯前端）                                                                 |
-| 移植动作 | 无需改                                                                       |
-| 失败症状 | 下载无反应时检查浏览器下载权限 / Content-Disposition                         |
+| 移植动作 | 新机 `npm install` 需包含 `jszip`                                            |
+| 失败症状 | 下载无反应时检查浏览器下载权限；缺 jszip 报模块找不到                         |
 
 #### `FE-03` localStorage 键（16 个）
 
@@ -1174,16 +999,16 @@
 | 移植动作 | 无需迁移；新机等于全新状态（正常）                                                                                                                                  |
 | 失败症状 | 无（最多状态不恢复）                                                                                                                                                |
 
-#### `FE-04` 上传 / beacon 兜底
+#### `FE-04` 上传 / ZIP 解包 / beacon 兜底
 
 | 字段     | 内容                                                                                                   |
 | -------- | ------------------------------------------------------------------------------------------------------ |
-| 位置     | `FolderImportDialog.vue:13,65-95,140-146`、`folderBundle.js:6,27-48`、`src/api/index.js:87-101,200-217`|
-| 作用     | 文件夹包 100MB 上传校验 + 页面关闭时 `sendBeacon` 兜底投递笔迹                                         |
-| 当前值   | `MAX_BUNDLE_BYTES=100MB`，导入超时 120s                                                                |
+| 位置     | `FolderImportDialog.vue`（主包拖拽 / ZIP 分支）、`src/utils/folderBundle.js`（`readBundleFile` / `readBundleZipFile` / `readAudioSidecarFile`）、`src/api/index.js:87-110,200-217` |
+| 作用     | 文件夹包 / ZIP 上传预检（JSZip 自动解包） + 页面关闭时 `sendBeacon` 兜底投递笔迹                       |
+| 当前值   | `MAX_BUNDLE_BYTES=500MB`（主包 / 边车 / ZIP 统一），导入超时 120s                                       |
 | 覆盖方式 | 无                                                                                                     |
-| 移植动作 | 无需改                                                                                                 |
-| 失败症状 | 超限文件被前端预检拒绝；beacon 失败回退 `fetch keepalive`                                              |
+| 移植动作 | 新机 `npm install` 需包含 `jszip`                                                                      |
+| 失败症状 | 超限文件被前端预检拒绝；非法 ZIP 提示解包失败；beacon 失败回退 `fetch keepalive`                       |
 
 #### `FE-05` 查词后自动发音开关
 
@@ -1227,8 +1052,8 @@
 | 字段     | 内容                                                                                               |
 | -------- | -------------------------------------------------------------------------------------------------- |
 | 位置     | `package.json:15-38`（依赖 + `engines.node ^20.19.0 \|\| >=22.12.0`）；`node_modules` 已 gitignore |
-| 作用     | 前端 + 后端运行依赖（含视频样片原型 `mediabunny`，WebCodecs 编码，无外部 exe/端口）              |
-| 当前值   | 本机已 `npm install`（含新增 `mediabunny`）                                                        |
+| 作用     | 前端 + 后端运行依赖（含视频样片 `mediabunny`、文件夹包 ZIP `jszip`，无外部 exe/端口）              |
+| 当前值   | 本机已 `npm install`（含 `mediabunny` / `jszip`）                                                        |
 | 覆盖方式 | 装包                                                                                               |
 | 移植动作 | 新机先确认 Node 版本，再 `npm install`（旧 node_modules 含平台二进制，别直接拷）                   |
 | 失败症状 | Node 版本不符 Vite 退出；缺依赖启动报模块找不到                                                    |
@@ -1243,8 +1068,6 @@
 | 覆盖方式 | 装包（新机必须重装，不能只拷文件）                                                                |
 | 移植动作 | 新 venv 内 `pip install pywin32`                                                                  |
 | 失败症状 | 置前功能静默失效（exit(3)）；`resolvePythonw()` 跳过该候选                                        |
-
-#### `DEP-04` Playwright 浏览器（见 `FILE-07`）
 
 #### `NET-01` 有道查词
 
@@ -1276,7 +1099,7 @@
 | 作用     | 当前前端单词英 / 美发音浏览器直连播放；旧端点仅为旧客户端兼容                        |
 | 当前值   | `https://dict.youdao.com/dictvoice?audio=...&type=1|2`                               |
 | 覆盖方式 | ❌ 硬编码                                                                            |
-| 移植动作 | 放通浏览器到该域名的 443；公网部署需允许浏览器直连外部 HTTPS                         |
+| 移植动作 | 放通浏览器到该域名的 443；仅本地部署时同样需要外网访问该域名                         |
 | 失败症状 | 发音无声；自动播放可能被浏览器策略拦截；`play().catch()` 静默失败（无提示）          |
 
 #### `NET-04` Edge TTS
@@ -1342,7 +1165,7 @@
 
 - [ ] **1. 安装基础运行时**：确认 Node 满足 `^20.19.0 || >=22.12.0`（`DEP-02`）；安装 MySQL 8.0（`PROC-08`）；确认有 Python 3.11（`PATH-10`）。
 - [ ] **2. 重建 Python 环境**：`python -m venv <新路径>` → 激活 → `pip install fastapi "uvicorn[standard]" PyMuPDF reportlab pywin32 edge-tts`（`DEP-01/03`、`PATH-10`）。**不要复制旧 venv**。
-- [ ] **3. 安装前端依赖**：`npm install`（`DEP-02`）；需要 E2E 再 `npx playwright install`（`FILE-07`）。
+- [ ] **3. 安装前端依赖**：`npm install`（`DEP-02`）。
 - [ ] **4. 恢复数据库**：建库 `utf8mb4_unicode_ci` → 导入 `db/language_learning.sql` → 确认 `datadir` 与 ACL（`FILE-01/02`、`LOC-03`）。若整包拷 `mysql-data`，改 `my.ini datadir` + `icacls` 授权 `NetworkService`。
 - [ ] **5. 新建 `.env`**：按新机填 `DB_HOST/PORT/USER/PASSWORD/NAME`，需要时加 `SERVER_PORT`、`PYTHON_HOME`（`FILE-03`、`ENV-01/02/03`）。
 - [ ] **6. 修双击 bat 硬编码**：`start-all.bat`/`stop-all.bat` 的 `PROJECT_DIR`、`VENV_PY` 改新路径或改相对推导（`PATH-08/09`）。
@@ -1350,8 +1173,7 @@
 - [ ] **8. 核对编辑器路径**（可选）：换编辑器时改 `vite.config.js` 候选与 `focus_editor.py:207`；需要置前则装 pywin32 并设 `VITE_FOCUS_EDITOR=1`（`EXE-01/03`、`ENV-05`、`DEP-03`）。
 - [ ] **9. 网络可达性**：放通有道查词 / 联想词的 443（服务端）、有道 dictvoice 的 443（浏览器直连单词发音）、edge-tts WebSocket、AI 站点、Git SSH 22（`NET-01`~`05`）。
 - [ ] **10. 首次启动验证**：`python scripts/start-all.py`（或双击 bat）→ 确认 4 个端口 UP + `/api/health` 200 → 浏览器自动打开（`PROC-01/07`）。
-- [ ] **11. 功能冒烟**：登录首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
+- [ ] **11. 功能冒烟**：打开首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
 - [ ] **12. Win11/Server2022 特别检查**：`wmic` 是否可用；不可用则改写 `restart-pdf.py` 的 `parent_of()`（`PROC-04/06`）。
-- [ ] **13.（公网部署，可选）**：按 `markdown/DEPLOY_HANDOFF.md` §4 完成 nginx/证书/`llapp` 授权，运行 `python deploy\set-auth-password.py`（`PROC-11`）生成 `.env` 的 `AUTH_*`（`ENV-11`~`ENV-15`），确认 `dist/login.html`（`FILE-10`）已构建；改 `deploy/start-public.py`（`PROC-09`）/`stop-public.py`（`PROC-10`）的 `NGINX_DIR`/cloudflared 路径；Quick Tunnel 地址目录保持 `logs\quick-tunnel-url\`（`FILE-11`），不要改回旧路径；用 `python deploy\start-public.py`（或 `--no-tunnel`）启动、`python deploy\stop-public.py` 停止；**不设开机自启**。
 
-> 完成 1–11 后项目即可正常运行；第 12 步只影响「重启 PDF 服务」这一运维操作。若希望「以后只改一个文件就能移植」，需按 §11.3 做架构改造（当前做不到零重建）。
+> 完成 1–11 后项目即可正常运行；第 12 步只影响「重启 PDF 服务」这一运维操作。本项目仅本地 / 局域网部署，不含公网入口。若希望「以后只改一个文件就能移植」，需按 §11.3 做架构改造（当前做不到零重建）。

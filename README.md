@@ -11,14 +11,14 @@
 - **全文朗读视频样片原型（实验）** — 独立页面 `/video-demo`（也可从文章页顶部「导出」下拉 →「生成视频」新标签打开并自动带当前文章 ID），输入文章 ID 即可用**纯前端**把文章全部段落（默认全量，可下调）生成 MP4 样片：复用朗读三级缓存拿每段 mp3 + 词时间戳，Web Audio 按采样拼音轨，Canvas 逐帧画「正文同款样式：白底深字、行高 1.8、行内两端对齐、仅当前词 #fde047 黄底深字、跨段显示且段间空行、当前行固定并随朗读从下往上滚动」，1920×1080 / 30fps，字幕字号 42–108px 可调（默认 69），Mediabunny（WebCodecs）编码 H.264/AAC，并按当前朗读句匹配笔记卡片中文写入独立 WebVTT 字幕轨（SRT / ASS / LRC / VTT 外挂字幕与 MP4 均由后端直接写入 `D:\EdgeDownload\外刊内容导出`，不走浏览器下载；可勾选烧录到画面以便任意播放器直接可见）；收藏的笔记句在正文中加粗、在视频中以浅蓝底深蓝字显示；画面右侧可勾选烧录当前句笔记卡片的词汇列表（默认开启，取消后正文铺满全宽；每项浅灰边框白底卡片、左右贴栏边、无标题无前导点、过多时按句时长自动分页、`"X"意为"Y"` 仅显示为 `X：Y`（其它说明句原样，不写回笔记）、英文字母粗体其余常规字重、已标重点仅英文红色加粗，并一次性显示当前句高亮 / 下划线标注的原文与批注（批注换行保留）），不依赖后端 FFmpeg、不依赖页面 DOM。段间静音 300ms。用于验证方案可行性，尚未接入文章页正式导出；详见 [markdown/VIDEO_DEMO.md](./markdown/VIDEO_DEMO.md)
 - **智能单词查询** — 选中单词自动查询有道词典（音标、释义，无释义时回退整段翻译），LRU 缓存（2000 条）+ 请求去重 + 8 秒超时，T 键全局开关（工具栏「查词」下拉的「自动查词」项等价）；开关状态持久化（记住退出前状态，下次进入文章页恢复）；音标区悬停播放英式/美式发音；**查词后自动发音由左侧工具条喇叭按钮统一开关**（自动 / 手动查词共用同一入口，默认关闭、记住退出前状态下次恢复，关闭后只取消自动发音，不影响手动点音标播放）
 - **手动查词卡片** — 默认开启（进入文章页即显示，工具栏「查词」下拉主按钮同步呈 `primary` 高亮）；Ctrl+Shift+Z 或工具栏「查词」下拉的「手动查词」项开/关；**开关状态持久化**（与「自动查词」一同存 localStorage，下次进入文章页恢复退出前状态，不再固定默认）；卡片显示时**不自动聚焦输入框**，避免抢占焦点影响 T / k / i 等单字母快捷键。支持输入查词、联想词下拉（↑↓/Enter/Esc）、一键复制、**清空**（清空输入与查询结果）、任意拖动、位置记忆、TTS 自动发音；卡片开启时正文选中文本自动填入查询；查词后自动发音受左侧工具条喇叭按钮统一控制
-- **单词发音直连** — 划词卡片 / 批注悬停发音由浏览器 `audio` 直接请求有道 dictvoice，不再走 `/api/tts` 后端代理；缓存交给浏览器 HTTP 缓存，公网延迟更低。服务端 `/api/tts` 仅作旧客户端兼容端点保留
+- **单词发音直连** — 划词卡片 / 批注悬停发音由浏览器 `audio` 直接请求有道 dictvoice，不再走 `/api/tts` 后端代理；缓存交给浏览器 HTTP 缓存，本地发音延迟更低。服务端 `/api/tts` 仅作旧客户端兼容端点保留
 - **PDF 风格批注** — E 高亮（屏幕为「经典荧光笔」渐变 `#fff9b0→#fff176`，参考 `标注方式大全.html` 的 `.mark-yellow`，数据色记 `#FFEB3B`）/ W 下划线（红色 `#e74c3c`），自动填入查词释义，**创建时自动裁掉选中文本两端的标点 / 引号**（如 `"Hypocrisy` 只标注 `Hypocrisy`，`text` 与 `(startOffset, endOffset)` 同步收缩；词内 `don't` / `well-known` 不变），悬停 200ms 查看注释并自动发音，点击编辑 textarea，Enter（Shift+Enter 换行）/失焦保存，q 键删除（与红线共用统一仲裁，红线优先）
 - **两种批注类型** — `highlight`（高亮）和 `underline`（下划线），可互相叠加，同类型不可重叠
 - **PDF 导出** — 工具栏纯图标按钮（`src/components/icons/pdf文件.svg`，按钮内无「PDF」文字，功能与服务状态由悬停 `title` 提示），把正文与批注导出为 PDF：正文两端对齐且是可搜索的真实文本，批注落成 PDF 标准 Highlight / Underline 注释（悬浮可见批注内容），支持多页与跨行；**产物按五个独立片段顺序拼接，每个都从新的一页开始**：①「批注」——完全照网页三栏模式（三列、按正文顺序从上到下再从左到右），格内只放被标注原文，注释内容（含英 / 美音标、词性、释义）统一写进 PDF 标准黄色 Highlight 注释（批注章节不再用下划线），悬停即可查看且音标不再乱码；②「重点」（重点词汇，导出前实时读取 `articles.marks`，带 `#N` 编号）；③「句子」（收藏的笔记卡片内容拷贝，仅英文 + 中文，无词汇列表）；④ 文章正文（含原有批注）；⑤ 笔记全文（重点词汇标红）。PDF 导航目录为五个一级书签「批注 / 重点 / 句子 / 文章标题 / 笔记全文」，各指向该片段首页，打开即在阅读器目录跳转。由 Python 服务 `server/pdf_service.py`（端口 5057）生成并直接写入 `D:\EdgeDownload\外刊内容导出`（同名覆盖，不走浏览器下载）；顶部「收藏」按钮右侧另有「下载图片」按钮（无需进入收藏面板），可一键把**批注（含注释卡片内容）→ 重点 → 句子 → 原文**按顺序导出为**多张 PNG**，由 Python 后端直接写入 `D:\EdgeDownload\外刊内容导出`，每次覆盖旧图、不再下载 ZIP（原文片段按视频正文画面样式排版：白底深灰字、两端对齐、行高 1.8、段间空行，并按视频规则投影高亮红粗 / 红色下划线 / 收藏句蓝底 / 手画红线）——复用同一套 PDF 分页排版后逐页栅格化，滚动区外的内容也不会漏，详见 [PDF_EXPORT.md](./markdown/PDF_EXPORT.md)
 - **红线标记（选中标注）** — **永久开启**（`drawMode` 恒为 `true`，无开关按钮、无 Ctrl+R、无关闭按钮），SVG 覆盖层不拦截鼠标，正文可正常选中与批注 hover；**不支持手画**，标记只由「选中文本 + 按 `r`」生成；样式固定为红色波浪线 + 红色背景（细密波浪 `#e06c75` + 半透明红底 `rgba(224,108,117,0.15)`，参考 `下划线.html` 的 `.wavy-bg`），无样式切换控件 / 色板；**渲染**：由 SVG 覆盖层按段落字符区间锚点动态绘制红底矩形与波浪线路径，**不再使用 canvas 位图**，字号 / 折行 / 窗口缩放自动跟随；**加线方式**：在正文选中文本（选中本身无任何副作用，选区可跨段落），按 `r` 才在该行文字下方 5px 生成 `double` 笔迹（文字底部增加 2px，波浪线落在文字行盒底部下方；跨行拆成多条、跨段也可以），加线后自动清除选区避免粉色选区与红底割裂；**重合处理**：再次按 `r` 选中同一处（跨行按文本区间精确判定完全重合）→ 整组删除、不添加；部分重合 → 去掉所有重叠原线，按本次选区重新添加；不重合 → 直接添加；**删除**：鼠标悬停在红线上按 `q` 即整组删除（与批注共用统一仲裁，红线优先，只删红线不动批注）；笔迹按文章存 MySQL `canvas_strokes`，**每加一组 / 删一组 / 清空都立即入库**（串行写入、失败重试、页面关闭用 sendBeacon 兜底，切文章不会再丢）；旧格式笔迹加载时直接丢弃并覆盖入库、不再渲染；与 W 下划线批注、PDF 导出完全独立
 - **段落编号提示** — 鼠标悬停段落时在左侧显示「第 N 段」
 - **收藏文章** — SVG 书签图标切换收藏，数据持久化
-- **文件夹数据导入 / 导出（P0 + P1）** — 右键文件夹「导出文件夹…」或主区右键「导出全部文件夹…」下载纯 JSON 包（`.llfolder.json`，上限 100 MB）；「导入文件夹…」支持点击选择或**拖拽**数据包，预检后以统计卡片展示六类数据、跳过提示与卡片式目标位置选择。完整包含文件夹、文章（含 `notes` / `marks` / `type`）、批注、收藏、画布笔迹，不导回收站内容；ID 全量重生成、单事务、固定 `create-new`，支持导出整个 `root`。导入前 dry-run 校验引用完整性与批注偏移，详见 [FOLDER_IMPORT_EXPORT.md](./markdown/FOLDER_IMPORT_EXPORT.md)
+- **文件夹数据导入 / 导出（P0 + P1 + P3 + P4）** — 右键文件夹「导出文件夹（ZIP）」或「导出文件夹（含音频 ZIP）」、主区右键「导出全部文件夹（ZIP）」或「导出全部文件夹（含音频 ZIP）」始终下载**单个** `.llfolder.zip`（上限 500 MB；包内始终有纯 JSON 主包，含音频时再有 `.llaudio.json` 边车）；「导入文件夹」支持点击选择或**拖拽** ZIP 自动解包，也可继续导入独立 `.llfolder.json` / `.llaudio.json`，预检后以统计卡片展示六类数据、音频体积 / 未缓存段数、跳过提示与卡片式目标位置选择。完整包含文件夹、文章（含 `notes` / `marks` / `type`）、批注、收藏、画布笔迹，不导回收站内容；ID 全量重生成、单事务、固定 `create-new`，支持导出整个 `root`。导入前 dry-run 校验引用完整性与批注偏移，详见 [FOLDER_IMPORT_EXPORT.md](./markdown/FOLDER_IMPORT_EXPORT.md)
 - **统一反馈层** — 全站不再使用浏览器原生 `alert` / `confirm`：短消息统一为左上角卡片化 `ElMessage`（成功 / 失败 / 警告 / 进行中），导出与导入完成用带统计卡片的 `ElMessageBox` 结果弹窗，删除等不可逆操作用带红色危险按钮的确认弹窗；实现见 `src/utils/feedback.js`，外观在 `src/assets/base.css` 统一覆盖
 - **右侧面板（AI / 笔记）** — 右侧悬浮面板（46vw），由工具栏「AI」「笔记」开关互斥切换显示内容（面板内无标签栏；默认展开并显示笔记面板），L 键切换 AI 面板、k 键切换笔记面板（r 已改为加红线）：
   - **AI** — 仅元宝/豆包两个内嵌 iframe，常驻 DOM、切换只显隐不重建（无外部打开入口），当前站点记忆在 `localStorage.sidePanelState`
@@ -179,19 +179,18 @@ curl -X POST http://localhost:3000/api/init
 | `http://localhost:5173`   | 本机访问                               |
 | `http://192.168.x.x:5173` | 局域网（同一 WiFi/路由器）其他设备访问 |
 
-> 默认开发态是纯本地/局域网访问（Vite 5173）；已额外提供**公网部署方案**：nginx 监听 80/443，同源反代前端 `dist/`、Express 3000、PDF 5057，自定义表单登录 + 签名 Cookie + TLS。公网下 Express/PDF 只监听 `127.0.0.1`，不直接暴露。详见 [markdown/PUBLIC_DEPLOYMENT.md](./markdown/PUBLIC_DEPLOYMENT.md)。
+> 本项目**仅本地/局域网部署**：Vite 5173 提供页面，`/api` 代理到本机 Express 3000，`/pdf-api` 代理到本机 PDF 服务 5057。后端与 PDF 服务只监听 `127.0.0.1`，不提供公网入口、登录页、TLS 或内网穿透方案。
 
 **服务端口一览**
 
 | 端口 | 服务         | 绑定地址    | 说明                              |
 | ---- | ------------ | ----------- | --------------------------------- |
 | 3306 | MySQL80      | `127.0.0.1` | 数据库，仅本机                    |
-| 3000 | Express 后端 | `127.0.0.1` | 经 Vite 代理（`/api` → 3000）或 nginx 反代转发 |
-| 5173 | Vite 前端    | `0.0.0.0`   | 仅开发态；本机及局域网可访问      |
+| 3000 | Express 后端 | `127.0.0.1` | 经 Vite 代理（`/api` → 3000）访问 |
+| 5173 | Vite 前端    | `0.0.0.0`   | 本机及同一局域网设备可访问        |
 | 5057 | PDF 导出服务 | `127.0.0.1` | FastAPI，仅本机，前端走同源 `/pdf-api` |
-| 80/443 | nginx       | `0.0.0.0`   | 公网入口（表单登录 + 签名 Cookie + TLS），见部署文档 |
 
-> PDF 导出服务只监听本机；本机/公网用户都经同源 `/pdf-api` 前缀访问（Vite 或 nginx 反代），不会直连 `127.0.0.1:5057`。未启动 5057 时，工具栏 PDF 按钮显示红灯并提示，其余功能不受影响。
+> PDF 导出服务只监听本机；本机/局域网用户都经同源 `/pdf-api` 前缀访问（Vite 代理），不会直连 `127.0.0.1:5057`。未启动 5057 时，工具栏 PDF 按钮显示红灯并提示，其余功能不受影响。
 
 #### 谁能访问（局域网范围说明）
 
@@ -200,7 +199,7 @@ curl -X POST http://localhost:3000/api/init
 - 不同 WiFi / 不同路由器下的设备
 - 使用移动数据（4G/5G）的手机
 - 开启了"访客网络"隔离的 WiFi 设备
-- 公网任意设备（除非额外做内网穿透 / 部署到云服务器）
+- 公网设备（本项目不提供公网部署、内网穿透或云服务器方案）
 
 > 简单记：**同一 WiFi 或同一路由器 = 能连；跨网络或用流量 = 不能。**
 
@@ -323,7 +322,6 @@ Language-learning/
 │   ├── ARCHITECTURE.md       # 项目架构文档（详细）
 │   ├── ANNOTATION_MIRROR.md  # 正文 / 笔记英文行批注镜像实现说明
 │   ├── GIT_GUIDE.md          # Git 使用指南
-│   ├── TXT_IMPORT.md         # TXT 文章批量导入指南
 │   └── PDF_EXPORT.md         # PDF 导出功能（reportlab + PyMuPDF）
 ├── scripts/                  # 运维 / 导入脚本
 │   ├── start-all.py          # 一键启动（MySQL + 后端 + 前端 + PDF 服务）并打开浏览器
@@ -331,7 +329,6 @@ Language-learning/
 │   ├── restart-backend.py    # 只重启后端（3000）
 │   ├── restart-pdf.py        # 只重启 PDF 服务（5057；改了 server/*.py 用这个，start-all 会因端口已监听而跳过）
 │   ├── focus_editor.py       # 组件检查器跳转后把编辑器窗口置前（默认关闭，需 VITE_FOCUS_EDITOR=1）
-│   ├── reimport_all.cjs      # TXT 批量导入（一次性脚本）
 │   └── bat/                  # 双击入口（静默启停，无 cmd 黑窗）
 │       ├── start-all.bat     # 双击启动，日志 logs\start-all.log
 │       └── stop-all.bat      # 双击停止（停 MySQL 需管理员），日志 logs\stop-all.log
@@ -344,9 +341,7 @@ Language-learning/
 ├── jsconfig.json             # 路径别名 @/ → src/
 ├── package.json              # 依赖与脚本
 ├── vite.config.js            # Vite 构建配置
-├── vitest.config.js          # 单元测试配置
-├── playwright.config.js      # E2E 测试配置
-└── e2e/vue.spec.js           # Playwright E2E 测试
+└── vitest.config.js          # 单元测试配置
 ```
 
 ## 快捷键
@@ -414,7 +409,6 @@ Language-learning/
 | 数据库     | MySQL (mysql2/promise)                    | ^3.22 |
 | 代码格式化 | Prettier                                  | 3.8.3 |
 | 单元测试   | Vitest + @vue/test-utils + jsdom          | —     |
-| E2E 测试   | Playwright                                | —     |
 
 其他集成：
 
@@ -434,7 +428,6 @@ Language-learning/
 | `npm run build`      | 生产构建                                   |
 | `npm run preview`    | 预览生产构建                               |
 | `npm run test:unit`  | 运行 Vitest 单元测试                       |
-| `npm run test:e2e`   | 运行 Playwright E2E 测试                   |
 | `npm run format`     | Prettier 代码格式化                        |
 
 ## 数据库表（5 张）
@@ -456,11 +449,9 @@ Language-learning/
 | [ARCHITECTURE.md](./markdown/ARCHITECTURE.md)       | 项目架构文档（详细架构、API 列表、数据流、组件关系） |
 | [ANNOTATION_MIRROR.md](./markdown/ANNOTATION_MIRROR.md) | 正文 / 笔记英文行批注互为镜像的实现说明          |
 | [GIT_GUIDE.md](./markdown/GIT_GUIDE.md)             | Git 使用指南                                         |
-| [TXT_IMPORT.md](./markdown/TXT_IMPORT.md)           | TXT 文章批量导入指南（`scripts/reimport_all.cjs`）   |
 | [PDF_EXPORT.md](./markdown/PDF_EXPORT.md)           | PDF 导出功能（两阶段实现、批注定位、踩坑记录）       |
 | [FOLDER_IMPORT_EXPORT.md](./markdown/FOLDER_IMPORT_EXPORT.md) | 文件夹数据导入 / 导出方案与实现说明（P0 + P1 已实现） |
 | [MySQL连接配置说明.md](./docs/MySQL连接配置说明.md) | 数据库配置说明（含表结构 DDL）                       |
 | [python-env.md](./docs/python-env.md)               | Python 虚拟环境说明                                  |
 | [recycle-bin.md](./docs/recycle-bin.md)             | 回收站功能说明                                       |
 | [migrate-to-new-pc.md](./docs/migrate-to-new-pc.md) | 换电脑部署指南（整包复制：重装依赖 / 导入数据库 / 启动验证） |
-| [DEPLOY_HANDOFF.md](./markdown/DEPLOY_HANDOFF.md) | 公网部署改动交接与另一台电脑拉取后的部署步骤（含未入库文件补全、路径替换、验证清单） |

@@ -8,7 +8,7 @@ import FolderDialog from './FolderDialog.vue'
 import ArticleDialog from './ArticleDialog.vue'
 import ContextMenu from './ContextMenu.vue'
 import FolderImportDialog from './FolderImportDialog.vue'
-import { exportFolderBundle, exportAudioSidecar, formatBytes } from '@/utils/folderBundle'
+import { exportBundleZip, formatBytes } from '@/utils/folderBundle'
 import { showResult, notifySuccess, notifyError, askConfirm } from '@/utils/feedback'
 
 const router = useRouter()
@@ -44,30 +44,30 @@ function onViewArticle(articleId) {
   router.push({ name: 'article', params: { id: articleId } })
 }
 
-// ===== 文件夹数据导入 / 导出（P0 + P1）=====
+// ===== 文件夹数据导入 / 导出（P0 + P1 + P3 + P4，单文件 ZIP）=====
 async function onExportFolder(folderId, withAudio = false) {
   const name = store.folders[folderId]?.name || '文件夹'
   try {
-    const { bundle, fileName, bytes } = await exportFolderBundle(folderId, name)
+    const { bundle, sidecar, audioError, entries, bytes, fileName } = await exportBundleZip(folderId, name, withAudio)
     const notes = []
     if (bundle.skippedOrphans) notes.push(`跳过 ${bundle.skippedOrphans} 篇孤儿文章（所属文件夹不存在或已删除）`)
     if (bundle.skippedInvalidAnnotations) notes.push(`跳过 ${bundle.skippedInvalidAnnotations} 条异常批注`)
     if (bundle.skippedInvalidCanvasStrokes) notes.push(`跳过 ${bundle.skippedInvalidCanvasStrokes} 条异常笔迹记录`)
     const c = bundle.counts || {}
     if (withAudio) {
-      try {
-        const audio = await exportAudioSidecar(bundle)
-        if (audio) {
-          notes.push(`音频边车已下载：${audio.fileName}（${formatBytes(audio.bytes)}，${audio.sidecar.audio.length} 段，三音色）`)
-        } else {
-          notes.push('本文件夹没有可导出的音频缓存（未准备过朗读）')
-        }
-      } catch (err) {
-        notes.push(`音频边车导出失败：${err.message || '未知错误'}`)
+      if (audioError) {
+        notes.push(`音频打包失败：${audioError}；ZIP 内仅含主包`)
+      } else {
+        notes.push(
+          sidecar
+            ? `音频已随 ZIP 打包：${sidecar.audio.length} 段（三音色）`
+            : '本文件夹没有可导出的音频缓存（未准备过朗读）'
+        )
       }
     } else {
-      notes.push('未包含朗读音频；如需随包迁移请选「含朗读音频」的导出项')
+      notes.push('本次为纯文本 ZIP；如需音频请选「含音频 ZIP」的导出项')
     }
+    notes.push(`ZIP 内含：${entries.join('、')}`)
     showResult({
       title: '导出完成',
       subtitle: fileName,
@@ -79,7 +79,9 @@ async function onExportFolder(folderId, withAudio = false) {
         { label: '画布笔迹', value: c.canvasStrokes || 0 },
         { label: '笔记收藏', value: c.noteFavorites || 0 },
         { label: '就绪音频', value: `${c.audioFiles || 0} 段` },
-        { label: '文件大小', value: formatBytes(bytes) },
+        { label: '音频体积', value: formatBytes(c.audioBytes || 0) },
+        { label: '未缓存音频', value: `${bundle.audioManifest?.missing || 0} 段` },
+        { label: '压缩包大小', value: formatBytes(bytes) },
       ],
       notes,
     }).catch(() => {})
@@ -100,19 +102,23 @@ async function onImported(result) {
   await store.loadFolders()
   await store.loadArticles(store.currentFolderId)
   const names = (result.roots || []).map((r) => r.name).join('、')
+  const stats = [
+    { label: '文件夹', value: result.folderCount },
+    { label: '文章', value: result.articleCount },
+    { label: '批注', value: result.annotationCount || 0 },
+    { label: '收藏', value: result.favoriteCount || 0 },
+    { label: '画布笔迹', value: result.canvasStrokeCount || 0 },
+    { label: '笔记收藏', value: result.noteFavoriteCount || 0 },
+  ]
+  if (result.audioWritten != null) {
+    stats.push({ label: '音频写入', value: result.audioWritten })
+    stats.push({ label: '音频失败', value: result.audioFailed || 0 })
+  }
   showResult({
     title: '导入完成',
     subtitle: `新位置：${names || '根目录'}`,
-    stats: [
-      { label: '文件夹', value: result.folderCount },
-      { label: '文章', value: result.articleCount },
-      { label: '批注', value: result.annotationCount || 0 },
-      { label: '收藏', value: result.favoriteCount || 0 },
-      { label: '画布笔迹', value: result.canvasStrokeCount || 0 },
-      { label: '笔记收藏', value: result.noteFavoriteCount || 0 },
-    ],
+    stats,
     notes: [],
-    // 音频改由导入对话框「仅导入音频」独立处理，文本导入结果不再含音频字段
   }).catch(() => {})
 }
 

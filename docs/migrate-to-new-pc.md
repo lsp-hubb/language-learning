@@ -39,10 +39,10 @@
 
 ```
 Language-learning/
-├── src/  server/  scripts/  public/  db/  docs/  markdown/  e2e/
+├── src/  server/  scripts/  public/  db/  docs/  markdown/
 ├── package.json  package-lock.json
 ├── index.html  jsconfig.json
-├── vite.config.js  vitest.config.js  playwright.config.js
+├── vite.config.js  vitest.config.js
 ├── start.bat
 ├── .env                    # 环境变量（重要，见 5.2）
 └── db/language_learning.sql # 数据库备份（重要，见 5.4）
@@ -55,7 +55,7 @@ Language-learning/
 | `node_modules/` | 含平台相关二进制（esbuild/rollup 等），跨机器必须重装 |
 | `.venv/`（若在项目内 / 父目录） | 虚拟环境**不可移植**：`pyvenv.cfg` 与 `Scripts\*.exe` 记录绝对路径 |
 | `mysql-data/` | MySQL 数据目录：常规迁移**不用**复制（用 SQL 导入）；整盘同版本迁移可直接复用，见第 8 节 |
-| `dist/` `coverage/` `test-results/` `playwright-report/` | 构建 / 测试产物 |
+| `dist/` `coverage/` | 构建 / 测试产物 |
 | `__pycache__/` | Python 缓存 |
 
 > 若通过 **U 盘 / 压缩包**整体复制，建议先删掉上面这些再打包，体积会小很多。
@@ -67,10 +67,9 @@ Language-learning/
 
 放哪个盘 / 哪个目录都可以，`start-all.py`、`stop-all.py`、`vite.config.js` 都会**自动推导路径**（仍有少量兜底硬编码），搬家不会失效。
 
-但有多处**硬编码路径 / 必填环境变量**需要按新机器修改（详见 5.3）：
+但有多处**硬编码路径 / 环境变量**需要按新机器修改（详见 5.3）：
 
 - `server/index.js` → `PYTHON_HOME`（朗读 TTS 子进程用）
-- `scripts/reimport_all.cjs` → `TXT_DIR`（TXT 批量导入脚本），且运行前**必须设置 `FOLDER_ID`**
 - `scripts/bat/start-all.bat`、`scripts/bat/stop-all.bat` → `PROJECT_DIR` / `VENV_PY`（**双击一键启停入口，不改会指向旧机器，影响主功能**）
 
 ---
@@ -151,17 +150,6 @@ const PYTHON_HOME = process.env.PYTHON_HOME || 'D:\\PythonFiles\\.venv'
 ```
 
 换机时改这个默认值即可；也可在 `.env` 里设 `PYTHON_HOME` 覆盖。合成前会用 `existsSync` 校验解释器与脚本，路径缺失时朗读请求报错并在后端日志说明原因。原 `/api/run-python` 接口与 `PYTHON_SCRIPT_DIR` 常量已随左侧工具条按钮改造整体删除。
-
-**（2）`scripts/reimport_all.cjs` 的 `TXT_DIR` 与 `FOLDER_ID`** —— 仅用于 TXT 文章批量导入：
-
-```js
-const FOLDER_ID = process.env.FOLDER_ID || ''   // 必填：目标文件夹 UUID
-const TXT_DIR = process.env.TXT_DIR || 'D:\\PythonFiles\\temp\\2021.10分散';
-```
-
-`TXT_DIR` 支持环境变量覆盖；**未设置 `FOLDER_ID` 时脚本直接 `process.exit(1)` 退出**（该检查在目录检查之前，避免误删旧文章）；目录不存在时同样报错退出。
-
-不改也不影响阅读 / 查词 / 批注 / PDF 等主功能。
 
 ---
 
@@ -286,7 +274,6 @@ netsh advfirewall firewall add rule name="Vite5173" dir=in action=allow protocol
 | 5057 进程静默退出、端口不通 | 用 `python.exe` 而不是 `pythonw.exe` 启动（`start-all.py` 已处理） |
 | 组件检查器跳转后编辑器不置前 | 该行为**默认关闭**：需设 `VITE_FOCUS_EDITOR=1` 并安装 `pywin32`（`pip install pywin32`） |
 | `start-all.py` 找不到 Python | venv 不在版本探测路径：按 5.1 放到项目父目录，或先 `activate` 再运行 |
-| TXT 批量导入路径不对 / 脚本直接退出 | 设 `FOLDER_ID` 为目标文件夹 UUID（必填），并用环境变量或改 `scripts/reimport_all.cjs` 的 `TXT_DIR` |
 | MySQL 报 `ER_SCHEMA_DIR_EXISTS` | datadir 残留同名目录，删除该空目录后重试（需管理员） |
 
 ---
@@ -300,7 +287,7 @@ netsh advfirewall firewall add rule name="Vite5173" dir=in action=allow protocol
 - [ ] MySQL80 服务运行中，`language_learning` 库已由 `db/language_learning.sql` 导入
 - [ ] `python scripts/start-all.py` 输出四个服务 ready + `backend health OK`
 - [ ] 浏览器能打开 http://localhost:5173 并正常读写文章
-- [ ] （可选）已修正 `server/index.js`、`scripts/reimport_all.cjs` 与 `scripts/bat/*.bat` 的硬编码路径，并确认批量导入时设了 `FOLDER_ID`
+- [ ] （可选）已修正 `server/index.js` 与 `scripts/bat/*.bat` 的硬编码路径
 - [ ] （可选）已放行防火墙 5173 供局域网访问
 
 ---

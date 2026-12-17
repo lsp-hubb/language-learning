@@ -30,18 +30,8 @@ coverage
 
 .eslintcache
 
-# Cypress
-/cypress/videos/
-/cypress/screenshots/
-
-# Vitest
-__screenshots__/
-
 # Vite
 *.timestamp-*-*.mjs
-
-test-results/
-playwright-report/
 
 # MySQL local data
 mysql-data/
@@ -51,10 +41,6 @@ migrate-mysql.ps1
 language_learning_clean.sql
 langu_clean.sql
 db-backup-*.sql
-
-# 公网部署敏感文件（Basic Auth 密码 / TLS 私钥；配置模板可入库）
-deploy/htpasswd
-deploy/nginx/ssl/
 
 # Python cache
 __pycache__/

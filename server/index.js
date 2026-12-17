@@ -7,7 +7,6 @@ import { existsSync, readdirSync, unlinkSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pool from './db.js'
-import authRouter from './auth.js'
 import {
   buildAudioSidecar,
   buildExport,
@@ -38,24 +37,17 @@ import {
 const app = express()
 const PORT = process.env.SERVER_PORT || 3000
 
-// 公网经 nginx 反代：让 express 识别 X-Forwarded-*，取真实客户端 IP / 协议。
-// 不设的话 req.ip 会是 127.0.0.1，任何基于 IP 的限流都会失效。
-app.set('trust proxy', 1)
-
-// 同源部署下前端与 API 同域，CORS 实际不参与；这里保留 cors() 是为了
-// 本机 Vite 5173 直连 3000 的开发场景。公网入口只由 nginx 暴露，
-// 100% 同源，无需在这里配置 allow-origin。
+// CORS 仅服务本机 Vite 5173 直连 3000 的开发场景；本项目仅本地/局域网部署，
+// 生产构建走同源 /api 反代，无需额外 allow-origin 配置。
 app.use(cors())
-// 公网表单登录：登录/校验/登出接口必须在全局 json/鉴权之前注册，供 nginx auth_request 子请求调用。
-app.use('/api/auth', authRouter)
-// 文件夹数据包导入：自带 100MB 解析器，必须注册在全局 2mb 解析之前
+// 文件夹数据包导入：自带 500MB 解析器，必须注册在全局 2mb 解析之前
 app.use('/api/folders/import', createImportRouter(pool))
 
 // 音频边车导出（P3）：body 含主包清单，可能 > 2 MB，故挂在全局 express.json(2mb) 之前。
 // 回传主包的 exportedAt / source / audioManifest，后端只读磁盘打包，保证边车与主包严格一致。
-const MAX_AUDIO_SIDECAR_BYTES = 100 * 1024 * 1024
+const MAX_AUDIO_SIDECAR_BYTES = 500 * 1024 * 1024
 const audioExportRouter = express.Router()
-audioExportRouter.use(express.json({ limit: '100mb' }))
+audioExportRouter.use(express.json({ limit: '500mb' }))
 audioExportRouter.post('/', (req, res) => {
   try {
     const { exportedAt, source, audioManifest } = req.body || {}
@@ -66,7 +58,7 @@ audioExportRouter.post('/', (req, res) => {
     if (sidecar.bytes > MAX_AUDIO_SIDECAR_BYTES) {
       return res.status(413).json({
         status: 'error',
-        message: `本文件夹音频约 ${(sidecar.bytes / 1024 / 1024).toFixed(1)} MB，超过单文件 100 MB 上限，请按子文件夹分别导出`,
+        message: `本文件夹音频约 ${(sidecar.bytes / 1024 / 1024).toFixed(1)} MB，超过单文件 500 MB 上限，请按子文件夹分别导出`,
       })
     }
     res.json(sidecar)
@@ -77,10 +69,10 @@ audioExportRouter.post('/', (req, res) => {
 app.use('/api/folders/export-audio', audioExportRouter)
 
 // 音频边车独立导入（文本已先导入、音频后补的可选步骤）：body 仅含 audioSidecar，
-// 可能 > 2 MB，挂在全局 express.json(2mb) 之前，自带 100mb。白名单用当前库 live keys，
+// 可能 > 2 MB，挂在全局 express.json(2mb) 之前，自带 500mb。白名单用当前库 live keys，
 // 不依赖主包对象——这样音频可以脱离主包单独导入，且仍防止任意 key 落盘。
 const audioSidecarImportRouter = express.Router()
-audioSidecarImportRouter.use(express.json({ limit: '100mb' }))
+audioSidecarImportRouter.use(express.json({ limit: '500mb' }))
 audioSidecarImportRouter.post('/', async (req, res) => {
   try {
     const { audioSidecar } = req.body || {}
@@ -90,7 +82,7 @@ audioSidecarImportRouter.post('/', async (req, res) => {
     if (rawBytes > MAX_AUDIO_SIDECAR_BYTES) {
       return res.status(413).json({
         status: 'error',
-        message: `音频边车约 ${(rawBytes / 1024 / 1024).toFixed(1)} MB，超过单文件 100 MB 上限，请按子文件夹分别导出`,
+        message: `音频边车约 ${(rawBytes / 1024 / 1024).toFixed(1)} MB，超过单文件 500 MB 上限，请按子文件夹分别导出`,
       })
     }
     const live = await collectLiveTtsKeys()
@@ -1434,8 +1426,7 @@ app.post('/api/tts/read/status', (req, res) => {
   res.json({ total: paragraphs.length, voices, paragraphs })
 })
 
-// 只监听回环：公网/LAN 入口统一由 nginx 反代，避免绕过网关鉴权直连 3000。
-// 本机 Vite 代理、健康检查脚本都走 127.0.0.1，不受影响。
+// 只监听回环：本机 Vite 代理、健康检查脚本均走 127.0.0.1，不对外暴露后端。
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`🚀 Server running at http://127.0.0.1:${PORT}`)
   console.log(`📦 MySQL: ${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_NAME}`)

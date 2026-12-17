@@ -5,7 +5,6 @@ import { isAbsolute, resolve, dirname, join, basename } from 'node:path'
 
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import vueJsx from '@vitejs/plugin-vue-jsx'
 import vueDevTools from 'vite-plugin-vue-devtools'
 
 /**
@@ -182,7 +181,6 @@ export default defineConfig({
     // 放最前面，确保先于 Vite 内置的 launch-editor 中间件注册，从而拦截请求
     noWindowOpenInEditor(),
     vue(),
-    vueJsx(),
     vueDevTools({
       componentInspector: {
         // 按 Ctrl+I 切换组件检查模式（组合键 keydown 稳定，可可靠开/关，且需两键同时按下）
@@ -206,7 +204,7 @@ export default defineConfig({
         changeOrigin: true,
       },
       // PDF / 图片导出：前端用同源 /pdf-api，避免硬编码 127.0.0.1:5057
-      // （公网/LAN 下浏览器不能把请求打回用户本机）。二进制流走代理无问题。
+      // （本机/LAN 访问时浏览器统一走当前来源）。二进制流走代理无问题。
       '/pdf-api': {
         target: 'http://127.0.0.1:5057',
         changeOrigin: true,

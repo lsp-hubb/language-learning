@@ -13,7 +13,7 @@ import {
 
 // ===== 文件夹数据导入 / 导出（P0 + P1 + 笔记卡片收藏）=====
 // 契约见 markdown/FOLDER_IMPORT_EXPORT.md：
-// 纯 JSON、100 MB、folders + articles（含 notes/marks/type/note_favorites）
+// 纯 JSON、500 MB、folders + articles（含 notes/marks/type/note_favorites）
 // + annotations / favorites / canvasStrokes（P1），
 // 不导出回收站内容，导入固定 create-new 且 ID 全量重生成。
 
@@ -23,6 +23,7 @@ export const SUPPORTED_BUNDLE_VERSIONS = [1, 2]
 export const AUDIO_SIDECAR_FORMAT = 'language-learning/tts-audio-bundle'
 export const AUDIO_SIDECAR_VERSION = 1
 export const MAX_AUDIO_ITEMS = 20000 // 边车条目上限（5000 篇 × 4 段 × 3 音色留余量）
+export const MAX_AUDIO_BASE64_CHARS = 1024 * 1024 * 4 // 单条边车音频 base64 长度上限（约 3 MB 音频）
 export const MAX_ARTICLES = 5000
 export const MAX_FOLDERS = 2000
 export const MAX_ANNOTATIONS = 50000
@@ -396,7 +397,7 @@ function parseSidecarAudio(sidecar, allowedKeys, denyMsg) {
     const o = pick(item, ['key', 'audio', 'words'])
     if (typeof o.key !== 'string' || !/^[0-9a-f]{64}$/i.test(o.key)) throw fail(`音频边车第 ${i + 1} 条 key 非法`)
     if (allowedKeys && !allowedKeys.has(o.key)) throw fail(denyMsg(i))
-    if (typeof o.audio !== 'string' || !o.audio || o.audio.length > 1024 * 1024 * 4) throw fail(`音频边车第 ${i + 1} 条音频数据非法或过大`)
+    if (typeof o.audio !== 'string' || !o.audio || o.audio.length > MAX_AUDIO_BASE64_CHARS) throw fail(`音频边车第 ${i + 1} 条音频数据非法或过大`)
     if (!Array.isArray(o.words)) throw fail(`音频边车第 ${i + 1} 条词边界必须是数组`)
     o.words = o.words.map((w, j) => {
       const word = pick(w, ['text', 'offset', 'duration'])
@@ -768,7 +769,7 @@ function ensureBundleTables(pool) {
 
 export function createImportRouter(pool) {
   const router = express.Router()
-  router.use(express.json({ limit: '100mb' }))
+  router.use(express.json({ limit: '500mb' }))
 
   router.post('/validate', (req, res) => {
     try {
@@ -796,7 +797,9 @@ export function createImportRouter(pool) {
       if (audioSidecar) {
         try {
           const { audio } = validateAudioSidecar(audioSidecar, sanitized)
-          Object.assign(result, writeAudioSidecar(audio))
+          const { written, failed } = writeAudioSidecar(audio)
+          result.audioWritten = written
+          result.audioFailed = failed
         } catch (err) {
           result.audioError = err.message
         }

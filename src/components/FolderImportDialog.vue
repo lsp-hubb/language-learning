@@ -3,6 +3,7 @@ import { ref, computed, nextTick } from 'vue'
 import { validateFolderBundle, importFolder, importAudioSidecar } from '@/api'
 import {
   readBundleFile,
+  readBundleZipFile,
   readAudioSidecarFile,
   formatBytes,
   MAX_BUNDLE_BYTES,
@@ -27,6 +28,7 @@ const showDialog = ref(false)
 const bundle = ref(null)
 const fileName = ref('')
 const bytes = ref(0)
+const fromZip = ref(false)
 const target = ref('current')
 const busy = ref(false)
 const dragging = ref(false)
@@ -84,6 +86,7 @@ function reset() {
   bundle.value = null
   fileName.value = ''
   bytes.value = 0
+  fromZip.value = false
   error.value = ''
   summary.value = null
   busy.value = false
@@ -97,30 +100,49 @@ function reset() {
   target.value = hasCurrentFolder.value ? 'current' : 'root'
 }
 
-// ===== 文本主包：选择 / 拖拽 / 预检 =====
+// ===== 主包：ZIP / 单 JSON 选择 / 拖拽 / 预检 =====
 async function loadBundleFile(file) {
   error.value = ''
   summary.value = null
   bundle.value = null
+  fromZip.value = false
   if (!file) return
-  if (!/\.llfolder\.json$/i.test(file.name)) {
-    error.value = '请选择 .llfolder.json 主数据包'
+  const isZip = /\.llfolder\.zip$/i.test(file.name)
+  const isJson = /\.llfolder\.json$/i.test(file.name)
+  if (!isZip && !isJson) {
+    error.value = '请选择 .llfolder.zip 数据包或 .llfolder.json 主数据包'
     return
   }
   fileName.value = file.name
   busy.value = true
   try {
-    const r = await readBundleFile(file)
-    bundle.value = r.bundle
-    bytes.value = r.bytes
+    if (isZip) {
+      const r = await readBundleZipFile(file)
+      bundle.value = r.bundle
+      bytes.value = r.bytes
+      fromZip.value = true
+      if (r.sidecarInfo) {
+        audioSidecar.value = r.sidecar
+        audioInfo.value = r.sidecarInfo
+        audioError.value = ''
+        audioDone.value = null
+      } else {
+        clearAudio()
+      }
+    } else {
+      const r = await readBundleFile(file)
+      bundle.value = r.bundle
+      bytes.value = r.bytes
+    }
     const res = await validateFolderBundle({
-      bundle: r.bundle,
+      bundle: bundle.value,
       targetParentId: targetParentId.value,
     })
     summary.value = res.data
   } catch (err) {
     error.value = err.message || '预检失败'
     bundle.value = null
+    fromZip.value = false
   } finally {
     busy.value = false
   }
@@ -135,11 +157,13 @@ function onDrop(e) {
   loadBundleFile(e.dataTransfer?.files?.[0])
 }
 
-// 清除当前已选的文本主包（不触碰音频区），清空 input 以便能再次选同一文件
+// 清除当前已选的主包；若主包来自 ZIP，同时清掉 ZIP 内自动带入的音频
 function clearBundle() {
+  if (fromZip.value) clearAudio()
   bundle.value = null
   fileName.value = ''
   bytes.value = 0
+  fromZip.value = false
   error.value = ''
   summary.value = null
   busy.value = false
@@ -195,10 +219,13 @@ async function doImport() {
   busy.value = true
   error.value = ''
   try {
-    const res = await importFolder({
+    const payload = {
       bundle: bundle.value,
       targetParentId: targetParentId.value,
-    })
+    }
+    // ZIP 内的音频随文本一并导入（后端仍在主数据事务提交后才写盘）
+    if (fromZip.value && audioSidecar.value) payload.audioSidecar = audioSidecar.value
+    const res = await importFolder(payload)
     close()
     emit('imported', res.data)
   } catch (err) {
@@ -239,7 +266,7 @@ defineExpose({ open })
           </div>
           <div class="head-text">
             <h2>导入文件夹数据</h2>
-            <p>文本与音频分开导入，音频可选</p>
+            <p>ZIP 单文件自动解包；JSON 主包与音频仍可分开导入</p>
           </div>
           <button class="icon-close" title="关闭" @click="close">×</button>
         </header>
@@ -257,13 +284,13 @@ defineExpose({ open })
               ref="fileInput"
               class="file-input"
               type="file"
-              accept=".llfolder.json,application/json"
+              accept=".llfolder.zip,.llfolder.json,application/zip,application/json"
               @change="onFileChange"
             />
             <template v-if="!fileName">
               <span class="dz-icon">📦</span>
-              <span class="dz-title">点击选择或拖拽【文本数据包】到这里</span>
-              <span class="dz-sub">.llfolder.json · 上限 {{ limitMB }} MB · 先导入文本</span>
+              <span class="dz-title">点击选择或拖拽【数据包 ZIP / 文本主包】到这里</span>
+              <span class="dz-sub">.llfolder.zip / .llfolder.json · 上限 {{ limitMB }} MB</span>
             </template>
             <template v-else>
               <span class="dz-file-icon">{{ fileStatus.icon }}</span>
@@ -288,7 +315,7 @@ defineExpose({ open })
           <!-- 音频边车：可选、独立，可与文本分开导入 -->
           <div class="audio-section">
             <div class="section-label audio-label">
-              朗读音频 <span class="section-optional">可选 · 可在文本导入后单独补导</span>
+              朗读音频 <span class="section-optional">ZIP 内音频自动一并导入 · 也可单独补导</span>
             </div>
             <label
               class="dropzone dropzone-audio"
@@ -308,7 +335,7 @@ defineExpose({ open })
               <template v-if="!audioInfo">
                 <span class="dz-icon">🎧</span>
                 <span class="dz-title">点击选择或拖拽【音频边车】</span>
-                <span class="dz-sub">.llaudio.json · 无需与文本同时导入</span>
+                <span class="dz-sub">.llaudio.json · ZIP 内音频会自动识别</span>
               </template>
               <template v-else>
                 <span class="dz-file-icon">{{ audioStatus.icon }}</span>

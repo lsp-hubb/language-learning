@@ -18,7 +18,7 @@ watch(autoPronounce, (v) => {
 })
 
 // 统一 TTS 发音逻辑：浏览器 audio 直连有道 dictvoice + HTTP 缓存 + 播放 + 卸载回收。
-// 不再请求 /api/tts，因此公网发音延迟不再经过 Cloudflare Tunnel / nginx / Node 后端。
+// 不再请求 /api/tts，发音延迟不再经过 Vite 代理与 Node 后端。
 // 注意：缓存按「组件实例」隔离，避免两个卡片同时持有对方会话的音频元素。
 export function useWordTts() {
   const audioCache = {}

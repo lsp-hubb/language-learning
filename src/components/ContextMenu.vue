@@ -76,11 +76,7 @@ defineExpose({ show, showMain, close })
       <div class="menu-item" @click="emit('create-folder'); close()">
         <span class="menu-icon">📁</span> 新建文件夹
       </div>
-      <div
-        v-if="!contextMenu.folderId"
-        class="menu-item"
-        @click="emit('create-article'); close()"
-      >
+      <div v-if="!contextMenu.folderId" class="menu-item" @click="emit('create-article'); close()">
         <span class="menu-icon">📰</span>
         新建外刊
       </div>
@@ -104,7 +100,7 @@ defineExpose({ show, showMain, close })
         @click="emit('export-folder', contextMenu.folderId); close()"
       >
         <span class="menu-icon"><span class="icon-img" aria-hidden="true" :style="iconStyle(exportIcon)"></span></span>
-        导出文件夹…
+        导出文件夹（ZIP）
       </div>
       <div
         v-if="contextMenu.folderId && contextMenu.folderId !== 'root'"
@@ -112,19 +108,19 @@ defineExpose({ show, showMain, close })
         @click="emit('export-folder', contextMenu.folderId, true); close()"
       >
         <span class="menu-icon">🎧</span>
-        导出文件夹（含朗读音频）…
+        导出文件夹（含音频 ZIP）
       </div>
       <div class="menu-item" @click="emit('export-root'); close()">
         <span class="menu-icon"><span class="icon-img" aria-hidden="true" :style="iconStyle(rootIcon)"></span></span>
-        导出全部文件夹…
+        导出全部文件夹（ZIP）
       </div>
       <div class="menu-item" @click="emit('export-root', true); close()">
         <span class="menu-icon">🎧</span>
-        导出全部文件夹（含朗读音频）…
+        导出全部文件夹（含音频 ZIP）
       </div>
       <div class="menu-item" @click="emit('import-folder'); close()">
         <span class="menu-icon"><span class="icon-img" aria-hidden="true" :style="iconStyle(importIcon)"></span></span>
-        导入文件夹…
+        导入文件夹
       </div>
     </div>
   </Teleport>

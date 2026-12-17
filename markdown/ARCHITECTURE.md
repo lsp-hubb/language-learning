@@ -48,8 +48,7 @@
 | 数据库     | MySQL (mysql2/promise)                                | ^3.22 |
 | 代码格式化 | Prettier                                              | 3.8.3 |
 | 单元测试   | Vitest + @vue/test-utils + jsdom                      | —     |
-| E2E 测试   | Playwright                                            | —     |
-| Vite 插件  | @vitejs/plugin-vue, vue-jsx, vite-plugin-vue-devtools | —     |
+| Vite 插件  | @vitejs/plugin-vue, vite-plugin-vue-devtools          | —     |
 
 ## 环境要求
 
@@ -71,7 +70,6 @@ Language-learning/
 ├── package.json                        # 项目依赖与脚本
 ├── vite.config.js                      # Vite 构建配置 (含代理 + LAN 访问)
 ├── vitest.config.js                    # 单元测试配置
-├── playwright.config.js                # E2E 测试配置
 ├── .env                                # 环境变量（数据库配置；需自行新建，已 .gitignore）
 ├── .gitignore
 ├── start.bat                           # Windows 一键启动脚本 (前后端)
@@ -81,7 +79,6 @@ Language-learning/
 │   ├── restart-backend.py              # 仅重启后端（3000），改完 server/index.js 用
 │   ├── restart-pdf.py                  # 仅重启 PDF 服务（5057），改完 server/*.py 用
 │   ├── focus_editor.py                 # 组件检查器跳转后把编辑器窗口置前
-│   ├── reimport_all.cjs                # TXT 批量导入（一次性脚本）
 │   └── bat/                            # 双击入口（静默启停，无 cmd 黑窗）
 │       ├── start-all.bat               # 启动，日志 logs\start-all.log
 │       └── stop-all.bat                # 停止（停 MySQL 需管理员），日志 logs\stop-all.log
@@ -92,7 +89,6 @@ Language-learning/
 │   ├── DISK_INTERFACES.md              # 磁盘 / 运行时接口清单 + 逐接口卡片 + 移植执行清单（换机必读）
 │   ├── ANNOTATION_MIRROR.md            # 正文 / 笔记英文行批注镜像实现说明
 │   ├── GIT_GUIDE.md                    # Git 使用指南
-│   ├── TXT_IMPORT.md                   # TXT 文章批量导入指南
 │   └── PDF_EXPORT.md                   # PDF 导出 + 集中视图 PNG 导出（reportlab + PyMuPDF）
 ├── docs/
 │   ├── MySQL连接配置说明.md             # 数据库配置文档
@@ -109,7 +105,7 @@ Language-learning/
 ├── server/                             # 后端服务
 │   ├── db.js                           # MySQL 连接池
 │   ├── index.js                        # Express API 服务（核心后端，端口 3000）
-│   ├── folderBundle.js                 # 文件夹数据包导出/校验/事务导入（P0 + P1，100 MB 前置解析）
+│   ├── folderBundle.js                 # 文件夹数据包导出/校验/事务导入/音频边车（P0 + P1 + P3，500 MB 前置解析）
 │   ├── pdf_export.py                   # PDF 导出核心：reportlab 排版 + PyMuPDF 写注释
 │   ├── notes_pdf_export.py             # 笔记单独排版成 PDF + 与正文 PDF 合并
 │   ├── pdf_service.py                  # PDF / 收藏图片导出服务（FastAPI，端口 5057）
@@ -132,7 +128,7 @@ Language-learning/
 │   │   ├── normalizeQuotes.js          # 弯引号 → 直引号统一清洗
 │   │   ├── noteParse.js                # 笔记生文本解析 + 英文行到正文定位（笔记面板 / 逐句朗读 / 视频字幕共用）
 │   │   ├── subtitleFormats.js          # 字幕 cue → SRT / ASS / LRC / VTT 外挂字幕文本
-│   │   ├── folderBundle.js             # 文件夹包下载 / 前端快速预检（P0 + P1）
+│   │   ├── folderBundle.js             # 文件夹包 JSZip 打包 / 解包 / 前端预检 / 边车处理（P0 + P1 + P3 + P4）
 │   │   ├── feedback.js                 # 统一反馈层：消息提示 / 结果弹窗 / 确认框
 │   │   └── __tests__/                  # notePanelReverse.spec.js / selectionText.spec.js
 │   ├── stores/
@@ -162,7 +158,7 @@ Language-learning/
 │       ├── AnnotToolbar.vue            # 浮动批注工具栏（高亮/下划线）
 │       ├── ArticleDialog.vue           # 新建文章对话框
 │       ├── FolderDialog.vue            # 文件夹创建/重命名对话框
-│       ├── FolderImportDialog.vue      # 文件夹包导入对话框（P0 + P1；拖拽上传 + 统计卡片）
+│       ├── FolderImportDialog.vue      # 文件夹包导入对话框（P0 + P1 + P3 + P4；ZIP 自动解包 + 双拖拽区 + 统计卡片）
 │       ├── ContextMenu.vue             # 右键菜单（含导出/导入入口）
 │       ├── WordCard.vue                # 浮动单词查询卡片（选中查词）
 │       ├── ManualWordCard.vue          # 手动查词卡片（Ctrl+Shift+Z，含联想词）
@@ -175,9 +171,6 @@ Language-learning/
 │       ├── icons/                      # SVG 图标（edit.svg / import.svg；手动查词卡片：复制.svg「复制全部」/ 清空.svg「清空」/ 搜索.svg 查询按钮；pdf文件.svg PDF 导出按钮）
 │       └── __tests__/
 │           └── FileExplorer.spec.js    # 组件单元测试
-│
-└── e2e/
-    └── vue.spec.js                     # Playwright E2E 测试
 ```
 
 ---
@@ -364,26 +357,33 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 
 > 删除族路由已抽到 `server/folderDelete.js`：三个操作均在单事务内完成、后端有 root 防护、递归有环检测、永久删先清笔迹；交互策略（确认弹窗 / 成功提示）、能力边界（无批量 / 清空 / 快捷键、文章为硬删除）与 TTS 缓存四个清理触发点详见 `docs/recycle-bin.md`。
 
-### 文件夹数据包（P0 + P1，详见 `FOLDER_IMPORT_EXPORT.md`）
+### 文件夹数据包（P0 + P1 + P3 + P4，详见 `FOLDER_IMPORT_EXPORT.md`）
 
 | 方法 | 路径                       | 说明                                                                                                                                                                                                |
 | ---- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET  | `/folders/:id/export`      | 导出纯 JSON bundle（`:id` 可为 `root`）；含 `folders` + `articles`（含 `notes/marks/type`） + `annotations` / `favorites` / `canvasStrokes`，过滤 `deleted_at`；按已导出文章 ID 批量查询附属表      |
+| GET  | `/folders/:id/export`      | 返回纯 JSON bundle（`:id` 可为 `root`）；含 `folders` + `articles`（含 `notes/marks/type`） + `annotations` / `favorites` / `canvasStrokes`，过滤 `deleted_at`；前端把它作为 ZIP 内的主包      |
 | POST | `/folders/import/validate` | dry-run 校验（白名单字段、引用完整性、批注偏移与类型、环检测、条数上限），不写库；摘要返回六类数据计数                                                                                              |
-| POST | `/folders/import`          | 单事务导入；固定 `create-new`、ID 全量重生成（含批注 `id` 与所有 `articleId` 重映射）；两个导入路由自带 `express.json({limit:'100mb'})` 并**注册在全局 2 MB 解析之前**；建表 DDL 在事务外一次性执行 |
+| POST | `/folders/import`          | 单事务导入；固定 `create-new`、ID 全量重生成；body 可含 `audioSidecar`（ZIP 路径），提交成功后才写音频；路由自带 `express.json({limit:'500mb'})` 且**注册在全局 2 MB 解析之前**               |
+| POST | `/folders/export-audio`    | 按主包 `exportedAt` / `source` / `audioManifest` 只读磁盘生成 `.llaudio.json` 边车文本；自带 500 MB 解析，超限返回 413                                                                             |
+| POST | `/tts/import-sidecar`      | 独立导入音频；`validateAudioSidecarForImport` 用当前库 live keys 作白名单，`writeAudioSidecar` 原子写盘；自带 500 MB 解析                                                                          |
 
 导出 / 导入数据流：
 
 ```
-右键 → FileExplorer.vue → src/utils/folderBundle.js（fetch / Blob 下载）→ GET /api/folders/:id/export
-     → server/folderBundle.js buildExport：folders BFS → articles → annotations / favorites / canvas_strokes（IN 批量查询）
+右键 → FileExplorer.vue → src/utils/folderBundle.js
+     → GET /api/folders/:id/export 取主包 JSON 文本
+     → 含音频时：POST /api/folders/export-audio → .llaudio.json 边车文本（key 白名单来自 audioManifest）
+     → JSZip 打成单个 .llfolder.zip（无音频时包内仅主包）→ Blob 下载
 
-选包 → FolderImportDialog.vue → 前端预检 → POST /folders/import/validate（摘要）
-     → POST /folders/import → validateBundle（清洗/拓扑排序）→ importBundle（单事务，ID 全量重生成）
-     → 刷新目录树与文章列表
+选包 → FolderImportDialog.vue
+     → .llfolder.zip：JSZip 解包出主包 + 可选边车；.llfolder.json：直接作为主包
+     → POST /folders/import/validate（摘要）
+     → POST /folders/import → validateBundle → importBundle（单事务）
+     → 提交成功后写音频缓存；刷新目录树与文章列表
+     → 独立 JSON 音频仍可：拖入 .llaudio.json → POST /tts/import-sidecar → 原子写盘
 ```
 
-`canvas_strokes` 无外键，必须显式按映射后的 `articleId` 插入，避免孤儿行；`articles.content` 逐字写入，不做引号归一，否则批注偏移三元组会错位。导出 / 导入结果不再用 `alert`，统一走 `src/utils/feedback.js` 的 `showResult` 统计卡片弹窗，失败走 `notifyError`。
+`canvas_strokes` 无外键，必须显式按映射后的 `articleId` 插入，避免孤儿行；`articles.content` 逐字写入，不做引号归一，否则批注偏移三元组会错位。导出 / 导入结果统一走 `src/utils/feedback.js` 的 `showResult` 统计卡片弹窗，失败走 `notifyError`；导出卡片含 ZIP 内文件清单、六类数据 + 就绪音频段数 / 音频体积 / 未缓存段数，ZIP 路径导入卡片含音频写入 / 失败数。
 
 ### 文章
 
@@ -756,8 +756,8 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
 
 | 触发位置   | 菜单项                                                                                       |
 | ---------- | -------------------------------------------------------------------------------------------- |
-| 文件夹卡片 | 新建文件夹 / 重命名 / 删除（`root` 隐藏后两项）/ 导出文件夹… / 导出全部文件夹… / 导入文件夹… |
-| 空白区     | 新建文件夹 / 新建外刊 / 导出全部文件夹… / 导入文件夹…                                        |
+| 文件夹卡片 | 新建文件夹 / 重命名 / 删除（`root` 隐藏后两项）/ 导出文件夹 / 导出全部文件夹 / 导入文件夹 |
+| 空白区     | 新建文件夹 / 新建外刊 / 导出全部文件夹 / 导入文件夹                                        |
 
 删除文件夹与回收站「永久删除」均走 `src/utils/feedback.js` 的 `askConfirm` 统一确认弹窗（危险按钮为红色）：前者提示「其下所有子文件夹与文章将一并移入回收站」，后者提示「其下文章也将被永久删除，此操作不可恢复」。
 
@@ -1385,7 +1385,7 @@ PYTHON_HOME=D:\PythonFiles\.venv            # 默认 D:\PythonFiles\.venv
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 代理             | `/api` → `http://localhost:3000`；`server.host: '0.0.0.0'`，端口 5173                                                                                          |
 | 别名             | `@` → `./src`（`jsconfig.json` 同步配置）                                                                                                                      |
-| 插件             | `@vitejs/plugin-vue`、`@vitejs/plugin-vue-jsx`、`vite-plugin-vue-devtools`                                                                                     |
+| 插件             | `@vitejs/plugin-vue`、`vite-plugin-vue-devtools`                                                                                                              |
 | 组件检查器       | `componentInspector.toggleComboKey: 'control-i'`（即 **Ctrl+I**）、`toggleButtonVisibility: 'active'`                                                          |
 | 无黑窗打开编辑器 | 自定义插件 `no-window-open-in-editor` 拦截 Vite 内置 `/__open-in-editor` 请求，直接 `spawn` 编辑器 exe（`--goto file:line:col`），绕开 `cmd.exe` 避免弹黑窗    |
 | 编辑器 exe 探测  | `resolveEditorExe()`：先试常见 VS Code / CodeBuddy 安装路径，再用 `where code` 反推真实 exe（`<安装目录>\Code.exe`）；找不到时降级为 `code`                    |
@@ -1403,7 +1403,6 @@ PYTHON_HOME=D:\PythonFiles\.venv            # 默认 D:\PythonFiles\.venv
 | `npm run build`      | 生产构建                                   |
 | `npm run preview`    | 预览生产构建                               |
 | `npm run test:unit`  | 运行 Vitest 单元测试                       |
-| `npm run test:e2e`   | 运行 Playwright E2E 测试                   |
 | `npm run format`     | Prettier 代码格式化                        |
 
 ---
