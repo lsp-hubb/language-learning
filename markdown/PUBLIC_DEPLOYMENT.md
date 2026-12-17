@@ -47,7 +47,7 @@ FastAPI 侧仍是 `uvicorn.run(app, host="127.0.0.1", port=5057)`，CORS `*`：�
 | 自定义登录页源码 | `<项目根>\public\login.html` | 构建后落到 `dist\login.html`，nginx 对匿名放行 |
 | 前端产物 | `<项目根>\dist\` | `npm run build` 生成，nginx 直接托管 |
 | 旧 Basic Auth 文件 | `<项目根>\deploy\htpasswd` | 历史遗留、已不再使用；可保留或删除（已被 gitignore） |
-| 公网启停脚本 | `<项目根>\deploy\start-public.py` / `stop-public.py` | 启动：MySQL/3000/5057/nginx + Quick Tunnel（`--no-tunnel` 可关）；停止：全部公网服务（`--entry-only` / `--keep-db` 可选）；不启/不碰 Vite 5173；`start-production.py` 为兼容旧入口（等价 `start-public.py --no-tunnel`） |
+| 公网启停脚本 | `<项目根>\deploy\start-public.py` / `stop-public.py` | 启动：MySQL/3000/5057/nginx + Quick Tunnel（`--no-tunnel` 可关）；停止：全部公网服务（`--entry-only` / `--keep-db` 可选）；不启/不碰 Vite 5173；`start-production.py` 仅作手动兼容入口保留，不设开机自启 |
 | 数据库备份 | `<项目根>\db-backup-*.sql` | 降权前用 mysqldump 全量备份，已 gitignore |
 
 ## 3. HTTPS 与域名（上线前必须做）

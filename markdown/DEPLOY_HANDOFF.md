@@ -65,7 +65,7 @@
 | `deploy/set-auth-password.py` | 设置登录用户名/密码：生成 PBKDF2 哈希、盐与 Cookie 签名密钥写入项目根 `.env`，不保存明文 | ✅ 是 |
 | `deploy/start-public.py` | **公网部署一键启动**（对应 `scripts/start-all.py`）：MySQL(3306) → Express(3000) → PDF(5057) → nginx(80/443/8080) → Quick Tunnel（默认启，`--no-tunnel` 可关）；幂等跳过已运行服务，轮询端口与健康检查，打印公网地址 | ✅ 是 |
 | `deploy/stop-public.py` | **公网部署一键停止**（对应 `scripts/stop-all.py`）：停隧道守护 + cloudflared → nginx → 后端 3000 → PDF 5057 → MySQL；支持 `--entry-only`、`--keep-db`；不触碰 Vite 5173 | ✅ 是 |
-| `deploy/start-production.py` | 兼容旧入口：等价于 `start-public.py --no-tunnel`（只拉起 MySQL/3000/5057/nginx，不启 Quick Tunnel） | ✅ 是 |
+| `deploy/start-production.py` | 手动兼容入口：等价于 `start-public.py --no-tunnel`（只拉起 MySQL/3000/5057/nginx，不启 Quick Tunnel）；保留脚本，但不注册开机自启 | ✅ 是 |
 | `deploy/run-quick-tunnel.py` | Cloudflare Quick Tunnel 守护脚本：拉起 `cloudflared tunnel --url http://127.0.0.1:8080`，抓取临时地址写入 `logs/quick-tunnel-url/quick-tunnel-url.txt`，退出自动重连 | ✅ 是 |
 | `markdown/PUBLIC_DEPLOYMENT.md` | 公网访问方案完整说明（架构、落盘路径、账号、MySQL 降权、运维、验证、换机清单） | ✅ 是 |
 | `markdown/DEPLOY_HANDOFF.md` | 本文：本次改动交接与另一台电脑拉取后的操作手册 | ✅ 是 |
@@ -79,8 +79,7 @@
 - `C:\cloudflared\cloudflared.exe`（本机 2026.12.0），仅 Quick Tunnel 方案需要
 - MySQL 应用账号 `llapp`@`127.0.0.1` 及授权、项目根 `.env`（`DB_USER=llapp` + `AUTH_*` 登录哈希/会话密钥）
 - 最新迁移数据 `Z:\PythonProject\Languagedata\migration-bundle-20261216-191304.zip`（含全量 SQL + `server\.tts-cache` 音频缓存；项目根不再保留备份副本）
-- **部署方式为手动启停，不设置开机自启**：使用 `deploy/start-public.py` / `deploy/stop-public.py`（见 §4.8、§4.10），不注册任务计划程序。
-  说明：本机此前存在旧任务计划 `LanguageLearning-Production`（登录时运行 `start-production.py`），本次部署不依赖它；如需彻底取消开机自启，可在任务计划程序中删除或禁用它。
+- **部署方式为手动启停，不设置开机自启**：使用 `deploy/start-public.py` / `deploy/stop-public.py`（见 §4.8、§4.10），不注册任务计划程序；需要 443 直出时使用 `start-public.py --no-tunnel`，不再保留旧入口脚本。
 
 ---
 
@@ -107,8 +106,8 @@ git add .gitignore README.md markdown/DISK_INTERFACES.md `
         markdown/PUBLIC_DEPLOYMENT.md markdown/DEPLOY_HANDOFF.md `
         server/index.js server/auth.js src/utils/pdfService.js vite.config.js public/login.html `
         deploy/nginx/nginx.conf deploy/nginx/locations.conf `
-        deploy/set-auth-password.py deploy/start-public.py deploy/stop-public.py `
-        deploy/start-production.py deploy/run-quick-tunnel.py
+        deploy/set-auth-password.py deploy/start-production.py deploy/start-public.py `
+        deploy/stop-public.py deploy/run-quick-tunnel.py
 
 git status --short          # 再确认一次，只应看到上述 17 个文件为 A/M
 git commit -m "feat: 公网部署方案（nginx同源反代+表单登录+Quick Tunnel）并同步文档"
@@ -186,7 +185,7 @@ Select-String -Path deploy\nginx\locations.conf -Pattern 'auth_request /api/auth
 | Node.js | v24.14.0（要求 `^20.19.0 \|\| >=22.12.0`） | 满足 engines 即可，自带 npm |
 | Python | 3.11.3 | 建议装到 PATH；venv 建在**项目父目录**的 `.venv` |
 | MySQL | 8.0（本机 8.0.46） | 作为 Windows 服务，服务名建议 `MySQL80` |
-| nginx | 1.27.3 | 解压绿色包到如 `C:\nginx`（`deploy/start-public.py` 默认 `NGINX_DIR = C:\nginx`，`start-production.py` 复用同一逻辑） |
+| nginx | 1.27.3 | 解压绿色包到如 `C:\nginx`（`deploy/start-public.py` 默认 `NGINX_DIR = C:\nginx`；443 直出用 `--no-tunnel`，旧入口 `start-production.py` 复用同一逻辑但不设开机自启） |
 | cloudflared | 2026.12.0 | 仅 Quick Tunnel 方案需要，放如 `C:\cloudflared\cloudflared.exe` |
 | Git | 任意较新版 | 使用 SSH 连接 GitHub |
 
@@ -373,7 +372,7 @@ python deploy\stop-public.py --keep-db
 - `start-public.py` 行为：MySQL 未起则 `net start MySQL80`（失败回退直接启 `mysqld`）→ 后端 3000（`node server/index.js`，日志 `logs/backend.log`）→ PDF 5057（自动探测可用的 `<项目父目录>\.venv\Scripts\python.exe`，日志 `logs/pdf_service.log`）→ nginx（`C:\nginx\nginx.exe`）→ 启动/复用 Quick Tunnel 守护并等待新的 `logs/quick-tunnel-url/quick-tunnel-url.txt` → 轮询端口与健康检查（`/api/health`、PDF `/health`、8080 `/healthz`）→ 打印公网地址。已运行的服务跳过，可重复执行（幂等）。
 - `stop-public.py` 行为：按 §4.10 顺序停掉公网部署全部服务；**不触碰开发态 Vite 5173**；`--entry-only` 仅停隧道与 nginx；`--keep-db` 保留 MySQL。
 - 两个脚本都**不注册任务计划、不设置开机自启**；需要时手动执行。
-- 兼容旧入口：`deploy\start-production.py` 仍可用，等价于 `start-public.py --no-tunnel`。
+- 兼容旧入口：`deploy\start-production.py` 等价于 `start-public.py --no-tunnel`，仅作手动兼容脚本保留，不注册任务计划。
 - 开发态仍用 `python scripts\start-all.py` / `stop-all.py`（额外启 Vite 5173），与公网脚本互不代替；注意 `stop-all.py` 会停 3000/5057/MySQL，正在公网使用中不要单独跑它。
 
 ### 4.9 公网访问方式二选一
@@ -408,14 +407,15 @@ Get-Content <项目路径>\Language-learning\logs\quick-tunnel-url\quick-tunnel-
 | 只停公网入口（隧道 + nginx），保留本机后端/PDF/MySQL | `python deploy\stop-public.py --entry-only` |
 | 全停但保留 MySQL | `python deploy\stop-public.py --keep-db` |
 | 只看当前公网地址 | `Get-Content logs\quick-tunnel-url\quick-tunnel-url.txt` |
-| 兼容旧入口（不启隧道） | `python deploy\start-production.py` |
+| 只启 443 直出（不启隧道） | `python deploy\start-public.py --no-tunnel` |
+| 兼容旧入口（手动，不启隧道） | `python deploy\start-production.py` |
 
 脚本行为与边界：
 
 - `start-public.py`：MySQL → 3000 → 5057 → nginx(80/443/8080) → Quick Tunnel（默认）→ 端口/HTTP 健康检查；幂等跳过已运行服务与已存在的隧道守护，打印当前公网地址。日志：`logs/backend.log`、`logs/pdf_service.log`、`logs/quick-tunnel.log`、`logs/quick-tunnel-url/quick-tunnel-url.txt`。
 - `stop-public.py`：停隧道守护与 `cloudflared.exe` → `nginx -s stop`（兜底按 80/443/8080 端口结束）→ 后端 3000 → PDF 5057 → MySQL；可用参数跳过部分停止；**不管 Vite 5173**。
 - 原有 `scripts/start-all.py` / `stop-all.py` 只管 5173/3000/5057/MySQL，不管理 nginx 与隧道；`stop-all.py` 停掉 3000/5057/MySQL 会让运行中的 nginx 返回 502，不要混用。
-- 两个脚本都**不设置开机自启**。本机若残留旧任务计划 `LanguageLearning-Production`（触发「登录时」），它不由这两个脚本管理；要取消自动启动请在任务计划程序里禁用或删除它。
+- 公网脚本都**不设置开机自启**；`start-production.py` 仅作手动兼容入口保留，本机旧任务计划 `LanguageLearning-Production` 已删除。
 
 补充验证（表单登录链路）：
 

@@ -1080,7 +1080,7 @@
 | 当前值   | `NGINX_DIR=C:\nginx`、`CLOUDFLARED=C:\cloudflared\cloudflared.exe`（均支持 `LL_NGINX_DIR` / `LL_CLOUDFLARED` 环境变量覆盖）；Tunnel 脚本 `deploy/run-quick-tunnel.py`；日志 `logs/backend.log`、`logs/pdf_service.log`、`logs/quick-tunnel.log`；地址文件 `logs/quick-tunnel-url/quick-tunnel-url.txt`（见 `FILE-11`） |
 | 覆盖方式 | ✅ 环境变量 `LL_NGINX_DIR`、`LL_CLOUDFLARED`；`--no-tunnel` 只要 443 直出 |
 | 移植动作 | 新机确认 `C:\nginx\nginx.exe` 与 `C:\cloudflared\cloudflared.exe` 路径或改代码/设环境变量；venv 放项目父目录；`deploy/nginx/nginx.conf` 内项目路径按 §13 替换 |
-| 失败症状 | nginx 未找到 → 跳过且 80/443 检查失败；PDF venv 缺依赖 → 5057 起不来；隧道 30s 无新地址 → 看 `logs/quick-tunnel.log`；旧入口 `deploy/start-production.py` 等价于本脚本 `--no-tunnel` |
+| 失败症状 | nginx 未找到 → 跳过且 80/443 检查失败；PDF venv 缺依赖 → 5057 起不来；隧道 30s 无新地址 → 看 `logs/quick-tunnel.log`；443 直出用 `--no-tunnel`；`start-production.py` 仅作手动兼容入口保留，不设开机自启 |
 
 #### `PROC-10` `stop-public.py` 公网部署停止
 
