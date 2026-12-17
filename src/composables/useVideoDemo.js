@@ -29,7 +29,7 @@ const BODY_COLOR = '#333333'
 const CURRENT_BG = '#fde047'
 const CURRENT_COLOR = '#111111'
 const TITLE_COLOR = '#1a1a2e'
-const FONT_FAMILY = "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
+const FONT_FAMILY = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif"
 // 标注样式：黄色高亮批注 → 红色粗体；下划线批注 → 下划线；
 // 红线：单单词 → 红色粗体；多词 → 下划线。红色用 #dc2626（正文红线同色系）。
 // 收藏句 → 粗体 + 浅蓝底 #dbeafe / 深蓝字 #1e3a5f，可与其他标注叠加。
@@ -236,9 +236,11 @@ function buildSubtitleCues(notes, timeline, paragraphs) {
   const cues = []
   const cards = parseNoteCards(notes)
   cards.forEach((card, noteIndex) => {
-    const text = String(card.chinese == null ? '' : card.chinese).trim()
-    if (!text || !card.english) return
-    const pos = findTextInParagraphs(card.english, paragraphs)
+    const english = String(card.english == null ? '' : card.english).trim()
+    const chinese = String(card.chinese == null ? '' : card.chinese).trim()
+    if (!english || !chinese) return
+    const text = `${english}\n${chinese}`
+    const pos = findTextInParagraphs(english, paragraphs)
     if (!pos || pos.paragraphIndex >= paragraphs.length) return
     // 覆盖卡片区间的词：首词起点 → 末词终点，即这句朗读的起止时间
     const covered = timeline.words.filter(
@@ -252,11 +254,13 @@ function buildSubtitleCues(notes, timeline, paragraphs) {
     const endMs = Math.min(timeline.totalMs, covered[covered.length - 1].endMs)
     if (endMs - startMs < 40) return
     // noteIndex 用于词汇栏；段内区间用于在右栏提前投影当前句的高亮 / 下划线标注。
-    // 字幕文件导出只读 startMs/endMs/text，多出的字段不影响 SRT/ASS/LRC/VTT。
+    // text 供外挂字幕文件（两行）；english / chinese 供烧录时分别上色绘制。
     cues.push({
       startMs,
       endMs,
       text,
+      english,
+      chinese,
       noteIndex,
       paragraphIndex: pos.paragraphIndex,
       startOffset: pos.startOffset,
@@ -506,6 +510,35 @@ function wrapSubtitle(ctx, text, maxWidth) {
   })
   if (line.trim()) lines.push(line.trimEnd())
   return lines.length ? lines : ['']
+}
+
+// 字幕两端对齐：非末行按可用宽度拉开词距 / 字距，末行自然左对齐（对齐 CSS text-align: justify）。
+function drawJustifiedLine(ctx, line, left, maxW, y, justify) {
+  const text = String(line || '')
+  if (!justify || ctx.measureText(text).width >= maxW - 1) {
+    ctx.fillText(text, left, y)
+    return
+  }
+  const tokens = text.match(/[\u4e00-\u9fff]|[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*|\s+|[^\s]/g) || []
+  if (tokens.length < 2) {
+    ctx.fillText(text, left, y)
+    return
+  }
+  const naturalW = tokens.reduce((sum, tk) => sum + ctx.measureText(tk).width, 0)
+  const gapW = Math.max(0, maxW - naturalW) / (tokens.some((tk) => /^\s+$/.test(tk)) ? tokens.filter((tk) => /^\s+$/.test(tk)).length : tokens.length - 1)
+  const hasSpace = tokens.some((tk) => /^\s+$/.test(tk))
+  let x = left
+  tokens.forEach((tk, i) => {
+    if (!/^\s+$/.test(tk)) ctx.fillText(tk, x, y)
+    x += ctx.measureText(tk).width
+    if (hasSpace ? /^\s+$/.test(tk) : i < tokens.length - 1) x += gapW
+  })
+}
+
+function drawJustifiedLines(ctx, lines, left, maxW, topY, lineH) {
+  lines.forEach((ln, i) => {
+    drawJustifiedLine(ctx, ln, left, maxW, topY + i * lineH + lineH / 2, i < lines.length - 1)
+  })
 }
 
 // 批注内容里的 \n 要保留为独立行；每段内部再按宽度自动换行。
@@ -802,30 +835,42 @@ function drawFrame(ctx, state, timeline, allLines, markRanges, tMs, fontSize, li
       }
     }
     if (cue) {
-      // 中文字幕与英文正文同字号；长句换行绘制，不用 maxWidth 压缩字形
-      const subFont = fontSize
-      ctx.font = `600 ${subFont}px ${FONT_FAMILY}`
-      ctx.textAlign = 'center'
+      // 双语字幕：英文原句在上（白色，与正文字号一致），中文译文在下（浅黄，略小字号）
+      const textParts = String(cue.text || '').split('\n')
+      const enText = String(cue.english || '').trim() || textParts[0] || ''
+      const zhText = String(cue.chinese || '').trim() || textParts.slice(1).join('\n')
+      const enFont = fontSize
+      const zhFont = Math.max(24, Math.round(fontSize * 0.86))
+      const enLineH = Math.round(enFont * 1.35)
+      const zhLineH = Math.round(zhFont * 1.35)
+      const blockGap = enText && zhText ? Math.round(enFont * 0.12) : 0
+      ctx.textAlign = 'left'
       ctx.textBaseline = 'middle'
       // 字幕在正文区内居中；关闭右栏时正文区铺满全宽
       const bodyCenterX = BODY_LEFT + bodyMaxWidth / 2
       const maxTextW = bodyMaxWidth - 96
-      const lines = wrapSubtitle(ctx, cue.text, maxTextW)
-      const lineH = Math.round(subFont * 1.35)
-      const textW = Math.max(...lines.map((ln) => ctx.measureText(ln).width))
-      const boxW = Math.min(bodyMaxWidth, textW + 48)
-      const boxH = lines.length * lineH + 24
+      ctx.font = `600 ${enFont}px ${FONT_FAMILY}`
+      const enLines = enText ? wrapSubtitle(ctx, enText, maxTextW) : []
+      ctx.font = `600 ${zhFont}px ${FONT_FAMILY}`
+      const zhLines = zhText ? wrapSubtitle(ctx, zhText, maxTextW) : []
+      const boxW = Math.min(bodyMaxWidth, maxTextW + 48)
+      const boxH = enLines.length * enLineH + blockGap + zhLines.length * zhLineH + 24
       const boxTop = DEMO_HEIGHT - 60 - boxH
       const boxX = bodyCenterX - boxW / 2
+      const drawLeft = boxX + 24
+      const drawW = boxW - 48
       ctx.fillStyle = 'rgba(0,0,0,0.62)'
       ctx.beginPath()
       ctx.roundRect(boxX, boxTop, boxW, boxH, 8)
       ctx.fill()
+      let y = boxTop + 12
+      ctx.font = `600 ${enFont}px ${FONT_FAMILY}`
       ctx.fillStyle = '#ffffff'
-      lines.forEach((ln, li) => {
-        ctx.fillText(ln, bodyCenterX, boxTop + 12 + lineH / 2 + li * lineH)
-      })
-      ctx.textAlign = 'left'
+      drawJustifiedLines(ctx, enLines, drawLeft, drawW, y, enLineH)
+      y += enLines.length * enLineH + blockGap
+      ctx.font = `600 ${zhFont}px ${FONT_FAMILY}`
+      ctx.fillStyle = '#fde68a'
+      drawJustifiedLines(ctx, zhLines, drawLeft, drawW, y, zhLineH)
       ctx.textBaseline = 'top'
     }
   }
@@ -974,20 +1019,21 @@ export function useVideoDemo() {
     output.addVideoTrack(videoSource)
     const audioSource = new AudioBufferSource({ codec: 'aac', quality: new Quality('medium') })
     output.addAudioTrack(audioSource)
-    // 中文字幕走独立 WebVTT 轨（MP4 内为 wvtt），不烧录进 Canvas 像素。
-    // 只有匹配到中文才建轨，避免生成空字幕轨。
+    // 双语字幕（英文上、中文下）走独立 WebVTT 轨（MP4 内为 wvtt），不烧录进 Canvas 像素。
+    // 只有匹配到完整双语卡片才建轨，避免生成空字幕轨。
     const subtitleCues = buildSubtitleCues(notes, timeline, paragraphs)
     // 右侧词汇栏（可选）烧进 Canvas；marks 只用于恢复重点红粗，不写回数据库。
     const vocabCues = buildVocabCues(notes, subtitleCues, marks)
     // 当前句高亮 / 下划线标注独立投影到右栏，按句内字符区间匹配。
     const annotationCues = buildAnnotationCues(annotations, subtitleCues)
     const subtitleTotal = parseNoteCards(notes).filter((c) =>
+      String(c.english == null ? '' : c.english).trim() &&
       String(c.chinese == null ? '' : c.chinese).trim(),
     ).length
     const subtitleVtt = subtitleCues.length ? buildSubtitleFile(subtitleCues, 'vtt') : ''
     const subtitleSource = subtitleVtt ? new TextSubtitleSource('webvtt') : null
     if (subtitleSource) {
-      output.addSubtitleTrack(subtitleSource, { languageCode: 'zho', name: '中文翻译' })
+      output.addSubtitleTrack(subtitleSource, { languageCode: 'zho', name: '双语字幕（英上中下）' })
     }
     await output.start()
 

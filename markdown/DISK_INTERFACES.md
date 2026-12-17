@@ -287,10 +287,10 @@
 | `wordLookupSettings`       | `src/composables/useWordLookup.js:7,10,33`                                               | 查词开关 `{auto,manual}`（自动 / 手动查词）           |
 | `wordAutoPronounce`        | `src/composables/useWordTts.js:5,8,14,16`                                                | 查词后自动发音统一开关（自动 / 手动共用，默认 false，记住上次状态） |
 | `videoDemoFontSize`        | `src/views/VideoDemoPage.vue:139,161,225`                                                | 视频样片页字幕字号 42–108（默认 69，watch 持久化）                 |
-| `videoDemoBurnSubtitles`   | `src/views/VideoDemoPage.vue:140,162,228`                                                | 视频样片页是否烧录中文字幕到画面（默认 false，watch 持久化）       |
+| `videoDemoBurnSubtitles`   | `src/views/VideoDemoPage.vue:140,162,228`                                                | 视频样片页是否烧录双语字幕到画面（英上中下，默认 false，watch 持久化） |
 | `videoDemoBurnVocabPanel`  | `src/views/VideoDemoPage.vue:141,163,231`                                                | 视频样片页是否烧录右侧词汇栏到画面（默认 true，watch 持久化）      |
-| `readSubtitleEnabled`      | `src/components/ArticleReader.vue:276,278,310`                                           | 朗读中文字幕开关（默认 false，记住上次状态）                       |
-| `readSubtitlePos`          | `src/components/ArticleReader.vue:277,294,341,353`                                       | 朗读中文字幕浮层位置 `{x,y}`（相对 `.reader`，双击字幕条复位）     |
+| `readSubtitleEnabled`      | `src/components/ArticleReader.vue:276,278,308,316`                                       | 朗读双语字幕开关（英文上中文下，默认 false，记住上次状态）         |
+| `readSubtitlePos`          | `src/components/ArticleReader.vue:277,283,297-300,340,350,361`                           | 字幕浮层位置 `{x,y,scope:'viewport'}`（相对整个网页视口，可全页拖动；旧 `{x,y}` 自动忽略，双击复位） |
 
 > 历史遗留键：`_canvas_strokes_<articleId>`（`src/components/RedLineOverlay.vue:244`）代码中只剩 `getItem` 兜底回退，**已无 `setItem` 写入方**，等价于只读残留；`note_marks_<articleId>` 已彻底废弃（重点改入库 `articles.marks`）。
 

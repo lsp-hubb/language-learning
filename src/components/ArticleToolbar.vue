@@ -150,7 +150,7 @@ function onExportCommand(command) {
         <el-dropdown
           trigger="click"
           placement="bottom-end"
-          :popper-style="{ zIndex: 9500 }"
+          :popper-style="{ zIndex: 9600 }"
           @command="onExportCommand"
         >
           <el-button size="small" class="export-dropdown-btn" title="导出：PDF / 视频">

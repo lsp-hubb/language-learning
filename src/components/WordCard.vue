@@ -230,7 +230,8 @@ const errorText = computed(() => (hasError.value ? lookupErrorMessage({ message:
 }
 .card-phonetic {
   display: flex;
-  gap: 12px;
+  flex-direction: column;
+  gap: 4px;
   margin-bottom: 10px;
 }
 .phone {

@@ -1,6 +1,6 @@
 // 笔记生文本解析与「英文行 → 正文位置」定位的公共逻辑。
 // 抽自 NotePanel.parseRaw 与 ArticlePage.findTextInParagraphs，供笔记面板、
-// 逐句朗读联动和视频样片的独立中文字幕共用，保证三处映射规则一致。
+// 逐句朗读联动和视频样片的独立双语字幕共用，保证三处映射规则一致。
 import { normalizeQuotes } from './normalizeQuotes'
 
 // 兼容两种输入格式：

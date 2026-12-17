@@ -51,7 +51,7 @@
           </label>
           <label class="check-label">
             <input type="checkbox" v-model="burnSubtitles" />
-            烧录中文字幕到画面（默认只写独立字幕轨）
+            烧录双语字幕到画面（英文上中文下，默认只写独立字幕轨）
           </label>
           <label class="check-label">
             <input type="checkbox" v-model="burnVocabPanel" />
@@ -80,7 +80,7 @@
             <strong>时长 {{ durationText }}</strong>
             <strong>大小 {{ fileSizeText }}</strong>
             <span>{{ result.wordCount }} 词 · {{ result.sentenceCount }} 句 · {{ result.paragraphCount }} 段</span>
-            <span>中文字幕 {{ result.subtitleCount }}/{{ result.subtitleTotal }} 条（{{ result.burnedIn ? '已烧录进画面 + 独立轨' : '独立字幕轨' }}）</span>
+            <span>双语字幕 {{ result.subtitleCount }}/{{ result.subtitleTotal }} 条（{{ result.burnedIn ? '已烧录进画面 + 独立轨' : '独立字幕轨' }}）</span>
             <span>右侧词汇栏 {{ result.vocabPanelBurnedIn ? '已烧录' : '未烧录' }}</span>
             <span v-if="result.vocabCount">烧录词汇 {{ result.vocabCount }} 句</span>
             <span v-if="result.annotationCount">标注 {{ result.annotationCount }} 句</span>
@@ -116,7 +116,7 @@
           <li>字幕字号可在 42–108px 调整（行高按 1.8 联动）</li>
           <li>高亮与音频逐词同步（Edge TTS WordBoundary）</li>
           <li>段间静音 300ms，音画不错位</li>
-          <li>中文字幕按当前朗读句匹配笔记卡片，默认写入 MP4 独立 WebVTT 字幕轨（浏览器预览不显示内嵌轨，可保存 SRT / ASS / LRC / VTT 外挂到同一文件夹）；勾选「烧录」后额外画进画面，任何播放器都可见</li>
+          <li>双语字幕（英文原句在上、中文译文在下）按当前朗读句匹配笔记卡片，默认写入 MP4 独立 WebVTT 字幕轨（浏览器预览不显示内嵌轨，可保存 SRT / ASS / LRC / VTT 外挂到同一文件夹）；勾选「烧录」后额外画进画面，英文白字 / 中文浅黄字，任何播放器都可见</li>
           <li>右侧词汇栏可勾选烧录到画面（默认开启）；取消后不画右栏，正文铺满全宽</li>
           <li>纯前端：不依赖 FFmpeg、不依赖页面 DOM</li>
         </ul>
@@ -274,7 +274,7 @@ export default {
       const text = buildSubtitleFile(this.subtitleCues, format)
       if (!text) return
       const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
-      await this.saveToDir(`${this.exportBaseName()}-中文字幕.${format}`, blob)
+      await this.saveToDir(`${this.exportBaseName()}-双语字幕.${format}`, blob)
     },
     async loadArticle() {
       this.loadingArticle = true
@@ -364,6 +364,7 @@ export default {
   background: #f5f7fa;
   padding: 24px;
   box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 .demo-head {
   display: flex;
@@ -436,10 +437,9 @@ export default {
   gap: 8px;
 }
 .row input,
-.settings input,
+.settings input:not([type='range']):not([type='checkbox']),
 .settings select,
-.picker input,
-.settings input[type='range'] {
+.picker input {
   border: 1px solid #d1d5db;
   border-radius: 6px;
   padding: 7px 10px;
@@ -476,6 +476,66 @@ button:disabled {
   align-items: center;
   gap: 8px;
   cursor: pointer;
+}
+.settings input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+.settings input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 220px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.settings input[type='range']:focus {
+  outline: none;
+}
+.settings input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+}
+.settings input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border: 2px solid #2563eb;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+.settings input[type='range']:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.2);
+}
+.settings input[type='range']:active::-webkit-slider-thumb {
+  transform: scale(1.1);
+}
+.settings input[type='range']::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+}
+.settings input[type='range']::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #2563eb;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25);
+}
+.settings input[type='range']:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.2);
 }
 .generate-btn {
   margin-top: 20px;

@@ -465,6 +465,7 @@ export default {
       from: 'sentenceState',
       default: () => ({
         noteIndex: -1,
+        noteJumpNonce: 0,
         cardLoopNoteIndex: -1,
         cardLoopNonce: 0,
         cardParaLoopNoteIndex: -1,
@@ -628,8 +629,10 @@ export default {
     noteSearchNonce() {
       this.findMatches()
     },
-    // 逐句朗读切到新句：把对应笔记卡片滚到视野中央（停止时 noteIndex=-1，只撤高亮不滚动）。
-    'sentenceState.noteIndex'(idx) {
+    // 逐句 / 全文循环切到新句：把对应笔记卡片滚到视野中央。
+    // 用 nonce 而不是 noteIndex 变化：全文循环第二遍再次命中同一张卡片时也要重新定位。
+    'sentenceState.noteJumpNonce'() {
+      const idx = this.sentenceCardIndex
       if (idx >= 0) this.scrollCardToCenter(idx)
     },
     // 刷新后首次点「笔记」打开面板时补一次恢复：隐藏态下 scrollTop 写不进去，
@@ -817,7 +820,7 @@ export default {
     // 把当前笔记的全部英文行同步给正文逐句朗读（定位交给 ArticleReader）。
     // 同时带上 noteIndex：空英文行会被过滤，数组下标不再等于笔记卡片下标；
     // ArticleReader 按正文落点重排句子后仍能用它通知笔记面板跳回原卡片。
-    // chinese 供朗读中文字幕使用（与视频字幕同源：取笔记卡片中文行）。
+    // text / chinese 供朗读双语字幕使用（与视频字幕同源：英文行在上、中文行在下）。
     syncNoteSentences() {
       if (!this.noteSentences) return
       this.noteSentences = (this.notes || [])

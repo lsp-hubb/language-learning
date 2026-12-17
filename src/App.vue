@@ -84,6 +84,7 @@ provide('favoriteState', favoriteState)
 // 用 reactive 对象而非 ref：NotePanel 是 Options API，避免 inject ref 解包歧义。
 const sentenceState = reactive({
   noteIndex: -1,
+  noteJumpNonce: 0, // 同一张卡片在下一遍循环里再次命中时也要重新滚动定位
   cardLoopNoteIndex: -1,
   cardLoopNonce: 0,
   cardParaLoopNoteIndex: -1,

@@ -31,7 +31,7 @@
 | `false`（默认，进入文章后的初始态） | **显示**（选中文本后点击直接标注） | 不弹（`visible = annotToolbarVisible && enabled` 恒 false） |
 |     `true`（正文右键过一次后）      |              **隐藏**              |                   右键选区时在光标处弹出                    |
 
-> `annotToolbarEnabled` 一旦置 `true` 就不再自动复位，直到重新进入文章页。16. **阅读区左侧工具栏** — 文章阅读区左缘小半圆钮（▶），**悬停半圆钮 / 按钮组即展开** 5 个功能按钮（书签 / 朗读中文字幕开关 / 清空全部红线标记 / 查词后自动发音 / 批注横版；红线标记本身永久开启，朗读音色改在「音频准备情况」面板内点选），半圆钮纵向悬停命中区上下各外扩 32px（总 128px，视觉高度仍 64px），**点击工具条以外区域收起**（document `mousedown` 监听，点在 `.reader-left-tools` 内不收起），不再依赖点击切换；书签面板头部第一行显示当前文章所在文件夹名称（`ArticlePage.folderName` → `BookmarksPanel` 的 `folderName` prop，文件夹树未加载时按需 `store.loadFolders()`，长名称省略并带 title），打开面板 / 切换文章时当前文章对应的 `.bookmark-item.active` 自动滚动到列表垂直中央（`BookmarksPanel.centerActiveItem`：`nextTick` 后用 `getBoundingClientRect` 计算 `scrollTop`），便于快速定位；点击书签条目跳转文章后**保持面板打开**（连续浏览同文件夹文章），关闭统一由点击面板以外区域（`BookmarksPanel` overlay `@click.self`）或 ✕ 按钮触发 17. **一键启停脚本** — `scripts/start-all.py` / `scripts/stop-all.py` 按端口幂等拉起/停止全部服务
+> `annotToolbarEnabled` 一旦置 `true` 就不再自动复位，直到重新进入文章页。16. **阅读区左侧工具栏** — 文章阅读区左缘小半圆钮（▶），**悬停半圆钮 / 按钮组即展开** 5 个功能按钮（书签 / 朗读双语字幕开关 / 清空全部红线标记 / 查词后自动发音 / 批注横版；红线标记本身永久开启，朗读音色改在「音频准备情况」面板内点选），半圆钮纵向悬停命中区上下各外扩 32px（总 128px，视觉高度仍 64px），**点击工具条以外区域收起**（document `mousedown` 监听，点在 `.reader-left-tools` 内不收起），不再依赖点击切换；书签面板头部第一行显示当前文章所在文件夹名称（`ArticlePage.folderName` → `BookmarksPanel` 的 `folderName` prop，文件夹树未加载时按需 `store.loadFolders()`，长名称省略并带 title），打开面板 / 切换文章时当前文章对应的 `.bookmark-item.active` 自动滚动到列表垂直中央（`BookmarksPanel.centerActiveItem`：`nextTick` 后用 `getBoundingClientRect` 计算 `scrollTop`），便于快速定位；点击书签条目跳转文章后**保持面板打开**（连续浏览同文件夹文章），关闭统一由点击面板以外区域（`BookmarksPanel` overlay `@click.self`）或 ✕ 按钮触发 17. **一键启停脚本** — `scripts/start-all.py` / `scripts/stop-all.py` 按端口幂等拉起/停止全部服务
 
 ---
 
@@ -141,7 +141,7 @@ Language-learning/
 │   │   ├── useWordLookup.js            # 单词查询 + 文本选择
 │   │   ├── useWordTts.js               # 查词英/美式发音（浏览器 audio 直连有道 dictvoice）
 │   │   ├── useReadAloud.js             # 逐段朗读（三音色 currentVoice / Edge TTS /api/tts/read + /batch 并发预取 + 音频 blob 缓存 + 进度驱动高亮）
-│   │   ├── useVideoDemo.js             # 全文朗读视频样片原型（复用 TTS 词轴 → Web Audio 拼音轨 → Canvas 双层高亮 + 收藏句粗体 → Mediabunny 编码 MP4 + 独立 WebVTT 中文字幕轨）
+│   │   ├── useVideoDemo.js             # 全文朗读视频样片原型（复用 TTS 词轴 → Web Audio 拼音轨 → Canvas 双层高亮 + 收藏句粗体 → Mediabunny 编码 MP4 + 独立 WebVTT 双语字幕轨（英上中下））
 │   │   ├── useAnnotations.js           # 批注 CRUD + 工具栏/卡片 UI
 │   │   ├── useTimer.js                 # 阅读计时器
 │   │   ├── useRedLine.js                # 标记层状态 / 颜色
@@ -258,7 +258,7 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 **匹配归一化** `normKey()`（`ArticlePage` / `NotePanel`）：仅用于「文本匹配」时忽略大小写与弯 / 直角引号差异。
 单双引号都要归一（`[‘’]` → `'`、`[“”]` → `"`），且必须是**等长 1:1 替换**，否则字符偏移量会对不上。
 
-`src/utils/noteParse.js` 统一了 `splitRawBlocks` / `parseNoteCards` / `normKey` / `findTextInParagraphs`：`NotePanel.parseRaw`、`ArticlePage` 批注桥定位与视频样片的独立中文字幕共用同一套「笔记英文行 → 正文位置」规则。视频字幕按「段号 + 段内字符区间重叠最多」把朗读句映射到笔记卡片中文，写入 MP4 独立 WebVTT 轨（不烧录进像素），详见 `markdown/VIDEO_DEMO.md`。
+`src/utils/noteParse.js` 统一了 `splitRawBlocks` / `parseNoteCards` / `normKey` / `findTextInParagraphs`：`NotePanel.parseRaw`、`ArticlePage` 批注桥定位与视频样片的独立双语字幕共用同一套「笔记英文行 → 正文位置」规则。视频字幕按「段号 + 段内字符区间重叠最多」把朗读句映射到笔记卡片英文行 + 中文行（两行，英上中下），写入 MP4 独立 WebVTT 轨（不烧录进像素），详见 `markdown/VIDEO_DEMO.md`。
 
 ---
 
@@ -794,7 +794,7 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
   | `readerSearchNonce` | `Ref<number>`           | 每次笔记选中自增，保证同文本也能重新触发正文高亮                                                      |
   | `readerHit`         | `reactive({ index })`   | 正文反向高亮当前定位到的命中下标，由 `App` 共享给 `ArticleReader` / `NotePanel`                       |
   | `annotationBridge`  | `Ref<Object>`           | 文章页注册的批注能力桥（含 `findTextInParagraphs`），笔记英文行据此与正文互为镜像、并供逐句朗读定位 |
-  | `noteSentences`     | `Ref<{text,chinese,noteIndex}[]>` | NotePanel 解析的笔记英文行 + 对应中文行（noteIndex = 原笔记卡片下标，空英文行过滤后仍不错位），供 ArticleReader 逐句朗读定位到正文句子，chinese 供朗读中文字幕使用 |
+  | `noteSentences`     | `Ref<{text,chinese,noteIndex}[]>` | NotePanel 解析的笔记英文行 + 对应中文行（noteIndex = 原笔记卡片下标，空英文行过滤后仍不错位），供 ArticleReader 逐句朗读定位到正文句子，text / chinese 供朗读双语字幕（英文上、中文下）使用 |
   | `sentenceState`     | `reactive({ noteIndex, cardLoopNoteIndex, cardLoopNonce })` | 逐句朗读当前句对应的笔记卡片下标（ArticleReader 写、NotePanel 读，滚动定位 + 高亮）；`cardLoopNoteIndex` / `cardLoopNonce` 是笔记卡片「循环播放该句」请求（NotePanel 写目标卡片 + 自增 nonce，ArticleReader watch 后在正文句子序列找对应句循环播，与正文朗读互斥） |
   | `activeSearchMode`  | `Ref<string>`           | 仅记录最后一次联动方向；选区消失时 `App.clearActiveSearch()` **同时清除正文与笔记两侧高亮**并重置为空 |
 
@@ -1019,7 +1019,7 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
   - **编辑后只补缺、不重下成功段**：缓存 key 含文本，文本变了 key 自然变，故无需 force 全量重下。`ArticlePage.saveEdit()` 保存前快照 `paragraphs`、保存后逐段对比，变了才置 `audioForceTick = 1`（只改标题 / 仅换行空白差异跳过）；编辑期间阅读器被 `v-if` 卸载、保存后重新挂载，故 `ArticleReader` 的 watch 用 `immediate` 读取最新值，`startEdit()` 会把该标记归零避免"进入编辑又取消"误触发。命中时**不清缓存、直接 `warmupAll()`** 默认按 Andrew + 当前音色预热（其余音色点选后才准备）：未变段落 `HIT` 直接复用（不重复下载），只有新文本段（key miss）和之前失败的段（无缓存）才真正合成；后端 `PUT /api/articles/:id` 在正文变化时清理旧文本的无引用磁盘文件。`force` 参数与 `clearReadCache()` 作为底层能力保留，但编辑流程不再调用，避免把带宽浪费在已成功的段上。
   - **滑动窗口并发预取**：`readFullFrom(i)` 播放当前段时调 `prefetchAhead(i)`，用 `paraSpeechInfo` 收集后续 `PREFETCH_WINDOW=4` 个非空段，`readAloud.prefetch` 一次并发合成进缓存；切到下一段时 `prepare` 命中缓存即播，不再逐段在线等待。单段朗读（`onReadParagraph` 非全文分支）不额外预取，避免无谓请求。`useReadAloud.prefetch` 为每段设**独立** pending promise（而非整批共用一个），使 `prepare` 等待时只等目标段、不被同批其它段拖住。
   - 从选中位置跳转（时间戳 seek，非切片）：`captureReadStart()`（`buildWordRanges` 把选区起点对齐到词首）算出段内字符偏移 `start`；`speakParagraph(i,start)` 仍用**整段 `fullText`** 作缓存 key（与预热/预取一致、命中缓存毫秒级），`start` 只在 `payload.timedWords` 里找覆盖它的词取 `timeMs`，交给 `play({startMs})` 在 `loadedmetadata` 后设 `audio.currentTime`（回退 60ms 保证选中词高亮触发一次）。**不再用 `fullText.slice(start)` 切片**（旧做法产生新 key、必 miss、在线等 ~6s，且提前 `removeAllRanges()` 清选区导致"背景立即消失 + 跳转慢"）；选区清除改到 `play` 的 `onStart`（真正开播）回调。全文播放中选词重读走 `fromSelection && readingAll` → `readFullFrom(i,start)` 保持全文（同样触发后续预取）；单段选词重读只读本段。
-  - **朗读中文字幕**（左侧工具条第二个按钮切换，localStorage `readSubtitleEnabled` 默认 false）：数据源为笔记卡片中文行——`NotePanel.syncNoteSentences()` 把每条笔记的 `{english, chinese, noteIndex}` 一起写入共享 `noteSentences`，`ArticleReader.sentenceList` 保留 `chinese` 字段。所有朗读模式（全文 / 段循环 / 逐句 / 从句循环 / 卡片循环 / 卡片从句循环）共用 `speakParagraph` 的 `onWord`，统一调 `syncReadSubtitle(i,w)`：当前词 `[i段, w.start]` 落在某条笔记句区间 `[para,start,end)` 就显示该句 `chinese`，未落在任何句子区间（即该句无对应笔记卡片）则清空字幕条，与视频字幕口径一致。字幕条为 `.reader-content` 之后、`.reader` 内的绝对定位半透明浮层 `.read-subtitle-bar`（默认正文区底部居中，深底白字，字号 17px），鼠标拖拽移动（相对 `.reader` 的 `{x,y}` 存 localStorage `readSubtitlePos`），**双击字幕条复位到底部**；开关关闭时清空文字，再开启按当前词立即恢复。`readSubtitleText` 与高亮状态独立：正文有选区 / 拖选冻结 `onWord` 高亮时字幕仍更新；`stopReading()` / `clearReading()` 清空字幕。
+  - **朗读双语字幕**（左侧工具条第二个按钮切换，localStorage `readSubtitleEnabled` 默认 false）：数据源为笔记卡片英文行 + 中文行——`NotePanel.syncNoteSentences()` 把每条笔记的 `{text, chinese, noteIndex}` 一起写入共享 `noteSentences`，`ArticleReader.sentenceList` 保留 `text` / `chinese` 字段。所有朗读模式（全文 / 段循环 / 逐句 / 从句循环 / 卡片循环 / 卡片从句循环）共用 `speakParagraph` 的 `onWord`，统一调 `syncReadSubtitle(i,w)`：当前词 `[i段, w.start]` 落在某条笔记句区间 `[para,start,end)` 就显示该句英文 `text`（上）和中文 `chinese`（下），未落在任何句子区间（即该句无对应笔记卡片）则清空字幕条，与视频字幕口径一致。字幕条通过 `Teleport` 挂到 `body`，为固定定位半透明浮层 `.read-subtitle-bar`（默认整个网页视口底部居中，深色底；英文白色 17px、中文浅黄 `#fde68a` 15px，z-index 9500），可在整个网页视口拖拽（相对视口的 `{x,y,scope:'viewport'}` 存 localStorage `readSubtitlePos`，旧相对 `.reader` 的 `{x,y}` 格式自动忽略），**双击字幕条复位到底部**；开关关闭时清空两行，再开启按当前词立即恢复。`readSubtitleEnglish` / `readSubtitleText` 与高亮状态独立：正文有选区 / 拖选冻结 `onWord` 高亮时字幕仍更新；`stopReading()` / `clearReading()` 清空字幕。
 - **高亮零 DOM 改写**：`applyReadingHighlight(displayParagraphs, readingPara, readingRange)`（纯函数）把朗读词区间按段落偏移投影回各 seg 的 `parts` 生成 `renderParts:[{text,hitIdx,reading}]`，模板据此渲染 `<mark class="reading-current">`（命中 part 命中 + 朗读时保留 `data-hit-index` 并叠加类）。CSS 中 `.reading-current` 排在命中样式之后且更具体，黄底 `#fde047` / 深字 **覆盖命中蓝底**。正文 `mousedown` 时经 document 监听立即置 `draggingSelection=true`（赶在选区形成前冻结），`mouseup` 复位；拖拽期间 `draggingSelection || selectionInReader()` 为真时 `onWord` 只跳过写高亮、播放与进度照常（松手后下一词接上）。换段 / 全文回卷不再在 `speakParagraph` 开头直接改 `readingPara`（那会重建 `<mark>` 抢走选区），而是在 `onWord` 确认无选区后才切段高亮；自动续播（全文下一段 / 回卷、段循环、逐句循环）传 `preserveSelection:true`，`onStart` 不清原生选区，只有用户主动发起的朗读才在开播时清选区。
 - **不乱跳**：`scrollReadingWord()` 比对 `getBoundingClientRect`：词已在 `.reader-content` 可视区内（含 24px 余量）完全不滚动，仅离开视口才 `scrollIntoView({block:'center', behavior:'auto'})`。
 - 单例：切段 / 停止 / 卸载 / 切换文章 `articleId` 均 `readAloud.stop()` + `readEpoch++` + 清空 `readingPara` / `readingRange`；合成失败有错误 toast，不影响其它功能。依赖后端 Python 虚拟环境已装 `edge-tts`、网络可访问 Edge 语音服务（实测可用）；服务未启动 / 网络断时朗读报错但不崩。

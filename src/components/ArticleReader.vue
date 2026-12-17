@@ -238,6 +238,7 @@ const favoriteState = inject('favoriteState', { englishList: [] })
 // 逐句朗读共享状态：noteIndex 给 NotePanel 定位卡片。
 const sentenceState = inject('sentenceState', {
   noteIndex: -1,
+  noteJumpNonce: 0,
   cardLoopNoteIndex: -1,
   cardLoopNonce: 0,
   cardParaLoopNoteIndex: -1,
@@ -265,19 +266,22 @@ const loopPara = ref(-1) // 循环播放当前段的下标（-1 为无）
 let loopSelRange = null // 点循环按钮时已有的选区 {para,start,end}（整段全文坐标）；null=循环整段
 let loopStartOffset = null // 段循环内 ↑/↓ 切句后的临时起点（仅当前一遍）；null=从段首 / 选区首开始
 let loopSentenceIdx = -1 // 段循环中最近命中的笔记句在 sentenceList 中的下标
+let lastNoteJumpIdx = -1 // 最近一次已请求笔记面板跳转的卡片下标（全文循环回卷时重置）
 let draggingSelection = false // 正在正文拖拽选词：冻结朗读高亮，避免 DOM 重排打断选区
 let readEpoch = 0 // 朗读代次：切段 / 停止 / 重读时自增，使进行中的 async 合成失效
 let speakPending = false // 朗读会话进行中（含合成等待 / 暂停），由 speakParagraph 置位、clearReading 复位
 const readAloud = useReadAloud()
 
-// ===== 朗读中文字幕 =====
-// 数据源为笔记卡片中文行（经 noteSentences 的 chinese 字段随英文行同步），与视频字幕同源；
-// 只有当前朗读词落在某条笔记句区间内才显示，其余句子留空。开关状态记在 localStorage。
+// ===== 朗读双语字幕 =====
+// 数据源为笔记卡片的英文行 + 中文行（noteSentences 的 text / chinese），与视频字幕同源；
+// 英文在上、中文在下；只有当前朗读词落在某条笔记句区间内才显示，其余句子留空。开关状态记在 localStorage。
 const READ_SUBTITLE_KEY = 'readSubtitleEnabled'
 const READ_SUBTITLE_POS_KEY = 'readSubtitlePos'
 const readSubtitleEnabled = ref(loadStoredFlag(READ_SUBTITLE_KEY, false))
+const readSubtitleEnglish = ref('')
 const readSubtitleText = ref('')
-// 字幕条位置：null = 正文区底部居中；拖拽后为 { x, y }（相对 .reader 左上角，像素）
+// 字幕条位置：null = 网页视口底部居中；拖拽后为 { x, y }（相对整个视口左上角，像素）
+// 旧版本保存的 {x,y}（相对 .reader）没有 scope 标记，加载时直接忽略并回到默认位置。
 const readSubtitlePos = ref(loadStoredPos())
 const subtitleDragging = ref(false)
 
@@ -294,7 +298,9 @@ function loadStoredPos() {
     const raw = localStorage.getItem(READ_SUBTITLE_POS_KEY)
     if (!raw) return null
     const p = JSON.parse(raw)
-    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) return { x: p.x, y: p.y }
+    if (p && p.scope === 'viewport' && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      return { x: p.x, y: p.y }
+    }
   } catch {
     /* 忽略损坏数据 */
   }
@@ -302,8 +308,10 @@ function loadStoredPos() {
 }
 function toggleReadSubtitle() {
   readSubtitleEnabled.value = !readSubtitleEnabled.value
-  if (!readSubtitleEnabled.value) readSubtitleText.value = ''
-  else if (readingPara.value >= 0 && Array.isArray(readingRange.value)) {
+  if (!readSubtitleEnabled.value) {
+    readSubtitleEnglish.value = ''
+    readSubtitleText.value = ''
+  } else if (readingPara.value >= 0 && Array.isArray(readingRange.value)) {
     syncReadSubtitle(readingPara.value, { start: readingRange.value[0] })
   }
   try {
@@ -312,24 +320,25 @@ function toggleReadSubtitle() {
     /* localStorage 不可用时仅本次会话生效 */
   }
 }
-// 字幕条拖拽（鼠标按下后监听 window，松开移除并持久化位置）
+// 字幕条拖拽：范围是整个浏览器视口，不再受正文区尺寸限制
 function onSubtitleDragStart(e) {
   if (e.button !== 0) return
   e.preventDefault()
-  const start = { mx: e.clientX, my: e.clientY, px: readSubtitlePos.value?.x, py: readSubtitlePos.value?.y }
-  const host = document.querySelector('.reader')
-  if (!host) return
-  const rect = host.getBoundingClientRect()
-  if (start.px == null || start.py == null) {
-    const bar = e.currentTarget.getBoundingClientRect()
-    start.px = bar.left - rect.left
-    start.py = bar.top - rect.top
+  const bar = e.currentTarget.getBoundingClientRect()
+  const start = {
+    mx: e.clientX,
+    my: e.clientY,
+    px: readSubtitlePos.value?.x ?? bar.left,
+    py: readSubtitlePos.value?.y ?? bar.top,
+    width: bar.width,
+    height: bar.height,
   }
   subtitleDragging.value = true
   const move = (ev) => {
-    const hostRect = host.getBoundingClientRect()
-    const x = Math.max(0, Math.min(hostRect.width - 40, start.px + ev.clientX - start.mx))
-    const y = Math.max(0, Math.min(hostRect.height - 30, start.py + ev.clientY - start.my))
+    const maxX = Math.max(0, window.innerWidth - start.width)
+    const maxY = Math.max(0, window.innerHeight - start.height)
+    const x = Math.max(0, Math.min(maxX, start.px + ev.clientX - start.mx))
+    const y = Math.max(0, Math.min(maxY, start.py + ev.clientY - start.my))
     readSubtitlePos.value = { x, y }
   }
   const up = () => {
@@ -338,7 +347,10 @@ function onSubtitleDragStart(e) {
     window.removeEventListener('mouseup', up)
     try {
       if (readSubtitlePos.value) {
-        localStorage.setItem(READ_SUBTITLE_POS_KEY, JSON.stringify(readSubtitlePos.value))
+        localStorage.setItem(
+          READ_SUBTITLE_POS_KEY,
+          JSON.stringify({ ...readSubtitlePos.value, scope: 'viewport' }),
+        )
       }
     } catch {
       /* 忽略 */
@@ -439,7 +451,8 @@ function clearReading() {
   readingRange.value = null
   readingAll.value = false
   speakPending = false
-  readSubtitleText.value = '' // 停止朗读清空字幕条
+  readSubtitleEnglish.value = '' // 停止朗读清空双语字幕
+  readSubtitleText.value = ''
 }
 
 function stopReading() {
@@ -454,6 +467,7 @@ function stopReading() {
   sentenceIdx.value = -1
   paraLoopFromIdx.value = -1
   sentenceState.noteIndex = -1 // 停止朗读：撤销笔记卡片的高亮定位
+  lastNoteJumpIdx = -1 // 下一次朗读允许同一卡片再次跳转
   sentenceState.cardLoopNoteIndex = -1 // 互斥：停止正文朗读时熄灭卡片循环按钮
   sentenceState.cardParaLoopNoteIndex = -1 // 互斥：熄灭卡片「从句循环该段」状态
   clearReading()
@@ -825,8 +839,12 @@ async function speakParagraph(i, start, onDone, opts = {}) {
 function readFullFrom(i, start = 0, auto = false) {
   const total = props.paragraphSegments.length
   if (i >= total) {
-    // 末尾回卷也是自动续播：不清选区，高亮等首个无选区的词再切回第 0 段
-    if (readingAll.value) readFullFrom(0, 0, true)
+    // 末尾回卷也是自动续播：不清选区，高亮等首个无选区的词再切回第 0 段。
+    // 重置跳转记忆，让第二遍遇到同一张卡片时仍请求笔记面板重新定位。
+    if (readingAll.value) {
+      lastNoteJumpIdx = -1
+      readFullFrom(0, 0, true)
+    }
     else clearReading()
     return
   }
@@ -874,7 +892,7 @@ function onReadParagraph(i, fromSelection = false) {
   speakParagraph(i, start, null)
 }
 
-// 朗读中文字幕：当前词落在哪条笔记句区间就显示该句中文，没落在任何句子区间则清空。
+// 朗读双语字幕：当前词落在哪条笔记句区间就显示该句英文原句 + 中文译文，没落在任何句子区间则清空。
 // 与 syncNoteCardByReadingWord 用同一匹配规则（段号 + 段内偏移），因此全文 / 段循环 /
 // 逐句 / 从句循环 / 卡片循环全部朗读模式都统一覆盖；只在开关开启时计算。
 function syncReadSubtitle(i, w) {
@@ -882,18 +900,29 @@ function syncReadSubtitle(i, w) {
   const hit = sentenceList.value.find(
     (s) => s.para === i && s.start <= w.start && w.start < s.end,
   )
-  const text = hit ? hit.chinese : ''
-  if (readSubtitleText.value !== text) readSubtitleText.value = text
+  const english = hit ? hit.text : ''
+  const chinese = hit ? hit.chinese : ''
+  if (readSubtitleEnglish.value !== english) readSubtitleEnglish.value = english
+  if (readSubtitleText.value !== chinese) readSubtitleText.value = chinese
 }
 
-// 段循环读到某句时联动笔记卡片：与逐句朗读共用 sentenceState.noteIndex，
-// 只在该词落入某条笔记句的 [start,end) 且卡片下标变化时写入；没匹配就保持现状，不强跳。
+// 请求笔记面板定位到指定卡片：noteIndex 驱动高亮，noteJumpNonce 保证同一张卡片
+// 在全文循环下一遍再次命中时仍会重新滚动（Vue 只观察计数变化，不被相同下标吞掉）。
+function requestNoteJump(idx, force = false) {
+  if (!force && lastNoteJumpIdx === idx) return
+  lastNoteJumpIdx = idx
+  sentenceState.noteIndex = idx
+  sentenceState.noteJumpNonce = (sentenceState.noteJumpNonce || 0) + 1
+}
+
+// 全文 / 段循环读到某句时联动笔记卡片：与逐句朗读共用 sentenceState.noteIndex，
+// 只在该词落入某条笔记句的 [start,end) 且卡片下标变化时请求跳转；没匹配就保持现状，不强跳。
 function syncNoteCardByReadingWord(i, w) {
   const hit = sentenceList.value.find(
     (s) => s.para === i && s.start <= w.start && w.start < s.end,
   )
-  if (!hit || sentenceState.noteIndex === hit.noteIdx) return
-  sentenceState.noteIndex = hit.noteIdx
+  if (!hit) return
+  requestNoteJump(hit.noteIdx)
 }
 
 // 单段循环播放（带词级高亮）：点按钮时若正文已有选区，则循环该选中的子段；否则循环整段。
@@ -953,7 +982,7 @@ function playSentence(idx) {
   if (!s || s.para < 0 || s.end <= s.start) return
   // 首次启动 / ← → 切句才通知笔记面板定位到对应卡片；同一句的循环重播不重复滚动，
   // 避免打断用户在笔记面板里的手动浏览。
-  if (sentenceIdx.value !== idx) sentenceState.noteIndex = s.noteIdx
+  if (sentenceIdx.value !== idx) requestNoteJump(s.noteIdx, true)
   sentenceIdx.value = idx
   // 注意：speakParagraph 每次调用都会 ++readEpoch，故外层不能用自己的 epoch 比对——
   // 它的 onEnd 已用内部 epoch 挡掉被打断 / 切句后的过期回调，能走到这里就是本句正常读完。
@@ -1012,7 +1041,7 @@ function playParagraphFromSentence(idx, fromParaStart = false) {
   const s = sentenceList.value[idx]
   if (!s || s.para < 0 || s.end <= s.start) return
   // 启动 / 换目标时定位到对应笔记卡片；同一段循环的重播不重复滚动
-  if (paraLoopFromIdx.value !== idx) sentenceState.noteIndex = s.noteIdx
+  if (paraLoopFromIdx.value !== idx) requestNoteJump(s.noteIdx, true)
   paraLoopFromIdx.value = idx
   const onDone = (err) => {
     if (paraLoopFromIdx.value !== idx) return
@@ -1096,7 +1125,7 @@ function switchLoopSentence(delta) {
   const lo = savedSel ? savedSel.start : 0
   const hi = savedSel ? savedSel.end : Number.MAX_SAFE_INTEGER
   loopStartOffset = Math.max(lo, Math.min(target.s.start, hi - 1))
-  sentenceState.noteIndex = target.s.noteIdx
+  requestNoteJump(target.s.noteIdx, true)
   window.getSelection()?.removeAllRanges()
   playLoop(savedPara)
 }
@@ -1262,6 +1291,7 @@ function onReadFull() {
   }
   readingAll.value = true
   readStart.value = null
+  lastNoteJumpIdx = -1
   readFullFrom(0)
 }
 
@@ -1448,7 +1478,7 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
           <button
             class="lt-btn"
             :class="{ active: readSubtitleEnabled }"
-            :title="`朗读中文字幕：当前${readSubtitleEnabled ? '开启' : '关闭'}，点击切换（仅笔记卡片覆盖的句子显示中文，可拖拽字幕条位置）`"
+            :title="`朗读双语字幕：当前${readSubtitleEnabled ? '开启' : '关闭'}，点击切换（仅笔记卡片覆盖的句子显示英文原句 + 中文译文，英文在上，可拖到网页任意位置）`"
             @click="toggleReadSubtitle"
           >
             <svg class="lt-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1619,19 +1649,20 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
         </div>
       </Teleport>
     </div>
-    <!-- 朗读中文字幕：正文区底部居中半透明浮层，可拖拽移动（位置记在 localStorage）。
-         必须放在 .reader 直接子级而非滚动容器 .reader-content 内，否则朗读自动滚动会把它滚出视口；
-         z-index 高于红线覆盖层，避免波浪线盖住字幕文字。 -->
-    <div
-      v-if="readSubtitleEnabled && readSubtitleText"
-      class="read-subtitle-bar"
-      :class="{ dragging: subtitleDragging, positioned: !!readSubtitlePos }"
-      :style="readSubtitlePos ? { left: readSubtitlePos.x + 'px', top: readSubtitlePos.y + 'px' } : {}"
-      @mousedown.prevent="onSubtitleDragStart"
-      @dblclick.stop.prevent="resetSubtitlePos"
-    >
-      {{ readSubtitleText }}
-    </div>
+    <!-- 朗读双语字幕：Teleport 到 body + 固定定位，可在整个网页视口拖动；英文在上、中文在下，双击复位到底部。 -->
+    <Teleport to="body">
+      <div
+        v-if="readSubtitleEnabled && (readSubtitleEnglish || readSubtitleText)"
+        class="read-subtitle-bar"
+        :class="{ dragging: subtitleDragging, positioned: !!readSubtitlePos }"
+        :style="readSubtitlePos ? { left: readSubtitlePos.x + 'px', top: readSubtitlePos.y + 'px' } : {}"
+        @mousedown.prevent="onSubtitleDragStart"
+        @dblclick.stop.prevent="resetSubtitlePos"
+      >
+        <div v-if="readSubtitleEnglish" class="read-subtitle-en">{{ readSubtitleEnglish }}</div>
+        <div v-if="readSubtitleText" class="read-subtitle-zh">{{ readSubtitleText }}</div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -1649,23 +1680,23 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  position: relative; /* 字幕浮层的定位基准 */
+  position: relative;
 }
-/* 朗读中文字幕：正文区底部居中的半透明浮层，可拖拽（双击复位到底部） */
+/* 朗读双语字幕：Teleport 到 body 的固定定位浮层，默认视口底部居中，可拖到网页任意位置，双击复位 */
 .read-subtitle-bar {
-  position: absolute;
+  position: fixed;
   left: 50%;
   bottom: 18px;
   transform: translateX(-50%);
-  /* 高于红线覆盖层(900)，避免波浪线盖住字幕；低于左侧工具条(1000)以免遮挡按钮 */
-  z-index: 950;
-  max-width: min(680px, calc(100% - 48px));
+  /* 高于正文红线(900)、左侧工具条(1000)与右侧面板(9000)；低于批注/查词交互层 */
+  z-index: 9500;
+  max-width: min(680px, calc(100vw - 48px));
   padding: 8px 20px;
   background: rgba(17, 17, 17, 0.78);
   color: #fff;
   font-size: 17px;
   line-height: 1.5;
-  text-align: center;
+  text-align: justify;
   border-radius: 10px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
   cursor: grab;
@@ -1673,6 +1704,15 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
   white-space: pre-wrap;
   word-break: break-word;
   pointer-events: auto;
+}
+.read-subtitle-en {
+  color: #fff;
+  font-size: 17px;
+}
+.read-subtitle-zh {
+  margin-top: 2px;
+  color: #fde68a;
+  font-size: 15px;
 }
 .read-subtitle-bar.positioned {
   left: auto;

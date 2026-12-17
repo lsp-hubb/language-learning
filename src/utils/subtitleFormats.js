@@ -1,5 +1,6 @@
 // 把按句字幕 cue 导出为常见外挂字幕格式。
-// cue: { startMs, endMs, text }[]，按时间升序、互不重叠。
+// cue: { startMs, endMs, text, english?, chinese? }[]，按时间升序、互不重叠。
+// text 为双语文本（英文行在前、中文行在后）；english / chinese 用于 ASS 分行着色。
 // MP4 内嵌轨仍用 WebVTT（Mediabunny 只支持 webvtt），这里只影响下载的外挂字幕文件。
 
 function pad(n, len = 2) {
@@ -77,7 +78,11 @@ function buildAss(cues) {
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ]
   cues.forEach((c) => {
-    lines.push(`Dialogue: 0,${assTime(c.startMs)},${assTime(c.endMs)},Default,,0,0,0,,${escapeAss(c.text)}`)
+    const text =
+      c.english && c.chinese
+        ? `${escapeAss(c.english)}\\N{\\c&H8AE6FD&}${escapeAss(c.chinese)}`
+        : escapeAss(c.text)
+    lines.push(`Dialogue: 0,${assTime(c.startMs)},${assTime(c.endMs)},Default,,0,0,0,,${text}`)
   })
   return lines.join('\n')
 }
@@ -92,7 +97,7 @@ function lrcTime(ms) {
 
 function buildLrc(cues) {
   return cues
-    .map((c) => `[${lrcTime(c.startMs)}]${String(c.text == null ? '' : c.text).replace(/\r?\n/g, ' ')}`)
+    .map((c) => `[${lrcTime(c.startMs)}]${String(c.text == null ? '' : c.text).replace(/\s*\r?\n\s*/g, ' / ')}`)
     .join('\n')
 }
 
