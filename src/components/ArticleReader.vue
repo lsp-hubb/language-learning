@@ -264,7 +264,7 @@ const readingAll = ref(false) // 全文播放中（标题左侧按钮切换）
 const readStart = ref(null) // 正文选区起点 { para, offset(段内字符偏移) }，点朗读按钮时消费
 const loopPara = ref(-1) // 循环播放当前段的下标（-1 为无）
 let loopSelRange = null // 点循环按钮时已有的选区 {para,start,end}（整段全文坐标）；null=循环整段
-let loopStartOffset = null // 段循环内 ↑/↓ 切句后的临时起点（仅当前一遍）；null=从段首 / 选区首开始
+let loopStartOffset = null // 段循环内 ←/→ 切句后的临时起点（仅当前一遍）；null=从段首 / 选区首开始
 let loopSentenceIdx = -1 // 段循环中最近命中的笔记句在 sentenceList 中的下标
 let lastNoteJumpIdx = -1 // 最近一次已请求笔记面板跳转的卡片下标（全文循环回卷时重置）
 let draggingSelection = false // 正在正文拖拽选词：冻结朗读高亮，避免 DOM 重排打断选区
@@ -1077,8 +1077,8 @@ function switchSentence(delta) {
   playSentence(next)
 }
 
-// 段循环内 ↑ / ↓ 切句：句子边界复用笔记卡片定位出的 sentenceList，仍循环整段 / 原选区，
-// 只是把每轮循环的起点跳到目标句；← / → 仍按原逻辑切段。
+// 段循环内 ← / → 切句：句子边界复用笔记卡片定位出的 sentenceList，仍循环整段 / 原选区，
+// 只是把每轮循环的起点跳到目标句；↑ / ↓ 按切段逻辑处理。
 function loopSentenceCandidates() {
   return sentenceList.value
     .map((s, idx) => ({ s, idx }))
@@ -1130,7 +1130,7 @@ function switchLoopSentence(delta) {
   playLoop(savedPara)
 }
 
-// 段循环模式下 ← / → 切段：在正文段落序列里前后移动，首段的上一段接末段、末段的下一段接首段；
+// 段循环模式下 ↑ / ↓ 切段：在正文段落序列里前后移动，首段的上一段接末段、末段的下一段接首段；
 // 跳过空段（无音频），切完立即循环新段。stopReading 清掉旧状态与在途合成，再启动新段。
 function switchLoopParagraph(delta) {
   const total = props.paragraphSegments.length
@@ -1149,6 +1149,80 @@ function switchLoopParagraph(delta) {
   readStart.value = null
   window.getSelection()?.removeAllRanges()
   playLoop(idx)
+}
+
+// 逐句朗读 ↑ / ↓ 切段：在「有可朗读句」的段之间移动，首尾回绕；
+// 切完立即循环朗读目标段的第一句（不继承原段的句子位置）。
+function switchSentenceParagraph(delta) {
+  const list = sentenceList.value
+  const paras = [...new Set(list.filter((s) => s.para >= 0 && s.end > s.start).map((s) => s.para))]
+  if (!paras.length) return
+  const cur = sentenceIdx.value >= 0 && list[sentenceIdx.value] ? list[sentenceIdx.value].para : -1
+  let pos = paras.indexOf(cur)
+  if (pos < 0) pos = delta > 0 ? -1 : 0
+  let next = pos + delta
+  if (next < 0) next = paras.length - 1
+  if (next >= paras.length) next = 0
+  const idx = list.findIndex((s) => s.para === paras[next] && s.end > s.start)
+  if (idx < 0) return
+  stopReading()
+  playSentence(idx)
+}
+
+// 全文朗读当前词落在哪句（句子序列已过滤掉定位不到的句）；不在任何句内时取当前位置之前最近的一句。
+function fullSentenceCursor(list, para, off) {
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i]
+    if (s.para === para && s.start <= off && off < s.end) return i
+  }
+  let last = -1
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i]
+    if (s.para < para || (s.para === para && s.start <= off)) last = i
+    else break
+  }
+  return last
+}
+
+// 全文朗读方向键跳转：作废旧会话（在途合成 / 音频），但保留 readingAll，
+// 让续读继续顺序播到末尾并回卷；清掉选区与跳转记忆，目标卡片可重新定位。
+function restartFullFrom(para, start) {
+  readEpoch++
+  voiceSwitchToken++
+  activePlayback = null
+  readAloud.stop()
+  readStart.value = null
+  lastNoteJumpIdx = -1
+  window.getSelection()?.removeAllRanges()
+  readFullFrom(para, start)
+}
+
+// 全文朗读 ← / → 切句：只把续读起点跳到目标句句首，保持全文模式顺序朗读。
+function switchFullSentence(delta) {
+  const list = sentenceList.value.filter((s) => s.para >= 0 && s.end > s.start)
+  if (!list.length) return
+  const para = readingPara.value >= 0 ? readingPara.value : (readStart.value?.para ?? -1)
+  const off = Array.isArray(readingRange.value) ? readingRange.value[0] : 0
+  const cur = fullSentenceCursor(list, para, off)
+  let next = cur + delta
+  if (next < 0) next = list.length - 1
+  if (next >= list.length) next = 0
+  const target = list[next]
+  restartFullFrom(target.para, target.start)
+}
+
+// 全文朗读 ↑ / ↓ 切段：在正文非空段之间移动、首尾回绕；从目标段段首继续全文顺序朗读。
+function switchFullParagraph(delta) {
+  const total = props.paragraphSegments.length
+  if (total <= 0) return
+  const cur = readingPara.value >= 0 ? readingPara.value : -1
+  let next = cur < 0 ? (delta > 0 ? 0 : total - 1) : cur + delta
+  for (let n = 0; n < total && !paraSpeechInfo((next % total + total) % total); n++) {
+    next = (next + delta + total) % total
+  }
+  const idx = (next % total + total) % total
+  if (!paraSpeechInfo(idx)) return
+  restartFullFrom(idx, 0)
 }
 
 // 卡片「循环播放该句」请求：NotePanel 写 cardLoopNoteIndex + 自增 cardLoopNonce。
@@ -1202,8 +1276,11 @@ watch(
 // - A：启动 / 停止循环朗读全文（等价标题左侧按钮），未朗读时也能启动
 // - 悬停某段时按 C：启动该段循环朗读（有选中内容则循环选中内容，否则循环整段），再按停止
 // - 悬停某段时按 Z：启动该段逐句朗读，再按停止
-// - 朗读中空格：暂停 / 继续；逐句模式 ← / →：切句；段循环模式 ↑ / ↓：切句（仍循环整段 / 原选区）、← / →：切段（首尾回绕）
-// - 朗读中（含暂停 / 合成等待）Esc：立即停止朗读，不触发文章页的关浮层 / 退出文章；其它情形让位原有 Esc
+// - 方向键三种朗读模式共用一套：← / → 上一句 / 下一句，↑ / ↓ 上一段 / 下一段
+//   · 段循环：← / → 段内切句（仍循环整段 / 原选区，只跳起点），↑ / ↓ 切段（首尾回绕、跳过空段）
+//   · 逐句朗读：← / → 全局切句（可跨段），↑ / ↓ 切到相邻的有可朗读句的段
+//   · 全文朗读：只把续读起点跳到目标句 / 段，保持全文顺序朗读与末尾回卷，不退出全文模式
+// - 朗读中空格：暂停 / 继续；朗读中（含暂停 / 合成等待）Esc：立即停止朗读，不触发文章页的关浮层 / 退出文章
 // 均要求无修饰键、焦点不在输入框内。
 function onReadingKeydown(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -1225,26 +1302,28 @@ function onReadingKeydown(e) {
     return
   }
 
-  // 段循环模式：↑ 上一句 / ↓ 下一句（仍循环整段 / 原选区，只跳起点）。
-  if (loopPara.value >= 0 && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-    e.preventDefault()
-    switchLoopSentence(e.key === 'ArrowDown' ? 1 : -1)
-    return
-  }
-  // 段循环模式：← 上一段 / → 下一段。放在 readingPara 守卫之前，刚切段尚未出词时也能继续切。
-  if (loopPara.value >= 0 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-    e.preventDefault()
-    switchLoopParagraph(e.key === 'ArrowRight' ? 1 : -1)
-    return
+  // 方向键：三种朗读模式共用——左右切句、上下切段。只在确有朗读模式时才吞掉，
+  // 否则让位页面滚动 / 其它处理器。放在 readingPara 守卫之前，刚启动尚未出词时也能跳。
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    const sentenceKey = e.key === 'ArrowLeft' || e.key === 'ArrowRight'
+    const delta = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1
+    if (loopPara.value >= 0 || sentenceIdx.value >= 0 || readingAll.value) {
+      e.preventDefault()
+      if (loopPara.value >= 0) {
+        if (sentenceKey) switchLoopSentence(delta)
+        else switchLoopParagraph(delta)
+      } else if (sentenceIdx.value >= 0) {
+        if (sentenceKey) switchSentence(delta)
+        else switchSentenceParagraph(delta)
+      } else {
+        if (sentenceKey) switchFullSentence(delta)
+        else switchFullParagraph(delta)
+      }
+      return
+    }
   }
 
   if (readingPara.value < 0) return
-  // 逐句模式：← 上一句 / → 下一句
-  if (sentenceIdx.value >= 0 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-    e.preventDefault()
-    switchSentence(e.key === 'ArrowRight' ? 1 : -1)
-    return
-  }
   if (e.code !== 'Space' && e.key !== ' ') return
   e.preventDefault()
   readAloud.togglePause()
