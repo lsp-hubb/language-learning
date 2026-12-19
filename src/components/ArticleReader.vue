@@ -46,6 +46,7 @@ const emit = defineEmits([
   'scrollAway',
   'toggleBookmarks',
   'toggleAnnotationsLandscape',
+  'readStats',
 ])
 
 const hoveredPara = ref(-1)
@@ -442,6 +443,22 @@ const renderParagraphs = computed(() =>
     favoriteRangeMap.value,
   ),
 )
+// 段号判定：仅段尾（去尾部空白后）为英文句号 . 的行计入「第N段」统计并显示段号，
+// 由此决定第一段（首个以 . 结尾的行）的显示起点。标题等无句号行仍渲染 / 可朗读 / 可标记，
+// 但不编号、不占段号计数。只影响显示层，不改 paragraphs 数组下标——
+// 批注 paragraph_index / TTS 缓存 key / 已读段 / 笔记定位口径全部保持不变。
+const paragraphIsNumbered = computed(() =>
+  props.paragraphSegments.map((_, i) => paraOriginalText(i).trimEnd().endsWith('.')),
+)
+// 段落已读统计（分母 = 参与编号的段，即段尾为 . 的行）：{ unread, total }。
+// 只读手动标记造成变化时上报给文章页，供工具栏显示「未读 3/12」。
+const readStats = computed(() => {
+  const numbered = paragraphIsNumbered.value
+  const total = numbered.reduce((n, yes) => n + (yes ? 1 : 0), 0)
+  const readCount = numbered.reduce((n, yes, i) => n + (yes && readParagraphs.value.includes(i) ? 1 : 0), 0)
+  return { unread: total - readCount, total }
+})
+watch(readStats, (stats) => emit('readStats', stats), { immediate: true })
 
 // ===== 逐句朗读（笔记英文行 → 正文句子）=====
 // 把 NotePanel 共享的笔记英文行用批注桥的 findTextInParagraphs 定位到正文：
@@ -1686,7 +1703,7 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
           v-for="(segments, i) in renderParagraphs"
           :key="i"
           class="para-block"
-          :class="{ 'para-hovered': hoveredPara === i, 'para-read': isParaRead(i) }"
+          :class="{ 'para-hovered': hoveredPara === i, 'para-read': isParaRead(i), 'para-numbered': paragraphIsNumbered[i] }"
           @mouseenter="onParaEnter(i)"
           @mouseleave="onParaLeave"
         >
@@ -1979,11 +1996,15 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
 .para-block {
   margin-bottom: 4px;
   position: relative;
-  counter-increment: para;
 }
 /* 「第N段」与「已读」常态显示（不再依赖悬停）：左上角段号 + 右上角已读标记，
-   两者同款 10px 微软雅黑，已读用绿色 #3cbf1b。均为绝对定位、不占文档流、不吃鼠标事件。 */
-.para-block::before {
+   两者同款 10px 微软雅黑，已读用绿色 #3cbf1b。均为绝对定位、不占文档流、不吃鼠标事件。
+   段号只统计段尾为英文句号 . 的行（.para-numbered）：无句号的标题行不递增计数、不显示段号，
+   第一个以 . 结尾的行即「第1段」。仅显示层，不改 paragraphs 数组下标口径。 */
+.para-block.para-numbered {
+  counter-increment: para;
+}
+.para-block.para-numbered::before {
   content: '第' counter(para) '段';
   position: absolute;
   left: 8px;

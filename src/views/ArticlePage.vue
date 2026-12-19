@@ -95,6 +95,9 @@ const wordCount = computed(() => {
   return article.value.content.split(/\s+/).filter((w) => w.length > 0).length
 })
 
+// 正文段落已读统计，由 ArticleReader 上报（分母 = 段尾为 . 的编号段）
+const readStats = ref({ unread: 0, total: 0 })
+
 // ===== Composables =====
 const {
   wordLookupEnabled,
@@ -108,7 +111,7 @@ const {
   cleanupLookup,
   retryLookup,
 } = useWordLookup()
-const { timerRunning, timerDisplay, toggleTimer } = useTimer()
+const { timerDisplay, toggleTimer } = useTimer()
 const {
   annotations,
   annotToolbarVisible,
@@ -754,7 +757,7 @@ onUnmounted(() => {
         :saving="saving"
         :can-save="canSave"
         :timer-display="timerDisplay"
-        :timer-running="timerRunning"
+        :read-stats="readStats"
         :word-count="wordCount"
         :show-left-panel="showLeftPanel"
         :manual-card-visible="showManualCard"
@@ -800,6 +803,7 @@ onUnmounted(() => {
           @toggle-bookmarks="toggleBookmarks"
           @toggle-annotations-landscape="annotationsLandscape = !annotationsLandscape"
           @contextmenu="onReaderContextMenu"
+          @read-stats="readStats = $event"
         />
         <ArticleEditor
           v-else

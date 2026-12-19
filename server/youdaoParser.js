@@ -92,6 +92,12 @@ export function extractYoudaoPhonetic(html = '') {
   return result
 }
 
+// 人名条目判定：有道把人名 / 姓氏译名混在【名】词性里（如「【名】 （Dull）（罗、匈）杜尔…（英）达尔（人名）」）。
+// 满足任一即剔除：词性含「【名】」，或译文含「（人名）」。普通名词若词性非【名】且译文无（人名）则保留。
+function isPersonNameDef(partOfSpeech, translation) {
+  return partOfSpeech.includes('【名】') || translation.includes('（人名）')
+}
+
 export function extractYoudaoDefs(html = '') {
   const defs = []
   const blockRe = /<li[^>]*class="word-exp"[^>]*>([\s\S]*?)<\/li>/gi
@@ -101,10 +107,10 @@ export function extractYoudaoDefs(html = '') {
     const posMatch = /<span[^>]*class="pos"[^>]*>([^<]*)<\/span>/i.exec(content)
     const transMatch = /<span[^>]*class="trans"[^>]*>([^<]*)<\/span>/i.exec(content)
     if (transMatch) {
-      defs.push({
-        part_of_speech: decodeHtmlEntities(posMatch ? posMatch[1].trim() : ''),
-        translation: decodeHtmlEntities(transMatch[1].trim()),
-      })
+      const partOfSpeech = decodeHtmlEntities(posMatch ? posMatch[1].trim() : '')
+      const translation = decodeHtmlEntities(transMatch[1].trim())
+      if (isPersonNameDef(partOfSpeech, translation)) continue
+      defs.push({ part_of_speech: partOfSpeech, translation })
     }
   }
   return defs

@@ -12,7 +12,7 @@
 4. **智能单词查询** — 选中英文单词后，自动查询有道词典，弹出浮动词卡展示音标、释义；音标区鼠标悬停自动播放英式/美式发音；支持 T 键全局开关（默认关闭；工具栏「查词」下拉的「自动查词」项等价切换）。**查词后自动发音统一开关**：左侧工具条喇叭按钮（`ArticleReader.vue`，`useWordTts.autoPronounce`），自动查词卡片与手动查词卡片都调用 `autoPlayAudio()`，在该入口统一拦截，故一个开关同时控制两者；默认关闭、记住退出前状态下次恢复，持久化在 `localStorage.wordAutoPronounce`，关闭只影响自动发音，手动点音标仍可播放
 5. **PDF 风格批注** — 黄色高亮(E键) + 红色下划线(W键, `#e74c3c`)：屏幕上高亮为「经典荧光笔」渐变（`linear-gradient(120deg,#fff9b0,#fff176)`，参考 `标注方式大全.html` 的 `.mark-yellow`），数据色仍记 `#FFEB3B`（供 PDF 导出 Highlight 注释）；悬停 200ms 查看注释并自动播发音，点击编辑/自动填入查词结果，同类型不可重叠，按 Delete 键删除，数据保存在 MySQL。
 6. **红线标记（选中标注）** — **永久开启**（`useRedLine.drawMode` 恒为 `true`，无开关按钮、无 Ctrl+R、无关闭按钮），SVG 覆盖层不拦截鼠标，正文可正常选中与批注 hover；**不支持手画**：在正文选中文本后按 `r` 才按固定红色波浪线 + 红色背景（参考 `下划线.html` 的 `.wavy-bg`）在该行下方生成笔迹，选中本身无副作用、选区可跨段落；无样式切换控件，右键回归原手动注释；鼠标悬停红线后按 `q` 即整组删除（与批注共用统一仲裁，红线优先，只删红线不动批注）；渲染改用 SVG 覆盖层（不再有 canvas 元素），笔迹按文章 ID 存入 MySQL，**每加一组 / 删一组 / 清空都立即入库**（串行写入、失败重试、页面关闭兜底），与批注一样无「未保存」窗口；**已与笔记英文行双向镜像**：正文红线按同一字符锚点投影成行内红底波浪线，笔记英文行选区按 `r` 也写入正文坐标并落库，悬停笔记红线按 `q` 整组删除（笔记侧 `r` 建线也按正文视觉行整组写入；正文跨行红线投影到笔记时按 `groupId` 取同组全部 stroke）
-7. **段落编号提示** — 鼠标悬停段落时左侧浮出「第 N 段」（CSS `counter` + `::before`）
+7. **段落编号提示** — 「第 N 段」常态显示在段落左上角（CSS `counter` + `::before`）；仅**段尾为英文句号 `.`** 的行参与编号（`paragraphIsNumbered` 判定，去尾部空白后 `endsWith('.')`，加 `.para-numbered` 类才 `counter-increment` 并显示），标题等无句号行不编号不计数，首个以 `.` 结尾的行即第 1 段。仅显示层，不改 `paragraphs` 数组下标（批注 / TTS / 已读段 / 笔记定位口径不变），全文朗读仍从数组第 0 行开始
 8. **收藏文章** — 文章卡片右上角 SVG 书签图标，切换收藏状态，数据持久化
 9. **右侧面板（AI / 笔记）** — 右侧悬浮面板（46vw），通过工具栏开关互斥切换显示内容（面板内无标签栏）：
    - **AI**（`panelMode === 'link'`）：仅元宝 / 豆包两个内嵌 iframe，切换只显隐不重建；已移除千问 / DeepSeek 及对应的外部打开入口与占位分支。当前站点记忆在 `localStorage.sidePanelState`（旧值自动回退元宝）
@@ -23,7 +23,7 @@
 12. **英文单词数统计** — 工具栏实时显示文章单词数（按空白切分）
 13. **手动查词卡片** — 默认开启（`useWordLookup.showManualCard` 缺省值 `true`，进入文章页即显示，工具栏「查词」下拉主按钮呈 `primary`）；**开关状态持久化**：与「自动查词」一同存 `localStorage.wordLookupSettings`（`{auto,manual}`），每次 `useWordLookup()` 初始化时读取恢复退出前状态，任一开关变化经 `watch` 自动写回，不再固定默认；Ctrl+Shift+Z **或工具栏「查词」下拉 →「手动查词」项**开关（下拉主按钮 `primary` 高亮反映手动 / 自动任一开启，与 `showManualCard` 双向一致）；显示时**不自动聚焦输入框**（`ManualWordCard` 的 `visible` watch 非 immediate），避免抢占焦点使 T / k / i 等单字母快捷键被 `INPUT` 守卫吞掉。支持输入查词、一键复制、**清空**（清空输入内容与查询结果，并中断进行中的请求、清联想词与复制态）、联想词下拉（超出最大高度可滚动；**默认不高亮**，高亮由鼠标悬停或 ↑/↓ 产生且唯一，鼠标移出浮层即熄灭，高亮项自动滚入可视区）、任意拖动、位置记忆（`localStorage._manual_word_card_pos`）；查词结果自动播放英式发音（受左侧工具条喇叭按钮统一开关控制，自动 / 手动查词共用），音标区可悬停切换英式/美式发音；卡片打开时正文选中文本自动填入查询（批注卡片 / 手动查词卡片内的选中除外，不抢其复制 / 编辑用途）；**联想层不响应 Esc**（Esc 完全交给文章页全局处理：关其它浮层 / 返回；不会关闭联想层也不会被它拦截），关闭整张卡片须用 Ctrl+Shift+Z 或工具栏「查词」下拉的「手动查词」项
 14. **状态恢复** — 刷新/重启后自动回到上次浏览的文件夹或文章页面
-15. **浮动批注栏开关已移除，仅右键弹出** — 顶部工具栏不再提供「启用/禁用浮动批注栏」的小箭头（▲/▼）按钮。**选中文本不会自动弹出栏**：`onMouseUp` 中仅当 `e.button === 2`（右键）才把 `annotToolbarVisible` 置 true，左键 mouseup 只记录选区（`pendingSelection`）并收起栏。弹出动作**只来自正文右键**：选中文本（含双击选中）后**鼠标右键单击**即 `preventDefault()` 阻止系统菜单、启用 `annotToolbarEnabled` 并经 `onMouseUp` 在光标处显示浮动批注栏；无选区时 `ArticleReader.onBodyContextMenu` 拦截系统菜单，改为弹出独立的复制工具条（`copy-original-toolbar`）：「复制当前段原文」按右键所在 `.para-block` 取 `paragraphSegments` 纯文本，「复制全文原文」按 `\n` 拼接全部段落原文；工具条另有「已读」/「未读」两个按钮，把右键所在段标记为已读 / 未读（存服务端 `articles.read_paragraphs`，经 `PUT /api/articles/:id/read-paragraphs` 整体覆盖，乐观更新失败回滚），已读段在 `.para-block` 右上角以 `::after` 常态显示绿色「已读」字样（`#3cbf1b`，与左上角「第N段」同款 10px 微软雅黑）；只读手动标记、朗读不自动改。工具条与有选区时的批注栏互斥，点外部 / Esc / 滚动收起，复制走 Clipboard API 并保留 `execCommand` 降级。`onClearSelection` 仅处理左键（右 `mousedown` 不清除选区），确保右键时选区保留。**允许在已有批注（如红色下划线）之上选中单词再叠加另一种批注**：`onMouseUp` 不再因"选区与已有批注重叠"而隐藏工具栏（否则在下划线短语内右键无法弹出浮动栏来标注单词）；同种类型重叠仍由 `createAnnotation` 拦截（`a.type === type` 时才拒绝），不同类型可自由叠加。
+15. **浮动批注栏开关已移除，仅右键弹出** — 顶部工具栏不再提供「启用/禁用浮动批注栏」的小箭头（▲/▼）按钮。**选中文本不会自动弹出栏**：`onMouseUp` 中仅当 `e.button === 2`（右键）才把 `annotToolbarVisible` 置 true，左键 mouseup 只记录选区（`pendingSelection`）并收起栏。弹出动作**只来自正文右键**：选中文本（含双击选中）后**鼠标右键单击**即 `preventDefault()` 阻止系统菜单、启用 `annotToolbarEnabled` 并经 `onMouseUp` 在光标处显示浮动批注栏；无选区时 `ArticleReader.onBodyContextMenu` 拦截系统菜单，改为弹出独立的复制工具条（`copy-original-toolbar`）：「复制当前段原文」按右键所在 `.para-block` 取 `paragraphSegments` 纯文本，「复制全文原文」按 `\n` 拼接全部段落原文；工具条另有「已读」/「未读」两个按钮，把右键所在段标记为已读 / 未读（存服务端 `articles.read_paragraphs`，经 `PUT /api/articles/:id/read-paragraphs` 整体覆盖，乐观更新失败回滚），已读段在 `.para-block` 右上角以 `::after` 常态显示绿色「已读」字样（`#3cbf1b`，与左上角「第N段」同款 10px 微软雅黑）；只读手动标记、朗读不自动改。`ArticleReader` 的 `readStats` computed（分母 = `paragraphIsNumbered` 为真的段，即段尾 `.` 行）经 `watch` 以 `readStats` 事件上报 `ArticlePage`（`readStats` ref），再传给 `ArticleToolbar` 在计时徽章右侧以纯文字显示「未读 X/Y」（不可点击，分母与段号同口径）。工具条与有选区时的批注栏互斥，点外部 / Esc / 滚动收起，复制走 Clipboard API 并保留 `execCommand` 降级。`onClearSelection` 仅处理左键（右 `mousedown` 不清除选区），确保右键时选区保留。**允许在已有批注（如红色下划线）之上选中单词再叠加另一种批注**：`onMouseUp` 不再因"选区与已有批注重叠"而隐藏工具栏（否则在下划线短语内右键无法弹出浮动栏来标注单词）；同种类型重叠仍由 `createAnnotation` 拦截（`a.type === type` 时才拒绝），不同类型可自由叠加。
     浮动栏与顶栏内嵌按钮是**互斥**的两套入口，由 `annotToolbarEnabled` 决定：
 
 |        `annotToolbarEnabled`        |    顶栏内嵌「高亮/下划线」按钮     |                         浮动批注栏                          |
@@ -456,6 +456,8 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 }
 ```
 
+> `definitions` 在服务端 `extractYoudaoDefs()` 解析时**过滤人名条目**：词性含「【名】」或译文含「（人名）」满足任一即剔除（如有道把「【名】 （Dull）（罗、匈）杜尔…（英）达尔（人名）」这类译名混进释义）。过滤对所有消费 `/api/lookup` 的入口（手动查词卡片 / 划词查词卡片 / 批注自动填充）统一生效，服务端 LRU 缓存的也是过滤后结果。
+
 **单词发音直连 / 旧 TTS 兼容端点**：
 
 - 当前前端：划词卡片与批注悬停发音由 `src/utils/wordTts.js` 构造 `https://dict.youdao.com/dictvoice?audio=...&type=...`，用 HTMLAudioElement 直接播放；`accent=uk` → `type=1`，其余 → `type=2`
@@ -827,7 +829,7 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
 
 **收藏句加粗（正文 + 视频）**：收藏卡片的英文行经 `favoriteState`（App 用 `reactive` 提供）共享给 `ArticleReader`，用 `annotationBridge.findTextInParagraphs` 投影成段内字符区间，`applyFavoriteBold` 按区间切 `renderParts` 并加 `favorite` 标志，模板渲染 `.favorite-bold`（`font-weight:700`），可与批注色 / 下划线 / 朗读高亮叠加。字重变化不改变段盒尺寸，`RedLineOverlay` 的 `ResizeObserver` 不会触发，故 `ArticleReader` watch `favoriteState.englishList`，在 `nextTick()` 后调用 `RedLineOverlay.redraw()` 按文本锚点重算红线像素位置，避免收藏切换后红线底纹偏移。视频样片 `VideoDemoPage` 加载时并行 `fetchNoteFavorites`，`useVideoDemo.generate({ favorites })` 用同一 `findTextInParagraphs` 定位后并入 `buildMarkRanges` 的 `favorite` + `bold` 维度，按笔记面板「蓝 Blue」样式画浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`；底色优先级当前词黄底 > 收藏蓝底，字色优先级红粗 > 收藏深蓝 > 当前词深色 > 正文色。Canvas 测量与绘制都按 `bold` 选 700/600 字重，避免粗体实际更宽吃掉后面空格造成词粘连。后端接口不变，新增前端封装 `fetchNoteFavorites` 与 `fetchNoteMarks`；生成结果的 `subtitleCues` 额外携带 `noteIndex`，`buildVocabCues` 据此取同下标笔记卡片的 `vocabRaw` 并按 `\` 切成词汇项，`drawVocabPanel` 在 `burnVocabPanel` 开启时每帧把当前句词汇烧录到画面右侧贴满上下右边缘的固定栏（关闭时正文排版宽度由 1356px 扩至 1728px）：每项为浅灰边框 + 白底 + 圆角卡片（无前导点、无标题），卡片左右贴栏边、文字留内边距；单句过多时按卡片边界分页，每页显示时间 = 当前句 cue 时长 / 页数，到点整页跳转、下一句回第一页；已重点词 `#ff1f1f` 红色加粗、不写回 `marks`；正文宽度同步压缩避免遮挡。`subtitleCues` 另携带段内字符区间，`buildAnnotationCues` 把当前句重叠的 `highlight` / `underline` 标注（含原文 + `note`）投影到右栏上方独立「标注」卡片组：高亮黄系 / 下划线红系边框与更淡的浅底、标注与词汇之间只留白不画分割线，当前句开始时一次性全部展示，批注 `note` 中的 `\n` 保留为独立行；标注与词汇卡片一起参与分页、共用每页显示时间，下一句重置。
 
-**正文段落已读标记**：`ArticleReader` 无选区右键弹出的 `copy-original-toolbar` 在原「复制当前段 / 全文」之外多两个按钮「已读」/「未读」，把右键命中的 `.para-block` 下标（`copyToolbar.para` = `paragraphSegments` 段下标）写入服务端 `articles.read_paragraphs`（JSON 段下标数组）。组件挂载与切文章时 `loadReadParagraphs()` 经 `fetchReadParagraphs` 拉取，`readParagraphs` ref 判已读；点按钮 `setParaRead(read)` 先乐观更新本地数组再 `PUT /api/articles/:id/read-paragraphs` 整体覆盖，失败回滚并提示，`readParasToken` 防止切文章时旧响应覆盖。已读段在 `.para-block` 上加 `.para-read`，由 `::after` 在**右上角常态显示绿色「已读」字样**（`#3cbf1b`），与左上角段号 `::before` 同款 10px 微软雅黑字样（「第N段」也从原 hover 才显示改为常态显示）；两者都绝对定位、不占文档流 / 不吃鼠标事件，不给正文加线框、不改字形尺寸。**仅手动标记**，朗读完成不改已读态。文件夹包导出 / 导入 / 预检同步 `readParagraphs`（`server/folderBundle.js`，`parseReadParagraphs` 过滤非法下标），换机迁移不丢。
+**正文段落已读标记**：`ArticleReader` 无选区右键弹出的 `copy-original-toolbar` 在原「复制当前段 / 全文」之外多两个按钮「已读」/「未读」，把右键命中的 `.para-block` 下标（`copyToolbar.para` = `paragraphSegments` 段下标）写入服务端 `articles.read_paragraphs`（JSON 段下标数组）。组件挂载与切文章时 `loadReadParagraphs()` 经 `fetchReadParagraphs` 拉取，`readParagraphs` ref 判已读；点按钮 `setParaRead(read)` 先乐观更新本地数组再 `PUT /api/articles/:id/read-paragraphs` 整体覆盖，失败回滚并提示，`readParasToken` 防止切文章时旧响应覆盖。已读段在 `.para-block` 上加 `.para-read`，由 `::after` 在**右上角常态显示绿色「已读」字样**（`#3cbf1b`），与左上角段号 `::before` 同款 10px 微软雅黑字样（「第N段」也从原 hover 才显示改为常态显示，且只统计段尾为 `.` 的行）；两者都绝对定位、不占文档流 / 不吃鼠标事件，不给正文加线框、不改字形尺寸。**仅手动标记**，朗读完成不改已读态。文件夹包导出 / 导入 / 预检同步 `readParagraphs`（`server/folderBundle.js`，`parseReadParagraphs` 过滤非法下标），换机迁移不丢。
 
 **英文行批注渲染（与正文互为镜像）**：`englishSegments()` 用批注文本在英文行中的命中区间做**边界点切分**，
 每个片段携带**全部覆盖它的批注**（`anns`），从而实现高亮与下划线**在同一处叠加**：
@@ -1101,7 +1103,7 @@ server/index.js → /api/lookup
     ├── fetch('https://dict.youdao.com/result?word=...&lang=en')
     ├── HTML 解析：
     │     extractYoudaoPhonetic()  → 英/美音标
-    │     extractYoudaoDefs()      → 词性 + 释义列表
+    │     extractYoudaoDefs()      → 词性 + 释义列表（过滤人名条目：词性含【名】或译文含（人名）即剔除，满足任一即过滤）
     │     extractYoudaoTranslation() → 整段翻译
     ├── 缓存结果（正常 30 分钟, 错误 60 秒）
     └── 返回 JSON

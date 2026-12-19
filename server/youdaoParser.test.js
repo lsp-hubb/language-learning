@@ -39,6 +39,20 @@ describe('extractYoudaoDefs', () => {
       { part_of_speech: '<非正式>', translation: '<口> 你好' },
     ])
   })
+  it('过滤人名条目：词性【名】或译文含（人名）满足任一即剔除', () => {
+    const html = `
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">枯燥的，无聊的</span></li>
+      <li class="word-exp"><span class="pos">【名】</span><span class="trans">（Dull）（罗、匈）杜尔，（柬）杜，（英）达尔（人名）</span></li>
+      <li class="word-exp"><span class="pos">【名】</span><span class="trans">普通名词不应误删</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">姓氏来源（人名）</span></li>`
+    expect(extractYoudaoDefs(html)).toEqual([
+      { part_of_speech: 'n.', translation: '枯燥的，无聊的' },
+    ])
+  })
+  it('全部为人名条目时返回空释义列表', () => {
+    const html = `<li class="word-exp"><span class="pos">【名】</span><span class="trans">（Foster）福斯特（人名）</span></li>`
+    expect(extractYoudaoDefs(html)).toEqual([])
+  })
 })
 
 describe('extractYoudaoTranslation', () => {

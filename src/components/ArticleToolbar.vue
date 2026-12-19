@@ -8,7 +8,8 @@ const props = defineProps({
   saving: Boolean,
   canSave: Boolean,
   timerDisplay: String,
-  timerRunning: Boolean,
+  // 正文段落已读统计：{ unread, total }，分母为段尾是 . 的编号段
+  readStats: { type: Object, default: () => ({ unread: 0, total: 0 }) },
   wordCount: Number,
   showLeftPanel: Boolean,
   manualCardVisible: { type: Boolean, default: false },
@@ -99,15 +100,13 @@ function onExportCommand(command) {
             </svg>
           </button>
         </template>
-        <span class="tb-item">
-          <span class="tb-label">计时</span>
-          <el-button
-            text
-            size="small"
-            :type="timerRunning ? 'danger' : ''"
-            @click="emit('toggleTimer')"
-          >{{ timerDisplay }}</el-button>
-        </span>
+        <button
+          class="timer-badge"
+          type="button"
+          title="点击开始 / 停止计时"
+          @click="emit('toggleTimer')"
+        ><span class="timer-badge-label">计时</span><span class="timer-badge-time">{{ timerDisplay }}</span></button>
+        <span class="read-progress" title="未读段落数 / 参与编号的段落总数">未读 {{ readStats.unread }}/{{ readStats.total }}</span>
         <span class="word-count">{{ wordCount }} words</span>
         <el-dropdown trigger="click" @command="onLookupCommand">
           <el-button
@@ -250,17 +249,40 @@ function onExportCommand(command) {
   user-select: none;
   margin: 0 4px;
 }
-.tb-item {
+/* 计时徽章：标签 + 时间合并为一个圆角小块，减少工具栏占用；运行中变红底以示区分。 */
+.timer-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin: 0 2px;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid #dcdfe6;
+  border-radius: 12px;
+  background: #f5f7fa;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 18px;
+  color: #606266;
+  white-space: nowrap;
+  user-select: none;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-.tb-label {
+.timer-badge:hover {
+  background: #eef1f5;
+}
+.timer-badge-label {
+  opacity: 0.85;
+}
+.timer-badge-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+/* 未读段落统计：紧跟计时徽章的纯文字，不可点击 */
+.read-progress {
   font-size: 12px;
   color: #606266;
   white-space: nowrap;
   user-select: none;
+  font-variant-numeric: tabular-nums;
 }
 .export-dropdown-btn {
   display: inline-flex;
