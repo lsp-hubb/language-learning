@@ -22,6 +22,7 @@ import {
   withTransaction,
 } from './folderDelete.js'
 import { parseYoudaoResult } from './youdaoParser.js'
+import { buildPrototypeCandidates } from './wordPrototypes.js'
 import {
   normalizeTtsText,
   readTtsDiskFile,
@@ -718,6 +719,9 @@ setInterval(() => {
   for (const [key, entry] of lookupCache) {
     if (entry.expiresAt <= now) lookupCache.delete(key)
   }
+  for (const [key, entry] of prototypeCache) {
+    if (entry.expiresAt <= now) prototypeCache.delete(key)
+  }
 }, 5 * 60_000).unref()
 
 // 有道 HTML 解析已抽到 youdaoParser.js（含实体解码 + 音标 trim + 单测），直接使用 parseYoudaoResult()
@@ -836,41 +840,96 @@ function sendLookupResult(res, word, result) {
   res.json({ word, ...result })
 }
 
+// 单词查词（含缓存 / 请求去重），不附原型词；主查词与原型词候选共用。
+async function lookupOneCached(word) {
+  const cached = cacheGet(word)
+  if (cached && cached.expiresAt > Date.now()) return cached.result
+  if (cached) lookupCache.delete(word)
+  if (pendingLookups.has(word)) {
+    try { return await pendingLookups.get(word) } catch (_) { /* 复用异常，重新发起 */ }
+  }
+  const lookupPromise = doLookup(word)
+  pendingLookups.set(word, lookupPromise)
+  try {
+    const result = await lookupPromise
+    if (!result.error) cacheSet(word, result) // 只缓存成功结果
+    return result
+  } finally {
+    pendingLookups.delete(word)
+  }
+}
+
+// 原型词补充缓存：目标词 -> { data, expiresAt }，与主查词缓存分离，避免原型词再嵌原型词。
+const prototypeCache = new Map()
+const PROTOTYPE_CACHE_TTL = 30 * 60_000
+
+function hasLookupContent(result) {
+  return !!(
+    result && !result.error &&
+    (result.phonetic_uk || result.phonetic_us || result.definitions?.length || result.translation)
+  )
+}
+
+// 原型词候选必须带真实释义：仅人名意思被过滤后只剩音标（如 travers）不算有效词，
+// 不作为原型词展示。与主查词的 hasLookupContent 区分，避免影响主词空态判断。
+function hasRealDef(result) {
+  return !!(
+    result && !result.error &&
+    ((result.definitions?.length ?? 0) > 0 || !!result.translation)
+  )
+}
+
+// 原型词补充：按相似度取候选并行查词（复用主缓存 / 去重），过滤空结果后最多展示 4 个真实词。
+// 内部多查几个候选是因为高相似度的往往是 studie/runn 这类非词，过滤后真词（study/run）才排得上来；
+// 全部并行 + 缓存 + 请求去重，耗时仍与单词相同，不会拖累前端 10s 超时。
+// 单个词才生成候选（buildPrototypeCandidates 内部判定），短语直接返回空。
+async function lookupPrototypes(word) {
+  const cached = prototypeCache.get(word)
+  if (cached && cached.expiresAt > Date.now()) return cached.data
+  const candidates = buildPrototypeCandidates(word, 10)
+  if (!candidates.length) return []
+  const results = await Promise.all(candidates.map((c) => lookupOneCached(c).catch(() => ({}))))
+  const seen = new Set([word])
+  const out = []
+  for (let i = 0; i < candidates.length; i++) {
+    const r = results[i]
+    if (!hasRealDef(r)) continue
+    const c = candidates[i]
+    if (seen.has(c)) continue
+    seen.add(c)
+    out.push({
+      word: c,
+      phonetic_uk: r.phonetic_uk || '',
+      phonetic_us: r.phonetic_us || '',
+      definitions: r.definitions || [],
+      translation: r.translation || '',
+    })
+    if (out.length >= 4) break
+  }
+  prototypeCache.set(word, { data: out, expiresAt: Date.now() + PROTOTYPE_CACHE_TTL })
+  if (prototypeCache.size > CACHE_MAX_SIZE) {
+    prototypeCache.delete(prototypeCache.keys().next().value)
+  }
+  return out
+}
+
 app.get('/api/lookup', async (req, res) => {
   const word = (req.query.word || '').trim().toLowerCase()
   if (!word || !/[a-z]/.test(word)) {
     return res.status(400).json({ message: '无效的查询内容' })
   }
 
-  // 1. 检查缓存
-  const cached = cacheGet(word)
-  if (cached && cached.expiresAt > Date.now()) {
-    return res.json({ word, ...cached.result })
-  }
-  if (cached) lookupCache.delete(word)
-
-  // 2. 请求去重：同一个词正在请求中时复用同一结果（含失败结果）
-  if (pendingLookups.has(word)) {
-    try {
-      return sendLookupResult(res, word, await pendingLookups.get(word))
-    } catch (err) {
-      console.warn('[lookup] 复用请求异常，重新发起:', err.message)
-    }
-  }
-
-  // 3. 发起新请求；单词发音已由浏览器 audio 直连有道，不再在此预热 /api/tts
-  const lookupPromise = doLookup(word)
-  pendingLookups.set(word, lookupPromise)
-
+  // 目标词与原型词候选并行查词：单次请求内最多 4+1 路，全部经缓存 / 请求去重，控制在前端 10s 超时内。
+  // 单词发音已由浏览器 audio 直连有道，不再在此预热 /api/tts。
   try {
-    const result = await lookupPromise
-    if (!result.error) cacheSet(word, result) // 只缓存成功结果
-    sendLookupResult(res, word, result)
+    const [result, prototypes] = await Promise.all([
+      lookupOneCached(word),
+      lookupPrototypes(word),
+    ])
+    sendLookupResult(res, word, hasLookupContent(result) ? { ...result, prototypes } : result)
   } catch (err) {
     console.error('[lookup] 查询异常:', err.message)
     res.status(502).json({ message: toChineseLookupError(err) })
-  } finally {
-    pendingLookups.delete(word)
   }
 })
 

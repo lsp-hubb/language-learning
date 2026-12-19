@@ -281,6 +281,7 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
         showAnnotCardForAnnotation(newAnn)
       }, 100)
     }
+    return id // 供调用方（如原词/原型词选择面板）把查词结果注入到这条批注
   }
 
   // ===== 工具栏 =====

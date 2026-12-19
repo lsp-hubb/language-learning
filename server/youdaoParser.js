@@ -92,10 +92,16 @@ export function extractYoudaoPhonetic(html = '') {
   return result
 }
 
-// 人名条目判定：有道把人名 / 姓氏译名混在【名】词性里（如「【名】 （Dull）（罗、匈）杜尔…（英）达尔（人名）」）。
-// 满足任一即剔除：词性含「【名】」，或译文含「（人名）」。普通名词若词性非【名】且译文无（人名）则保留。
+// 人名条目判定：有道把人名 / 姓氏译名混进普通词性（如「【名】 （Dull）（罗、匈）杜尔…（英）达尔（人名）」，
+// 或「n. 特拉弗斯（英语姓氏，也用作男子名；通常写作 Travers，首字母大写）」）。
+// 满足任一即剔除：词性含「【名】」、译文含「（人名）」，或音译名强特征（「X语姓氏」/「也用作男/女子名」/
+// 「通常写作 Xxx，首字母大写」）。不单独匹配「姓氏」，以免误删 surname="姓氏" 这类正常释义。
 function isPersonNameDef(partOfSpeech, translation) {
-  return partOfSpeech.includes('【名】') || translation.includes('（人名）')
+  if (partOfSpeech.includes('【名】') || translation.includes('（人名）')) return true
+  if (/[\u4e00-\u9fa5]语姓氏/.test(translation)) return true
+  if (/用作(?:男|女|人)子?名/.test(translation)) return true
+  if (/通常写作\s*[A-Za-z][A-Za-z\s]*[，,]\s*首字母大写/.test(translation)) return true
+  return false
 }
 
 export function extractYoudaoDefs(html = '') {

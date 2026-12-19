@@ -474,15 +474,54 @@ function fillPendingNote(result) {
   }
   pendingNoteFill.value = null
 }
-watch(() => wordResult.value.word, () => fillPendingNote(wordResult.value))
-watch(() => annotationLookupResult.value.word, () => fillPendingNote(annotationLookupResult.value))
+watch(() => wordResult.value.word, () => { if (!maybeOpenPrototypePicker()) fillPendingNote(wordResult.value) })
+watch(() => annotationLookupResult.value.word, () => { if (!maybeOpenPrototypePicker()) fillPendingNote(annotationLookupResult.value) })
 
 // 若批注创建时查词已完成（annotateAt 会先 await），立即回填，不等 watch
 watch(pendingNoteFill, (id) => {
   if (id && annotationLookupResult.value.word) {
-    nextTick(() => fillPendingNote(annotationLookupResult.value))
+    nextTick(() => { if (!maybeOpenPrototypePicker()) fillPendingNote(annotationLookupResult.value) })
   }
 })
+
+// ===== 原型词选择面板（标注快捷键 E/W 命中单词且有原型词时）=====
+// 单个单词才参与：短语 / 多词结果不弹面板，保持原自动填充行为。
+const protoPick = ref({ visible: false, results: [], annId: null, x: 0, y: 0 })
+const SINGLE_WORD_RE = /^[a-z]+(?:-[a-z]+)?$/
+// 查词结果返回时若正处于「等待原型词选择」状态，弹面板代替自动填充；返回 true 表示已接管。
+function maybeOpenPrototypePicker() {
+  if (!protoPickWait || !protoPickWait.annId) return false
+  const { annId, word } = protoPickWait
+  // 两个查词源都可能残留旧词：只取与本次标注词一致的那个结果。
+  const result = [annotationLookupResult.value, wordResult.value]
+    .find((r) => r.word && r.word.toLowerCase() === word)
+  if (!result) return false
+  protoPickWait = null
+  if (!result.prototypes?.length || !SINGLE_WORD_RE.test(result.word.toLowerCase())) return false
+  const rect = window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0).getBoundingClientRect() : null
+  const x = Math.max(8, Math.min(rect?.left ?? 200, window.innerWidth - 340))
+  const y = Math.max(8, Math.min((rect?.bottom ?? 120) + 8, window.innerHeight - 320))
+  protoPick.value = { visible: true, results: [result, ...result.prototypes], annId, x, y }
+  pendingNoteFill.value = null // 面板接管注入，取消普通自动填充
+  return true
+}
+let protoPickWait = null // { annId, word }：E/W 创建批注后等待查词结果，命中单词才置位
+function closePrototypePicker() {
+  protoPick.value = { ...protoPick.value, visible: false }
+  protoPickWait = null
+}
+function injectPrototypePick(result) {
+  const annId = protoPick.value.annId
+  if (annId && result.word) {
+    const note = buildNoteFromLookup(result)
+    if (note) {
+      const ann = annotations.value.find((a) => a.id === annId)
+      if (ann) ann.note = note
+      updateAnnotation(annId, note).catch(() => {})
+    }
+  }
+  closePrototypePicker()
+}
 
 // ===== 书签（同文件夹文章导航）=====
 const showBookmarksPanel = ref(false)
@@ -577,6 +616,12 @@ function onAnnotShortcut(e) {
     return
   }
   if (e.key === 'Escape') {
+    // 原型词选择面板优先消费 Esc：只关面板，不触发关闭浮层 / 返回上一级
+    if (protoPick.value.visible) {
+      e.preventDefault()
+      closePrototypePicker()
+      return
+    }
     // 笔记卡片重新录入中（.card-edit 仅在 editingIndex >= 0 时存在）：Esc 由 NotePanel
     // 的 window 级处理器取消本次录入；该处理器晚于本处触发，故这里必须让位，避免退出文章。
     if (document.querySelector('.card-edit')) return
@@ -674,12 +719,23 @@ function onAnnotShortcut(e) {
   if (!offsets) return
   pendingSelection.value = offsets
 
+  // 单个单词（原型词功能只对此生效）：创建批注时挂起等待查词结果，命中原型词则弹选择面板。
+  const normalizedSel = String(offsets.text).toLowerCase().trim()
+  const isSingleWordSel = SINGLE_WORD_RE.test(normalizedSel)
   if (!wordLookupEnabled.value) {
     // 批注专用查词，带 signal/令牌/错误提示，不写划词卡片的 wordResult
     lookupForAnnotation(offsets.text)
   }
 
-  createAnnotation(isE ? 'highlight' : 'underline', isE ? '#FFEB3B' : '#e74c3c', true)
+  const annPromise = createAnnotation(isE ? 'highlight' : 'underline', isE ? '#FFEB3B' : '#e74c3c', true)
+  if (isSingleWordSel) {
+    Promise.resolve(annPromise).then((annId) => {
+      if (!annId) { protoPickWait = null; return }
+      protoPickWait = { annId, word: normalizedSel }
+      // 查词结果可能早于 createAnnotation 返回：此处主动再判一次
+      maybeOpenPrototypePicker()
+    })
+  }
 }
 
 // ===== 生命周期 =====
@@ -864,6 +920,43 @@ onUnmounted(() => {
       @close="showBookmarksPanel = false"
       @select="goToArticle"
     />
+    <!-- 原词 + 原型词选择面板：E/W 标注命中单词且查词有原型词时弹出，点选注入批注 -->
+    <Teleport to="body">
+      <div
+        v-if="protoPick.visible"
+        class="proto-pick-panel"
+        :style="{ left: protoPick.x + 'px', top: protoPick.y + 'px' }"
+        @wheel.prevent.stop
+      >
+        <div class="proto-pick-head">
+          <span>选择要注入批注的释义</span>
+          <button class="proto-pick-close" title="关闭" @click="closePrototypePicker">✕</button>
+        </div>
+        <div class="proto-pick-list">
+          <div
+            v-for="(r, ri) in protoPick.results"
+            :key="ri"
+            class="proto-pick-item"
+            :class="{ 'is-target': ri === 0 }"
+            @click="injectPrototypePick(r)"
+          >
+            <div class="proto-pick-word">
+              {{ r.word }}
+              <span v-if="ri === 0" class="proto-pick-badge">原词</span>
+              <span v-else class="proto-pick-badge proto">原型词</span>
+            </div>
+            <div class="proto-pick-line">
+              <span v-if="r.phonetic_uk">英 {{ r.phonetic_uk }}</span>
+              <span v-if="r.phonetic_us">美 {{ r.phonetic_us }}</span>
+            </div>
+            <div v-if="r.definitions?.length" class="proto-pick-defs">
+              <div v-for="(d, di) in r.definitions" :key="di">{{ d.part_of_speech }} {{ d.translation }}</div>
+            </div>
+            <div v-else-if="r.translation" class="proto-pick-defs">{{ r.translation }}</div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -908,5 +1001,75 @@ onUnmounted(() => {
   color: #999;
   font-size: 16px;
   margin-top: 60px;
+}
+/* 原词 + 原型词选择面板（Teleport 到 body，需非 scoped 才能命中：用 :global 包一层） */
+:global(.proto-pick-panel) {
+  position: fixed;
+  z-index: 12000;
+  width: 320px;
+  max-height: 60vh;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #dbe3ef;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.18);
+  font-size: 13px;
+}
+:global(.proto-pick-head) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid #eef2f7;
+  color: #64748b;
+  font-size: 12px;
+}
+:global(.proto-pick-close) {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: #94a3b8;
+  font-size: 13px;
+}
+:global(.proto-pick-item) {
+  padding: 8px 12px;
+  cursor: pointer;
+  border-bottom: 1px solid #f1f5f9;
+}
+:global(.proto-pick-item:hover) {
+  background: #f5f9ff;
+}
+:global(.proto-pick-item.is-target) {
+  background: #f8fafc;
+}
+:global(.proto-pick-word) {
+  font-weight: 600;
+  color: #1e293b;
+  margin-bottom: 2px;
+}
+:global(.proto-pick-badge) {
+  font-size: 10px;
+  font-weight: 400;
+  color: #64748b;
+  background: #eef2f7;
+  border-radius: 8px;
+  padding: 1px 6px;
+  margin-left: 6px;
+}
+:global(.proto-pick-badge.proto) {
+  color: #4b6cb7;
+  background: #e8effc;
+}
+:global(.proto-pick-line) {
+  display: flex;
+  gap: 10px;
+  color: #94a3b8;
+  font-size: 11px;
+  margin-bottom: 3px;
+}
+:global(.proto-pick-defs) {
+  color: #475569;
+  line-height: 1.5;
+  font-size: 12px;
 }
 </style>

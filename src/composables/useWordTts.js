@@ -17,6 +17,13 @@ watch(autoPronounce, (v) => {
   try { localStorage.setItem(AUTO_PRONOUNCE_KEY, JSON.stringify(v)) } catch {}
 })
 
+// 原型词音标发音：原型词不是当前主词，不能走 useWordTts 的单槽 audioCache（会顶掉主词音标），
+// 这里按词即时建一个临时 Audio 播放，播完由浏览器回收；仅用于原型词补充里的点击发音。
+export function playWordAudioFor(word, accent) {
+  if (!word) return
+  playWordAudio(createWordAudio(word, accent))
+}
+
 // 统一 TTS 发音逻辑：浏览器 audio 直连有道 dictvoice + HTTP 缓存 + 播放 + 卸载回收。
 // 不再请求 /api/tts，发音延迟不再经过 Vite 代理与 Node 后端。
 // 注意：缓存按「组件实例」隔离，避免两个卡片同时持有对方会话的音频元素。

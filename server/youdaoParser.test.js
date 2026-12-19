@@ -53,6 +53,23 @@ describe('extractYoudaoDefs', () => {
     const html = `<li class="word-exp"><span class="pos">【名】</span><span class="trans">（Foster）福斯特（人名）</span></li>`
     expect(extractYoudaoDefs(html)).toEqual([])
   })
+  it('过滤音译人名 / 姓氏译名（n. 词性但含 X语姓氏 / 也用作男子名 / 通常写作 Xxx，首字母大写）', () => {
+    const html = `
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">穿过；横穿</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">特拉弗斯（英语姓氏，也用作男子名；通常写作 Travers，首字母大写）</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">史密斯（英语姓氏）</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">创造，创新</span></li>`
+    expect(extractYoudaoDefs(html)).toEqual([
+      { part_of_speech: 'n.', translation: '穿过；横穿' },
+      { part_of_speech: 'n.', translation: '创造，创新' },
+    ])
+  })
+  it('不误删 surname="姓氏" 这类正常释义（仅「姓氏」二字不含音译强特征）', () => {
+    const html = `<li class="word-exp"><span class="pos">n.</span><span class="trans">姓，姓氏</span></li>`
+    expect(extractYoudaoDefs(html)).toEqual([
+      { part_of_speech: 'n.', translation: '姓，姓氏' },
+    ])
+  })
 })
 
 describe('extractYoudaoTranslation', () => {

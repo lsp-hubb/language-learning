@@ -279,7 +279,7 @@
 | `readerScroll:<articleId>` | `src/views/ArticlePage.vue:345,348,355`                                                  | 正文滚动位置（200ms 防抖）                            |
 | `noteMarkedView`           | `src/components/NotePanel.vue:416,420,428`                                               | 集中卡片当前视图 `annotations`/`vocab`/`favorites`    |
 | `noteScroll:<articleId>`   | `src/components/NotePanel.vue:552,809,829`                                               | 笔记面板滚动位置                                      |
-| `_manual_word_card_pos`    | `src/components/ManualWordCard.vue:76,80,86`                                             | 手动查词卡片位置 `{x,y}`                              |
+| `_manual_word_card_pos`    | `src/components/ManualWordCard.vue:73,77,83`                                             | 手动查词卡片位置 `{x,y}`                              |
 | `read-aloud-voice`         | `src/composables/useReadAloud.js:15,19,30`                                               | 当前朗读音色 ShortName                                |
 | `wordLookupSettings`       | `src/composables/useWordLookup.js:7,10,33`                                               | 查词开关 `{auto,manual}`（自动 / 手动查词）           |
 | `wordAutoPronounce`        | `src/composables/useWordTts.js:5,8,14,16`                                                | 查词后自动发音统一开关（自动 / 手动共用，默认 false，记住上次状态） |

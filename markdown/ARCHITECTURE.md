@@ -21,7 +21,7 @@
 10. **局域网共享** — 同一网络下多设备可同时访问，共享文章和批注数据（无验证码）
 11. **阅读计时器** — 工具栏显示，点击循环切换开始 → 暂停 → 归零
 12. **英文单词数统计** — 工具栏实时显示文章单词数（按空白切分）
-13. **手动查词卡片** — 默认开启（`useWordLookup.showManualCard` 缺省值 `true`，进入文章页即显示，工具栏「查词」下拉主按钮呈 `primary`）；**开关状态持久化**：与「自动查词」一同存 `localStorage.wordLookupSettings`（`{auto,manual}`），每次 `useWordLookup()` 初始化时读取恢复退出前状态，任一开关变化经 `watch` 自动写回，不再固定默认；Ctrl+Shift+Z **或工具栏「查词」下拉 →「手动查词」项**开关（下拉主按钮 `primary` 高亮反映手动 / 自动任一开启，与 `showManualCard` 双向一致）；显示时**不自动聚焦输入框**（`ManualWordCard` 的 `visible` watch 非 immediate），避免抢占焦点使 T / k / i 等单字母快捷键被 `INPUT` 守卫吞掉。支持输入查词、一键复制、**清空**（清空输入内容与查询结果，并中断进行中的请求、清联想词与复制态）、联想词下拉（超出最大高度可滚动；**默认不高亮**，高亮由鼠标悬停或 ↑/↓ 产生且唯一，鼠标移出浮层即熄灭，高亮项自动滚入可视区）、任意拖动、位置记忆（`localStorage._manual_word_card_pos`）；查词结果自动播放英式发音（受左侧工具条喇叭按钮统一开关控制，自动 / 手动查词共用），音标区可悬停切换英式/美式发音；卡片打开时正文选中文本自动填入查询（批注卡片 / 手动查词卡片内的选中除外，不抢其复制 / 编辑用途）；**联想层不响应 Esc**（Esc 完全交给文章页全局处理：关其它浮层 / 返回；不会关闭联想层也不会被它拦截），关闭整张卡片须用 Ctrl+Shift+Z 或工具栏「查词」下拉的「手动查词」项
+13. **手动查词卡片** — 默认开启（`useWordLookup.showManualCard` 缺省值 `true`，进入文章页即显示，工具栏「查词」下拉主按钮呈 `primary`）；**开关状态持久化**：与「自动查词」一同存 `localStorage.wordLookupSettings`（`{auto,manual}`），每次 `useWordLookup()` 初始化时读取恢复退出前状态，任一开关变化经 `watch` 自动写回，不再固定默认；Ctrl+Shift+Z **或工具栏「查词」下拉 →「手动查词」项**开关（下拉主按钮 `primary` 高亮反映手动 / 自动任一开启，与 `showManualCard` 双向一致）；显示时**不自动聚焦输入框**（`ManualWordCard` 的 `visible` watch 非 immediate），避免抢占焦点使 T / k / i 等单字母快捷键被 `INPUT` 守卫吞掉。支持输入查词、**右键复制单个词条**（词 + 音标 + 释义，原型词按条独立复制）、**清空**（输入框内右侧常驻 ✕ 按钮，清空输入内容与查询结果，并中断进行中的请求、清联想词）、联想词下拉（超出最大高度可滚动；**默认不高亮**，高亮由鼠标悬停或 ↑/↓ 产生且唯一，鼠标移出浮层即熄灭，高亮项自动滚入可视区）、任意拖动、位置记忆（`localStorage._manual_word_card_pos`）；查词结果自动播放英式发音（受左侧工具条喇叭按钮统一开关控制，自动 / 手动查词共用），音标**仅悬停音标文字本身**切换英式/美式发音（不响应整块音标 div 容器）；卡片打开时正文选中文本自动填入查询（批注卡片 / 手动查词卡片内的选中除外，不抢其复制 / 编辑用途）；**联想层不响应 Esc**（Esc 完全交给文章页全局处理：关其它浮层 / 返回；不会关闭联想层也不会被它拦截），关闭整张卡片须用 Ctrl+Shift+Z 或工具栏「查词」下拉的「手动查词」项
 14. **状态恢复** — 刷新/重启后自动回到上次浏览的文件夹或文章页面
 15. **浮动批注栏开关已移除，仅右键弹出** — 顶部工具栏不再提供「启用/禁用浮动批注栏」的小箭头（▲/▼）按钮。**选中文本不会自动弹出栏**：`onMouseUp` 中仅当 `e.button === 2`（右键）才把 `annotToolbarVisible` 置 true，左键 mouseup 只记录选区（`pendingSelection`）并收起栏。弹出动作**只来自正文右键**：选中文本（含双击选中）后**鼠标右键单击**即 `preventDefault()` 阻止系统菜单、启用 `annotToolbarEnabled` 并经 `onMouseUp` 在光标处显示浮动批注栏；无选区时 `ArticleReader.onBodyContextMenu` 拦截系统菜单，改为弹出独立的复制工具条（`copy-original-toolbar`）：「复制当前段原文」按右键所在 `.para-block` 取 `paragraphSegments` 纯文本，「复制全文原文」按 `\n` 拼接全部段落原文；工具条另有「已读」/「未读」两个按钮，把右键所在段标记为已读 / 未读（存服务端 `articles.read_paragraphs`，经 `PUT /api/articles/:id/read-paragraphs` 整体覆盖，乐观更新失败回滚），已读段在 `.para-block` 右上角以 `::after` 常态显示绿色「已读」字样（`#3cbf1b`，与左上角「第N段」同款 10px 微软雅黑）；只读手动标记、朗读不自动改。`ArticleReader` 的 `readStats` computed（分母 = `paragraphIsNumbered` 为真的段，即段尾 `.` 行）经 `watch` 以 `readStats` 事件上报 `ArticlePage`（`readStats` ref），再传给 `ArticleToolbar` 在计时徽章右侧以纯文字显示「未读 X/Y」（不可点击，分母与段号同口径）。工具条与有选区时的批注栏互斥，点外部 / Esc / 滚动收起，复制走 Clipboard API 并保留 `execCommand` 降级。`onClearSelection` 仅处理左键（右 `mousedown` 不清除选区），确保右键时选区保留。**允许在已有批注（如红色下划线）之上选中单词再叠加另一种批注**：`onMouseUp` 不再因"选区与已有批注重叠"而隐藏工具栏（否则在下划线短语内右键无法弹出浮动栏来标注单词）；同种类型重叠仍由 `createAnnotation` 拦截（`a.type === type` 时才拒绝），不同类型可自由叠加。
     浮动栏与顶栏内嵌按钮是**互斥**的两套入口，由 `annotToolbarEnabled` 决定：
@@ -88,6 +88,7 @@ Language-learning/
 │   ├── ARCHITECTURE.md                 # 项目架构文档
 │   ├── DISK_INTERFACES.md              # 磁盘 / 运行时接口清单 + 逐接口卡片 + 移植执行清单（换机必读）
 │   ├── ANNOTATION_MIRROR.md            # 正文 / 笔记英文行批注镜像实现说明
+│   ├── PROTOTYPES.md                   # 原型词查词补充（词形还原 / 相似度 / API / 前端 / 人名过滤 / 标注面板）
 │   ├── GIT_GUIDE.md                    # Git 使用指南
 │   └── PDF_EXPORT.md                   # PDF 导出 + 集中视图 PNG 导出（reportlab + PyMuPDF）
 ├── docs/
@@ -106,6 +107,8 @@ Language-learning/
 │   ├── db.js                           # MySQL 连接池
 │   ├── index.js                        # Express API 服务（核心后端，端口 3000）
 │   ├── folderBundle.js                 # 文件夹数据包导出/校验/事务导入/音频边车（P0 + P1 + P3，500 MB 前置解析）
+│   ├── youdaoParser.js                 # 有道 HTML 解析（音标/释义/翻译，含人名过滤）
+│   ├── wordPrototypes.js               # 英文反向原型推断 + 序列相似度排序（移植 YouDaoNew 的 word_prototypes.py / inflection_rules.py）
 │   ├── pdf_export.py                   # PDF 导出核心：reportlab 排版 + PyMuPDF 写注释
 │   ├── notes_pdf_export.py             # 笔记单独排版成 PDF + 与正文 PDF 合并
 │   ├── pdf_service.py                  # PDF / 收藏图片导出服务（FastAPI，端口 5057）
@@ -130,6 +133,7 @@ Language-learning/
 │   │   ├── subtitleFormats.js          # 字幕 cue → SRT / ASS / LRC / VTT 外挂字幕文本
 │   │   ├── folderBundle.js             # 文件夹包 JSZip 打包 / 解包 / 前端预检 / 边车处理（P0 + P1 + P3 + P4）
 │   │   ├── feedback.js                 # 统一反馈层：消息提示 / 结果弹窗 / 确认框
+│   │   ├── clipboard.js                # copyText()：Clipboard API + execCommand 降级（两个查词卡片右键复制词条共用）
 │   │   └── __tests__/                  # notePanelReverse.spec.js / selectionText.spec.js
 │   ├── stores/
 │   │   └── fileExplorer.js             # Pinia 状态管理
@@ -168,7 +172,7 @@ Language-learning/
 │       ├── CodeGate.vue               # 无 UI 的空组件（挂载即 emit verified 放行）
 │       ├── RedLineOverlay.vue              # 红线标记 SVG 覆盖层（选中加线 / 悬停删除）
 │       ├── PdfExportButton.vue         # PDF 导出按钮（调 5057 服务，含状态指示灯；按钮在工具栏中隐藏，仅复用其 handleExport 供「导出」下拉调用）
-│       ├── icons/                      # SVG 图标（edit.svg / import.svg；手动查词卡片：复制.svg「复制全部」/ 清空.svg「清空」/ 搜索.svg 查询按钮；pdf文件.svg PDF 导出按钮）
+│       ├── icons/                      # SVG 图标（edit.svg / import.svg；手动查词卡片：搜索.svg 查询按钮；复制.svg / 清空.svg 已不再使用；pdf文件.svg PDF 导出按钮）
 │       └── __tests__/
 │           └── FileExplorer.spec.js    # 组件单元测试
 ```
@@ -452,11 +456,18 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
     { "part_of_speech": "int.", "translation": "你好；喂" },
     { "part_of_speech": "n.", "translation": "招呼，问候" }
   ],
-  "translation": ""
+  "translation": "",
+  "prototypes": [
+    { "word": "run", "phonetic_uk": "/rʌn/", "phonetic_us": "/rʌn/", "definitions": [], "translation": "" }
+  ]
 }
 ```
 
-> `definitions` 在服务端 `extractYoudaoDefs()` 解析时**过滤人名条目**：词性含「【名】」或译文含「（人名）」满足任一即剔除（如有道把「【名】 （Dull）（罗、匈）杜尔…（英）达尔（人名）」这类译名混进释义）。过滤对所有消费 `/api/lookup` 的入口（手动查词卡片 / 划词查词卡片 / 批注自动填充）统一生效，服务端 LRU 缓存的也是过滤后结果。
+> `definitions` 在服务端 `extractYoudaoDefs()` 经 `isPersonNameDef()` **过滤人名条目**：满足任一即剔除——词性含「【名】」、译文含「（人名）」、或音译人名强特征（`X语姓氏` 如「英语姓氏」、`用作男/女/人名` 如「也用作男子名」、`通常写作 Xxx，首字母大写`）。后两条用于剔除有道以普通 `n.` 词性返回的译名（如「n. 特拉弗斯（英语姓氏，也用作男子名；通常写作 Travers，首字母大写）」）；不单独匹配「姓氏」二字，避免误删 `surname="姓，姓氏"` 这类正常释义。过滤对所有消费 `/api/lookup` 的入口（手动查词卡片 / 划词查词卡片 / 批注自动填充）统一生效，服务端 LRU 缓存的也是过滤后结果。
+>
+> `prototypes` 是**原型词查词补充**（仅单个单词生效）：`server/wordPrototypes.js` 移植 YouDaoNew 的 `word_prototypes.py` / `inflection_rules.py`，`findPrototypes()` 反向推断候选（名词单数 / 动词原形 / 形容词原级 / 派生后缀 / 否定前缀，原词打头、去重保序），`buildPrototypeCandidates()` 按 `sequenceRatio()`（difflib.SequenceMatcher 思路的递归最长公共块 ratio）降序取候选、同分保留生成顺序；**`-ies → -y` 的规则原型（industries→industry、studies→study）单独提为最高优先级**，因其相似度常低于 `-ie`/`-i` 形式（industrie/industri）会被挤后，提权保证真词过滤后 `-y` 形式排最前。服务端 `lookupPrototypes()` 与目标词**并行**查词（内部最多取 10 个候选，经 `hasRealDef()` 只保留有真实释义的词——既过滤 `studie`/`runn` 这类非词，也过滤仅人名意思被过滤后**只剩音标**的词如 `travers`；最终 `prototypes` 最多 4 个真实词，均有音标 / 释义 / 翻译），独立 `prototypeCache`（30 分钟）避免原型词再嵌原型词。短语不生成 `prototypes`。两个前端卡片另以 `visiblePrototypes` 二次过滤无释义项（防缓存残留旧数据）。
+>
+> 前端划词卡片 / 手动查词卡片在正文下方以「原型词补充」分区逐条展示（词 + 音标 + 释义），音标仅悬停/点击**音标文字本身**用 `playWordAudioFor()` 临时 Audio 发音、不顶掉主词音标。主词与每个原型词各由一个大容器 `div.entry-block` 包裹，**右键该块即复制该词条**（词 + 音标 + 释义，共享 `src/utils/clipboard.js` 的 `copyText()`，Clipboard API + `execCommand` 降级；复制成功后经 `showCopyTip()` 在右键位置附近弹出「已复制」轻提示，同 NotePanel 词汇右键复制，不显示复制内容）；划词卡片滚轮改为边界阻断式，卡片内容可正常滚动、滚到顶/底才阻断穿透。手动卡片删除原底部「复制全部 / 清空」按钮区，清空改为输入框内右侧常驻 ✕ 按钮。两个卡片的 `hasMainDef`（`definitions` 非空或 `translation` 非空）决定目标词条目是否显示：服务端过滤人名后**仅剩人名意思**的目标词（如 `travers`，`definitions`/`translation` 均为空）不显示词条（词 + 音标），但 `hasPrototypes` 为真时仍保留下方「原型词补充」分区（划词卡片原空态条件也含 `hasPrototypes`，故不会落「未找到释义」）。E/W 标注快捷键命中**单个单词**且查词有原型词时，`ArticlePage` 弹「原词 + 原型词」选择面板（`protoPick`），点选一条用 `buildNoteFromLookup()` 注入批注（Esc 优先关面板）。`createAnnotation()` 现返回新批注 id 供面板注入。
 
 **单词发音直连 / 旧 TTS 兼容端点**：
 
@@ -1103,7 +1114,7 @@ server/index.js → /api/lookup
     ├── fetch('https://dict.youdao.com/result?word=...&lang=en')
     ├── HTML 解析：
     │     extractYoudaoPhonetic()  → 英/美音标
-    │     extractYoudaoDefs()      → 词性 + 释义列表（过滤人名条目：词性含【名】或译文含（人名）即剔除，满足任一即过滤）
+    │     extractYoudaoDefs()      → 词性 + 释义列表（isPersonNameDef 过滤人名：词性【名】/ 译文（人名）/ 音译名「X语姓氏」「用作男女人名」「通常写作 Xxx，首字母大写」）
     │     extractYoudaoTranslation() → 整段翻译
     ├── 缓存结果（正常 30 分钟, 错误 60 秒）
     └── 返回 JSON

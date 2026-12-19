@@ -1,7 +1,8 @@
 <script setup>
 import { ref, watch, nextTick, computed } from 'vue'
-import { useWordTts } from '@/composables/useWordTts'
+import { useWordTts, playWordAudioFor } from '@/composables/useWordTts'
 import { isLongQuery as isLongQueryText, lookupErrorMessage } from '@/utils/wordQuery'
+import { copyText, showCopyTip } from '@/utils/clipboard'
 
 const props = defineProps({
   word: { type: String, default: '' },
@@ -118,6 +119,52 @@ const hasError = computed(() => !!props.result.error)
 const isLoading = computed(() => props.visible && !!props.word && !isLoaded.value && !hasError.value)
 const isLongQuery = computed(() => isLongQueryText(props.word))
 const errorText = computed(() => (hasError.value ? lookupErrorMessage({ message: props.result.error }) : ''))
+// 原型词补充：过滤掉无释义的原型词（仅人名意思被服务端过滤后只剩音标），
+// 目标词无释义但有有效原型词时也不能落「未找到释义」空态。
+const visiblePrototypes = computed(() =>
+  (props.result.prototypes || []).filter((p) => (p.definitions?.length ?? 0) > 0 || !!p.translation),
+)
+const hasPrototypes = computed(() => visiblePrototypes.value.length > 0)
+// 目标词是否有有效释义（仅人名意思被服务端过滤后 definitions/translation 均为空）：
+// 无有效释义时不显示目标词条目，但若存在原型词补充仍保留其分区。
+const hasMainDef = computed(() => hasDefs.value || !!props.result.translation)
+
+// 滚轮：卡片有内容时允许原生滚动；滚到边界则阻断，避免穿透到下层文章
+function onCardWheel(e) {
+  const scroller = cardRef.value
+  if (!scroller) return
+  const atTop = scroller.scrollTop <= 0
+  const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+  const canScroll = (e.deltaY < 0 && !atTop) || (e.deltaY > 0 && !atBottom)
+  if (canScroll) {
+    e.stopPropagation()
+  } else {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+}
+
+// 右键复制单个词条（由大容器 div 触发，含原型词补充块）
+async function copyEntry(e, entry) {
+  e.preventDefault()
+  e.stopPropagation()
+  const x = e.clientX
+  const y = e.clientY
+  const parts = []
+  if (entry.word) parts.push(entry.word)
+  if (entry.phonetic_uk || entry.phonetic_us) {
+    const p = []
+    if (entry.phonetic_uk) p.push('英 ' + entry.phonetic_uk)
+    if (entry.phonetic_us) p.push('美 ' + entry.phonetic_us)
+    parts.push(p.join('  '))
+  }
+  if (entry.definitions?.length) {
+    entry.definitions.forEach((d) => parts.push(d.part_of_speech + ' ' + d.translation))
+  } else if (entry.translation) {
+    parts.push(entry.translation)
+  }
+  if (await copyText(parts.join('\n'))) showCopyTip(x, y)
+}
 </script>
 
 <template>
@@ -128,7 +175,7 @@ const errorText = computed(() => (hasError.value ? lookupErrorMessage({ message:
       class="word-card"
       :class="{ 'place-above': adjustedPos.placeAbove }"
       :style="{ left: adjustedPos.x + 'px', top: adjustedPos.y + 'px' }"
-      @wheel.prevent.stop
+      @wheel="onCardWheel"
     >
       <div class="card-arrow"></div>
       <button class="card-close" @click="emit('close')">✕</button>
@@ -143,24 +190,50 @@ const errorText = computed(() => (hasError.value ? lookupErrorMessage({ message:
         <button v-if="retry" class="card-retry" @click="emit('retry')">重试</button>
       </div>
 
-      <div v-else-if="!hasDefs && !result.translation" class="card-empty">未找到释义</div>
+      <div v-else-if="!hasDefs && !result.translation && !hasPrototypes" class="card-empty">未找到释义</div>
 
       <div v-else class="card-body">
-        <template v-if="!isLongQuery">
+        <div v-if="!isLongQuery && hasMainDef" class="entry-block" @contextmenu.prevent="copyEntry($event, result)">
           <div class="card-word">{{ result.word }}</div>
           <div v-if="result.phonetic_uk || result.phonetic_us" class="card-phonetic">
-            <span v-if="result.phonetic_uk" class="phone clickable" @mouseenter="playAudio('uk')" @click="playAudio('uk')">🔊 英 {{ result.phonetic_uk }}</span>
-            <span v-if="result.phonetic_us" class="phone clickable" @mouseenter="playAudio('us')" @click="playAudio('us')">🔊 美 {{ result.phonetic_us }}</span>
+            <span class="phone"><span v-if="result.phonetic_uk" class="phone-hit" @mouseenter="playAudio('uk')" @click="playAudio('uk')">🔊 英 {{ result.phonetic_uk }}</span></span>
+            <span class="phone"><span v-if="result.phonetic_us" class="phone-hit" @mouseenter="playAudio('us')" @click="playAudio('us')">🔊 美 {{ result.phonetic_us }}</span></span>
           </div>
-        </template>
-        <div v-if="hasDefs" class="card-defs">
-          <div v-for="(def, i) in result.definitions" :key="i" class="card-def">
-            <span class="def-pos">{{ def.part_of_speech }}</span>
-            <span class="def-text">{{ def.translation }}</span>
+          <div v-if="hasDefs" class="card-defs">
+            <div v-for="(def, i) in result.definitions" :key="i" class="card-def">
+              <span class="def-pos">{{ def.part_of_speech }}</span>
+              <span class="def-text">{{ def.translation }}</span>
+            </div>
+          </div>
+          <div v-else-if="result.translation" class="card-translation">
+            {{ result.translation }}
           </div>
         </div>
-        <div v-else-if="result.translation" class="card-translation">
-          {{ result.translation }}
+        <div v-else-if="result.translation" class="entry-block" @contextmenu.prevent="copyEntry($event, result)">
+          <div class="card-translation">{{ result.translation }}</div>
+        </div>
+
+        <div v-if="hasPrototypes" class="proto-section">
+          <div class="proto-heading">原型词补充</div>
+          <div
+            v-for="(p, pi) in visiblePrototypes"
+            :key="pi"
+            class="proto-item entry-block"
+            @contextmenu.prevent="copyEntry($event, p)"
+          >
+            <div class="proto-word">{{ p.word }}</div>
+            <div v-if="p.phonetic_uk || p.phonetic_us" class="card-phonetic">
+              <span class="phone"><span v-if="p.phonetic_uk" class="phone-hit" @mouseenter="playWordAudioFor(p.word, 'uk')" @click="playWordAudioFor(p.word, 'uk')">🔊 英 {{ p.phonetic_uk }}</span></span>
+              <span class="phone"><span v-if="p.phonetic_us" class="phone-hit" @mouseenter="playWordAudioFor(p.word, 'us')" @click="playWordAudioFor(p.word, 'us')">🔊 美 {{ p.phonetic_us }}</span></span>
+            </div>
+            <div v-if="p.definitions?.length" class="card-defs">
+              <div v-for="(d, di) in p.definitions" :key="di" class="card-def">
+                <span class="def-pos">{{ d.part_of_speech }}</span>
+                <span class="def-text">{{ d.translation }}</span>
+              </div>
+            </div>
+            <div v-else-if="p.translation" class="card-translation">{{ p.translation }}</div>
+          </div>
         </div>
       </div>
     </div>
@@ -239,31 +312,70 @@ const errorText = computed(() => (hasError.value ? lookupErrorMessage({ message:
   color: #64748b;
   font-family: 'Segoe UI', Arial, sans-serif;
 }
-.phone.clickable {
+.phone-hit {
   cursor: pointer;
   transition: color 0.15s;
 }
-.phone.clickable:hover {
+.phone-hit:hover {
   color: #1a73e8;
 }
+/* 词条大容器：右键复制整块内容 */
+.entry-block {
+  border-radius: 6px;
+}
+.entry-block:hover {
+  background: #f8fafc;
+}
 .card-defs {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 0;
+  row-gap: 0;
+}
+/* 原型词补充：同一卡片内用分隔线分区，逐条列出原型词 */
+.proto-section {
+  margin-top: 12px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 10px;
+}
+.proto-heading {
+  font-size: 0.75rem;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+.proto-item {
+  padding: 6px 0;
+}
+.proto-item + .proto-item {
+  border-top: 1px dashed #eef2f7;
+}
+.proto-word {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #4b6cb7;
+  margin-bottom: 4px;
 }
 .card-def {
+  display: contents;
   font-size: 0.85rem;
   line-height: 1.5;
 }
 .def-pos {
-  display: inline-block;
   color: #4b6cb7;
   font-weight: 600;
-  margin-right: 6px;
   font-size: 0.75rem;
+  line-height: 1.7;
 }
 .def-text {
+  min-width: 0;
+  padding-left: 0.5em;
   color: #334155;
+}
+/* 不同词性间用虚线分隔（首条不画） */
+.card-def:not(:first-child) > .def-pos,
+.card-def:not(:first-child) > .def-text {
+  border-top: 1px dashed #e2e8f0;
+  padding-top: 6px;
 }
 .card-loading {
   display: flex;
