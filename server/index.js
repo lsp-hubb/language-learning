@@ -114,6 +114,8 @@ app.use(express.json({ limit: '2mb' }))
   try { await pool.query('ALTER TABLE articles ADD COLUMN marks TEXT') } catch (_) {}
   // note_favorites：笔记卡片收藏（JSON 文本，存被收藏卡片内容的拷贝数组，每个元素为 {english, chinese, vocabItems}）
   try { await pool.query('ALTER TABLE articles ADD COLUMN note_favorites MEDIUMTEXT') } catch (_) {}
+  // read_paragraphs：正文段落已读标记（JSON 文本，存已读段下标数组，如 [0,2,5]）
+  try { await pool.query('ALTER TABLE articles ADD COLUMN read_paragraphs MEDIUMTEXT') } catch (_) {}
   // type：文章类型（预留字段，现仅普通文章，默认空串）
   try { await pool.query("ALTER TABLE articles ADD COLUMN type VARCHAR(32) DEFAULT ''") } catch (_) {}
 
@@ -564,6 +566,41 @@ app.put('/api/articles/:id/note-favorites', async (req, res) => {
     const finalText =
       Array.isArray(favorites) ? JSON.stringify(favorites) : '[]'
     const [result] = await pool.query('UPDATE articles SET note_favorites = ? WHERE id = ?', [finalText, id])
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ status: 'error', message: '文章未找到' })
+    }
+    res.json({ status: 'ok' })
+  } catch (err) {
+    res.status(500).json({ status: 'error', message: err.message })
+  }
+})
+
+// 获取某文章的正文段落已读标记（JSON 数组，元素为段下标）
+app.get('/api/articles/:id/read-paragraphs', async (req, res) => {
+  const { id } = req.params
+  try {
+    const [rows] = await pool.query('SELECT read_paragraphs FROM articles WHERE id = ?', [id])
+    if (!rows.length) return res.status(404).json({ status: 'error', message: '文章未找到' })
+    let paragraphs = []
+    if (rows[0].read_paragraphs) {
+      try { paragraphs = JSON.parse(rows[0].read_paragraphs) } catch (_) { paragraphs = [] }
+    }
+    if (!Array.isArray(paragraphs)) paragraphs = []
+    res.json({ status: 'ok', data: paragraphs })
+  } catch (err) {
+    res.status(500).json({ status: 'error', message: err.message })
+  }
+})
+
+// 保存某文章的正文段落已读标记（整体覆盖，传入段下标数组，过滤非整数 / 越界项）
+app.put('/api/articles/:id/read-paragraphs', async (req, res) => {
+  const { id } = req.params
+  const { paragraphs } = req.body || {}
+  const finalText = Array.isArray(paragraphs)
+    ? JSON.stringify(paragraphs.filter((n) => Number.isInteger(n) && n >= 0))
+    : '[]'
+  try {
+    const [result] = await pool.query('UPDATE articles SET read_paragraphs = ? WHERE id = ?', [finalText, id])
     if (result.affectedRows === 0) {
       return res.status(404).json({ status: 'error', message: '文章未找到' })
     }

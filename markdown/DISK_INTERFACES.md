@@ -332,7 +332,7 @@
 4. **`scripts/bat/start-all.bat` / `stop-all.bat`**：`PROJECT_DIR`、`VENV_PY` 两行写死路径。
 5. **编辑器 / pythonw 探测**：`vite.config.js:26-31` 的 VS Code / CodeBuddy 候选路径、`:99-104` 的 `.venv` 候选路径（一般靠 `where` 兜底，不必改）。
 6. **`.tts-cache/`**：可选随项目迁移；不迁移也能重建（下次朗读重新合成）。
-7. **`db/language_learning.sql`**：数据备份，Git 同步；新库需先 `/api/init` 或导入 SQL，再重启后端补列。
+7. **`db/language_learning.sql`**：数据备份，Git 同步；新库需先 `/api/init` 或导入 SQL，再重启后端补列（`notes` / `marks` / `note_favorites` / `read_paragraphs` / `type` / `content` 由启动 IIFE 幂等补齐，其中 `read_paragraphs` 存正文已读段下标数组；若用文件夹包迁移，已读标记随 `read_paragraphs` 列一并带走）。
 9. **`netsh` 防火墙放行 5173**（LAN 访问需要，见 §1）。
 10. **导出文件目录**：`server/pdf_service.py:109` `EXPORT_IMAGE_DIR = D:\EdgeDownload\外刊内容导出`（PDF / 图片 / 视频 / 字幕共用）；新机若不存在该盘/目录，后端会自动创建，需保证运行 PDF 服务的账号对该路径有写权限（`FILE-09`）。
 
@@ -1173,7 +1173,7 @@
 - [ ] **8. 核对编辑器路径**（可选）：换编辑器时改 `vite.config.js` 候选与 `focus_editor.py:207`；需要置前则装 pywin32 并设 `VITE_FOCUS_EDITOR=1`（`EXE-01/03`、`ENV-05`、`DEP-03`）。
 - [ ] **9. 网络可达性**：放通有道查词 / 联想词的 443（服务端）、有道 dictvoice 的 443（浏览器直连单词发音）、edge-tts WebSocket、AI 站点、Git SSH 22（`NET-01`~`05`）。
 - [ ] **10. 首次启动验证**：`python scripts/start-all.py`（或双击 bat）→ 确认 4 个端口 UP + `/api/health` 200 → 浏览器自动打开（`PROC-01/07`）。
-- [ ] **11. 功能冒烟**：打开首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
+- [ ] **11. 功能冒烟**：打开首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 正文无选区右键工具条点「已读」看该段右上角是否常态显示绿色「已读」、刷新后是否保持（已读段存 `read_paragraphs`，验证启动 IIFE 已补列）→ 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
 - [ ] **12. Win11/Server2022 特别检查**：`wmic` 是否可用；不可用则改写 `restart-pdf.py` 的 `parent_of()`（`PROC-04/06`）。
 
 > 完成 1–11 后项目即可正常运行；第 12 步只影响「重启 PDF 服务」这一运维操作。本项目仅本地 / 局域网部署，不含公网入口。若希望「以后只改一个文件就能移植」，需按 §11.3 做架构改造（当前做不到零重建）。

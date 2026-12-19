@@ -23,7 +23,7 @@
 12. **英文单词数统计** — 工具栏实时显示文章单词数（按空白切分）
 13. **手动查词卡片** — 默认开启（`useWordLookup.showManualCard` 缺省值 `true`，进入文章页即显示，工具栏「查词」下拉主按钮呈 `primary`）；**开关状态持久化**：与「自动查词」一同存 `localStorage.wordLookupSettings`（`{auto,manual}`），每次 `useWordLookup()` 初始化时读取恢复退出前状态，任一开关变化经 `watch` 自动写回，不再固定默认；Ctrl+Shift+Z **或工具栏「查词」下拉 →「手动查词」项**开关（下拉主按钮 `primary` 高亮反映手动 / 自动任一开启，与 `showManualCard` 双向一致）；显示时**不自动聚焦输入框**（`ManualWordCard` 的 `visible` watch 非 immediate），避免抢占焦点使 T / k / i 等单字母快捷键被 `INPUT` 守卫吞掉。支持输入查词、一键复制、**清空**（清空输入内容与查询结果，并中断进行中的请求、清联想词与复制态）、联想词下拉（超出最大高度可滚动；**默认不高亮**，高亮由鼠标悬停或 ↑/↓ 产生且唯一，鼠标移出浮层即熄灭，高亮项自动滚入可视区）、任意拖动、位置记忆（`localStorage._manual_word_card_pos`）；查词结果自动播放英式发音（受左侧工具条喇叭按钮统一开关控制，自动 / 手动查词共用），音标区可悬停切换英式/美式发音；卡片打开时正文选中文本自动填入查询（批注卡片 / 手动查词卡片内的选中除外，不抢其复制 / 编辑用途）；**联想层不响应 Esc**（Esc 完全交给文章页全局处理：关其它浮层 / 返回；不会关闭联想层也不会被它拦截），关闭整张卡片须用 Ctrl+Shift+Z 或工具栏「查词」下拉的「手动查词」项
 14. **状态恢复** — 刷新/重启后自动回到上次浏览的文件夹或文章页面
-15. **浮动批注栏开关已移除，仅右键弹出** — 顶部工具栏不再提供「启用/禁用浮动批注栏」的小箭头（▲/▼）按钮。**选中文本不会自动弹出栏**：`onMouseUp` 中仅当 `e.button === 2`（右键）才把 `annotToolbarVisible` 置 true，左键 mouseup 只记录选区（`pendingSelection`）并收起栏。弹出动作**只来自正文右键**：选中文本（含双击选中）后**鼠标右键单击**即 `preventDefault()` 阻止系统菜单、启用 `annotToolbarEnabled` 并经 `onMouseUp` 在光标处显示浮动批注栏；无选区时 `ArticleReader.onBodyContextMenu` 拦截系统菜单，改为弹出独立的复制工具条（`copy-original-toolbar`）：「复制当前段原文」按右键所在 `.para-block` 取 `paragraphSegments` 纯文本，「复制全文原文」按 `\n` 拼接全部段落原文；两个按钮与有选区时的批注栏互斥，点外部 / Esc / 滚动收起，复制走 Clipboard API 并保留 `execCommand` 降级。`onClearSelection` 仅处理左键（右 `mousedown` 不清除选区），确保右键时选区保留。**允许在已有批注（如红色下划线）之上选中单词再叠加另一种批注**：`onMouseUp` 不再因"选区与已有批注重叠"而隐藏工具栏（否则在下划线短语内右键无法弹出浮动栏来标注单词）；同种类型重叠仍由 `createAnnotation` 拦截（`a.type === type` 时才拒绝），不同类型可自由叠加。
+15. **浮动批注栏开关已移除，仅右键弹出** — 顶部工具栏不再提供「启用/禁用浮动批注栏」的小箭头（▲/▼）按钮。**选中文本不会自动弹出栏**：`onMouseUp` 中仅当 `e.button === 2`（右键）才把 `annotToolbarVisible` 置 true，左键 mouseup 只记录选区（`pendingSelection`）并收起栏。弹出动作**只来自正文右键**：选中文本（含双击选中）后**鼠标右键单击**即 `preventDefault()` 阻止系统菜单、启用 `annotToolbarEnabled` 并经 `onMouseUp` 在光标处显示浮动批注栏；无选区时 `ArticleReader.onBodyContextMenu` 拦截系统菜单，改为弹出独立的复制工具条（`copy-original-toolbar`）：「复制当前段原文」按右键所在 `.para-block` 取 `paragraphSegments` 纯文本，「复制全文原文」按 `\n` 拼接全部段落原文；工具条另有「已读」/「未读」两个按钮，把右键所在段标记为已读 / 未读（存服务端 `articles.read_paragraphs`，经 `PUT /api/articles/:id/read-paragraphs` 整体覆盖，乐观更新失败回滚），已读段在 `.para-block` 右上角以 `::after` 常态显示绿色「已读」字样（`#3cbf1b`，与左上角「第N段」同款 10px 微软雅黑）；只读手动标记、朗读不自动改。工具条与有选区时的批注栏互斥，点外部 / Esc / 滚动收起，复制走 Clipboard API 并保留 `execCommand` 降级。`onClearSelection` 仅处理左键（右 `mousedown` 不清除选区），确保右键时选区保留。**允许在已有批注（如红色下划线）之上选中单词再叠加另一种批注**：`onMouseUp` 不再因"选区与已有批注重叠"而隐藏工具栏（否则在下划线短语内右键无法弹出浮动栏来标注单词）；同种类型重叠仍由 `createAnnotation` 拦截（`a.type === type` 时才拒绝），不同类型可自由叠加。
     浮动栏与顶栏内嵌按钮是**互斥**的两套入口，由 `annotToolbarEnabled` 决定：
 
 |        `annotToolbarEnabled`        |    顶栏内嵌「高亮/下划线」按钮     |                         浮动批注栏                          |
@@ -152,7 +152,7 @@ Language-learning/
 │       ├── ContentArea.vue             # 主内容区（文件夹+文章网格）
 │       ├── ArticleCard.vue             # 文章卡片（收藏 SVG 书签图标 + 复习 📜 按钮，卡片点击与复习按钮均当前标签打开）+ 右键重命名/移动到文件夹
 │       ├── ArticleToolbar.vue          # 顶部工具栏（返回/编辑/计时器/链接/查词下拉/「导出」下拉：PDF 导出 + 生成视频新标签打开 /video-demo?article=<id>）
-│       ├── ArticleReader.vue           # 文章阅读区（段落/批注标记/收藏句加粗/画布/左侧工具侧边栏/音频准备查看器开关/无选区右键原文复制工具条）
+│       ├── ArticleReader.vue           # 文章阅读区（段落/批注标记/收藏句加粗/画布/左侧工具侧边栏/音频准备查看器开关/无选区右键原文复制工具条 + 段落已读/未读标记）
 │       ├── AudioStatusPanel.vue        # 音频准备情况查看器（只读查询三音色缓存就绪状态 + 逐段明细 + 一键预热）
 │       ├── ArticleEditor.vue           # 文章编辑器（标题+正文输入框）
 │       ├── AnnotToolbar.vue            # 浮动批注工具栏（高亮/下划线）
@@ -282,11 +282,12 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 | `notes`          | MEDIUMTEXT   | 笔记生文本（用户粘贴，原样存储，前端解析展示；SQL 备份已含；旧库 `TEXT` 由启动 IIFE 自动升级）                                                                                    |
 | `marks`          | TEXT         | 重点词汇标记（JSON 文本，键 `noteIndex__词汇`，值 `true`；由 `GET/PUT /api/articles/:id/marks` 读写；由启动 IIFE 补列，当前 SQL 备份未含）                                        |
 | `note_favorites` | MEDIUMTEXT   | 笔记卡片收藏（JSON 数组，元素为被收藏卡片内容的拷贝 `{english, chinese, vocabItems}`，与卡片顺序/索引无关；由 `GET/PUT /api/articles/:id/note-favorites` 读写；由启动 IIFE 补列） |
+| `read_paragraphs`| MEDIUMTEXT   | 正文段落已读标记（JSON 数组，元素为段下标；由 `GET/PUT /api/articles/:id/read-paragraphs` 读写；由启动 IIFE 补列；文件夹包导入导出同步）                                          |
 | `deleted_at`     | TIMESTAMP    | NULL 表示正常，非空表示已移入回收站（SQL 备份已含）                                                                                                                               |
 | `created_at`     | TIMESTAMP    | 创建时间                                                                                                                                                                          |
 
 > **列补齐方式**：后端**模块加载时的启动 IIFE**（`server/index.js` 顶部）用 `ALTER TABLE ... ADD COLUMN`
-> 幂等补齐 `notes` / `marks` / `note_favorites` / `type` / `content` 五列（异常静默忽略），`deleted_at` 由 `POST /api/init` 补齐。
+> 幂等补齐 `notes` / `marks` / `note_favorites` / `read_paragraphs` / `type` / `content` 六列（异常静默忽略），`deleted_at` 由 `POST /api/init` 补齐。
 > 同一 IIFE 末尾还有**一次性迁移**：扫描全库 `articles`，把「收藏副本英文能匹配到当前笔记卡片（忽略大小写 / 引号），且中文也变了」的历史孤儿副本剔除并回写
 > （旧版重新录入未同步副本遗留；与「重新录入即取消收藏」口径一致；**仅词汇变化**——Backspace 删词 / 纯词汇清理——与英文完全对不上的独立副本均保留，避免删词后刷新丢失收藏）。
 > 解析 / 归一化函数在后端内联（与前端 `src/utils/noteParse.js`、`NotePanel.noteSignature` 等价——前端模块无扩展名导入无法在 Node 直接解析）。
@@ -399,6 +400,8 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 | PUT    | `/articles/:id/marks`          | 保存重点标记（body `{ marks }`，整体覆盖）                                                         |
 | GET    | `/articles/:id/note-favorites` | 获取笔记卡片收藏（返回反序列化后的 JSON 数组，元素为内容拷贝 `{english, chinese, vocabItems}`）    |
 | PUT    | `/articles/:id/note-favorites` | 保存笔记卡片收藏（body `{ favorites }`，整体覆盖）                                                 |
+| GET    | `/articles/:id/read-paragraphs`| 获取正文段落已读标记（返回反序列化后的段下标数组）                                                  |
+| PUT    | `/articles/:id/read-paragraphs`| 保存正文段落已读标记（body `{ paragraphs }`，整体覆盖，过滤非整数 / 负数下标）                       |
 | DELETE | `/articles/:id`                | **硬删除**文章（先手动删 `canvas_strokes`，再删文章；批注/收藏靠外键级联）                         |
 
 ### 批注
@@ -823,6 +826,8 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
 > 保证刚标记完、未刷新页面时也能同步标红，见 [PDF_EXPORT.md](./PDF_EXPORT.md)「重点词汇标红（marks）」。
 
 **收藏句加粗（正文 + 视频）**：收藏卡片的英文行经 `favoriteState`（App 用 `reactive` 提供）共享给 `ArticleReader`，用 `annotationBridge.findTextInParagraphs` 投影成段内字符区间，`applyFavoriteBold` 按区间切 `renderParts` 并加 `favorite` 标志，模板渲染 `.favorite-bold`（`font-weight:700`），可与批注色 / 下划线 / 朗读高亮叠加。字重变化不改变段盒尺寸，`RedLineOverlay` 的 `ResizeObserver` 不会触发，故 `ArticleReader` watch `favoriteState.englishList`，在 `nextTick()` 后调用 `RedLineOverlay.redraw()` 按文本锚点重算红线像素位置，避免收藏切换后红线底纹偏移。视频样片 `VideoDemoPage` 加载时并行 `fetchNoteFavorites`，`useVideoDemo.generate({ favorites })` 用同一 `findTextInParagraphs` 定位后并入 `buildMarkRanges` 的 `favorite` + `bold` 维度，按笔记面板「蓝 Blue」样式画浅蓝底 `#dbeafe` + 深蓝字 `#1e3a5f`；底色优先级当前词黄底 > 收藏蓝底，字色优先级红粗 > 收藏深蓝 > 当前词深色 > 正文色。Canvas 测量与绘制都按 `bold` 选 700/600 字重，避免粗体实际更宽吃掉后面空格造成词粘连。后端接口不变，新增前端封装 `fetchNoteFavorites` 与 `fetchNoteMarks`；生成结果的 `subtitleCues` 额外携带 `noteIndex`，`buildVocabCues` 据此取同下标笔记卡片的 `vocabRaw` 并按 `\` 切成词汇项，`drawVocabPanel` 在 `burnVocabPanel` 开启时每帧把当前句词汇烧录到画面右侧贴满上下右边缘的固定栏（关闭时正文排版宽度由 1356px 扩至 1728px）：每项为浅灰边框 + 白底 + 圆角卡片（无前导点、无标题），卡片左右贴栏边、文字留内边距；单句过多时按卡片边界分页，每页显示时间 = 当前句 cue 时长 / 页数，到点整页跳转、下一句回第一页；已重点词 `#ff1f1f` 红色加粗、不写回 `marks`；正文宽度同步压缩避免遮挡。`subtitleCues` 另携带段内字符区间，`buildAnnotationCues` 把当前句重叠的 `highlight` / `underline` 标注（含原文 + `note`）投影到右栏上方独立「标注」卡片组：高亮黄系 / 下划线红系边框与更淡的浅底、标注与词汇之间只留白不画分割线，当前句开始时一次性全部展示，批注 `note` 中的 `\n` 保留为独立行；标注与词汇卡片一起参与分页、共用每页显示时间，下一句重置。
+
+**正文段落已读标记**：`ArticleReader` 无选区右键弹出的 `copy-original-toolbar` 在原「复制当前段 / 全文」之外多两个按钮「已读」/「未读」，把右键命中的 `.para-block` 下标（`copyToolbar.para` = `paragraphSegments` 段下标）写入服务端 `articles.read_paragraphs`（JSON 段下标数组）。组件挂载与切文章时 `loadReadParagraphs()` 经 `fetchReadParagraphs` 拉取，`readParagraphs` ref 判已读；点按钮 `setParaRead(read)` 先乐观更新本地数组再 `PUT /api/articles/:id/read-paragraphs` 整体覆盖，失败回滚并提示，`readParasToken` 防止切文章时旧响应覆盖。已读段在 `.para-block` 上加 `.para-read`，由 `::after` 在**右上角常态显示绿色「已读」字样**（`#3cbf1b`），与左上角段号 `::before` 同款 10px 微软雅黑字样（「第N段」也从原 hover 才显示改为常态显示）；两者都绝对定位、不占文档流 / 不吃鼠标事件，不给正文加线框、不改字形尺寸。**仅手动标记**，朗读完成不改已读态。文件夹包导出 / 导入 / 预检同步 `readParagraphs`（`server/folderBundle.js`，`parseReadParagraphs` 过滤非法下标），换机迁移不丢。
 
 **英文行批注渲染（与正文互为镜像）**：`englishSegments()` 用批注文本在英文行中的命中区间做**边界点切分**，
 每个片段携带**全部覆盖它的批注**（`anns`），从而实现高亮与下划线**在同一处叠加**：

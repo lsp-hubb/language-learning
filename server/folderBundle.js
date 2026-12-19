@@ -13,7 +13,7 @@ import {
 
 // ===== 文件夹数据导入 / 导出（P0 + P1 + 笔记卡片收藏）=====
 // 契约见 markdown/FOLDER_IMPORT_EXPORT.md：
-// 纯 JSON、500 MB、folders + articles（含 notes/marks/type/note_favorites）
+// 纯 JSON、500 MB、folders + articles（含 notes/marks/type/note_favorites/read_paragraphs）
 // + annotations / favorites / canvasStrokes（P1），
 // 不导出回收站内容，导入固定 create-new 且 ID 全量重生成。
 
@@ -100,6 +100,12 @@ function parseNoteFavorites(value) {
   } catch (_) {
     return []
   }
+}
+
+// 正文已读段下标数组：非整数 / 负数项剔除，保证导出与导入都只留合法下标
+function parseReadParagraphs(value) {
+  const arr = Array.isArray(value) ? value : typeof value === 'string' ? parseNoteFavorites(value) : []
+  return arr.filter((n) => Number.isInteger(n) && n >= 0)
 }
 
 // 笔迹是自由 JSON，递归剔除原型污染键后再入库
@@ -214,17 +220,20 @@ export async function buildExport(pool, folderId) {
   let articles = []
   let skippedOrphans = 0
   let noteFavCount = 0
+  let readParaCount = 0
   if (selectedIds.size) {
     const ids = [...selectedIds]
     const placeholders = ids.map(() => '?').join(',')
     const [rows] = await pool.query(
-      `SELECT id, title, content, folder_id AS folderId, notes, marks, type, note_favorites, created_at AS createdAt
+      `SELECT id, title, content, folder_id AS folderId, notes, marks, type, note_favorites, read_paragraphs, created_at AS createdAt
        FROM articles WHERE deleted_at IS NULL AND folder_id IN (${placeholders})`,
       ids
     )
     articles = rows.map((r) => {
       const noteFavorites = parseNoteFavorites(r.note_favorites)
       noteFavCount += noteFavorites.length
+      const readParagraphs = parseReadParagraphs(r.read_paragraphs)
+      readParaCount += readParagraphs.length
       return {
         id: r.id,
         folderId: r.folderId,
@@ -234,6 +243,7 @@ export async function buildExport(pool, folderId) {
         marks: parseMarks(r.marks),
         type: r.type == null ? '' : r.type,
         noteFavorites,
+        readParagraphs,
         createdAt: r.createdAt ? toDate(r.createdAt).toISOString() : null,
       }
     })
@@ -343,6 +353,7 @@ export async function buildExport(pool, folderId) {
       favorites: favorites.length,
       canvasStrokes: canvasStrokes.length,
       noteFavorites: noteFavCount,
+      readParagraphs: readParaCount,
       audioFiles: audio.files.length,
       audioBytes: audio.bytes,
     },
@@ -482,7 +493,7 @@ export function validateBundle(bundle) {
 
   const articleIds = new Set()
   const articles = bundle.articles.map((a, i) => {
-    const o = pick(a, ['id', 'folderId', 'title', 'content', 'notes', 'marks', 'type', 'noteFavorites', 'createdAt'])
+    const o = pick(a, ['id', 'folderId', 'title', 'content', 'notes', 'marks', 'type', 'noteFavorites', 'readParagraphs', 'createdAt'])
     if (!o.id || typeof o.id !== 'string') throw fail(`第 ${i + 1} 篇文章缺少 id`)
     if (articleIds.has(o.id)) throw fail(`文章 id 重复：${o.id}`)
     articleIds.add(o.id)
@@ -490,6 +501,7 @@ export function validateBundle(bundle) {
     if (o.content != null && typeof o.content !== 'string') throw fail(`文章「${o.title}」的 content 不是文本`)
     if (o.notes != null && typeof o.notes !== 'string') throw fail(`文章「${o.title}」的 notes 不是文本`)
     if (o.noteFavorites != null && !Array.isArray(o.noteFavorites)) throw fail(`文章「${o.title}」的 noteFavorites 必须是数组`)
+    if (o.readParagraphs != null && !Array.isArray(o.readParagraphs)) throw fail(`文章「${o.title}」的 readParagraphs 必须是数组`)
     return {
       id: o.id,
       folderId: o.folderId,
@@ -499,6 +511,7 @@ export function validateBundle(bundle) {
       marks: o.marks && typeof o.marks === 'object' && !Array.isArray(o.marks) ? o.marks : {},
       type: str(o.type),
       noteFavorites: Array.isArray(o.noteFavorites) ? o.noteFavorites : [],
+      readParagraphs: parseReadParagraphs(o.readParagraphs),
       createdAt: o.createdAt || null,
     }
   })
@@ -617,6 +630,7 @@ export function validateBundle(bundle) {
       favorites: favorites.length,
       canvasStrokes: canvasStrokes.length,
       noteFavorites: articles.reduce((s, a) => s + (a.noteFavorites?.length || 0), 0),
+      readParagraphs: articles.reduce((s, a) => s + (a.readParagraphs?.length || 0), 0),
       audioFiles: audioManifest?.files.length || 0,
       audioBytes: Number(bundle.counts?.audioBytes) || 0,
       audioMissing: audioManifest?.missing || 0,
@@ -655,8 +669,8 @@ export async function importBundle(conn, bundle, targetParentId) {
   }
   for (const a of bundle.articles) {
     await conn.query(
-      `INSERT INTO articles (id, title, content, folder_id, notes, marks, type, note_favorites, created_at, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      `INSERT INTO articles (id, title, content, folder_id, notes, marks, type, note_favorites, read_paragraphs, created_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       [
         articleIdMap.get(a.id),
         a.title,
@@ -666,6 +680,7 @@ export async function importBundle(conn, bundle, targetParentId) {
         JSON.stringify(a.marks || {}),
         a.type || '',
         JSON.stringify(a.noteFavorites || []),
+        JSON.stringify(a.readParagraphs || []),
         toDate(a.createdAt),
       ]
     )
@@ -715,6 +730,7 @@ export async function importBundle(conn, bundle, targetParentId) {
     favoriteCount: favorites.length,
     canvasStrokeCount: canvasStrokes.length,
     noteFavoriteCount: bundle.articles.reduce((s, a) => s + (a.noteFavorites?.length || 0), 0),
+    readParagraphCount: bundle.articles.reduce((s, a) => s + (a.readParagraphs?.length || 0), 0),
     roots,
     folderIds: [...folderIdMap.values()],
     articleIds: [...articleIdMap.values()],

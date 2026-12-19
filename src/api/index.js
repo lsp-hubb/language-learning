@@ -186,6 +186,17 @@ export function fetchNoteFavorites(articleId) {
   return request(`/articles/${articleId}/note-favorites`)
 }
 
+// 正文段落已读标记：存于 articles.read_paragraphs（段下标数组）
+export function fetchReadParagraphs(articleId) {
+  return request(`/articles/${articleId}/read-paragraphs`)
+}
+export function saveReadParagraphs(articleId, paragraphs) {
+  return request(`/articles/${articleId}/read-paragraphs`, {
+    method: 'PUT',
+    body: JSON.stringify({ paragraphs }),
+  })
+}
+
 // 笔记词汇重点标记：与 NotePanel 共用 articles.marks，视频页只读展示当前句词汇的重点态
 export function fetchNoteMarks(articleId) {
   return request(`/articles/${articleId}/marks`)

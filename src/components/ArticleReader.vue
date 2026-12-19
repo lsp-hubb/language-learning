@@ -20,6 +20,7 @@ import {
 } from '@/composables/useReadAloud'
 import { autoPronounce } from '@/composables/useWordTts'
 import { notifySuccess, notifyError, notifyWarning, notifyInfo } from '@/utils/feedback'
+import { fetchReadParagraphs, saveReadParagraphs } from '@/api'
 
 const props = defineProps({
   article: { type: Object, required: true },
@@ -212,6 +213,49 @@ function onCopyToolbarKeydown(e) {
   e.preventDefault()
   e.stopImmediatePropagation()
   hideCopyToolbar()
+}
+
+// ===== 正文段落已读标记（存服务端 articles.read_paragraphs，段下标数组）=====
+const readParagraphs = ref([])
+let readParasToken = 0 // 切文章时作废旧文章的加载 / 保存响应
+async function loadReadParagraphs() {
+  const id = props.articleId
+  if (!id) { readParagraphs.value = []; return }
+  const token = ++readParasToken
+  try {
+    const res = await fetchReadParagraphs(id)
+    if (token !== readParasToken) return
+    const data = Array.isArray(res?.data) ? res.data : []
+    readParagraphs.value = data.filter((n) => Number.isInteger(n) && n >= 0)
+  } catch (err) {
+    if (token !== readParasToken) return
+    readParagraphs.value = []
+  }
+}
+function isParaRead(i) {
+  return readParagraphs.value.includes(i)
+}
+async function setParaRead(read) {
+  const i = copyToolbar.value.para
+  hideCopyToolbar()
+  if (i < 0 || !props.articleId) {
+    notifyWarning('未定位到段落，请在正文段落上右键')
+    return
+  }
+  const was = isParaRead(i)
+  if (was === read) return
+  const next = read
+    ? [...readParagraphs.value, i].sort((a, b) => a - b)
+    : readParagraphs.value.filter((n) => n !== i)
+  readParagraphs.value = next // 乐观更新，失败再回滚
+  const token = ++readParasToken
+  try {
+    await saveReadParagraphs(props.articleId, next)
+  } catch (err) {
+    if (token !== readParasToken) return
+    readParagraphs.value = was ? [...next, i].sort((a, b) => a - b) : next.filter((n) => n !== i)
+    notifyError('已读标记保存失败，请重试')
+  }
 }
 
 // ===== 笔记面板搜索联动：正文选中文本 → 通知笔记面板查找高亮 =====
@@ -1468,6 +1512,8 @@ onMounted(() => {
   document.addEventListener('keydown', onReadingEscape, true)
   // 朗读状态下空格暂停 / 继续
   document.addEventListener('keydown', onReadingKeydown)
+  // 正文段落已读标记：本组件随文章挂载，加载服务端保存的已读段
+  loadReadParagraphs()
 })
 // 中断后台预热：代次自增让循环在下一个检查点退出，取消在途 fetch 避免离开文章后仍写缓存。
 // 切文章 / 卸载都调用——卸载时尤其关键，否则预热会继续合成完并弹「已就绪」提示。
@@ -1480,6 +1526,7 @@ function abortWarmup() {
 watch(() => props.articleId, () => {
   abortWarmup()
   stopReading()
+  loadReadParagraphs() // 重新加载新文章的已读段
 })
 // 正文数据 / 批注 / 滚动恢复落地后（contentReadyTick 递增）才预热，确保段落文本已就绪
 watch(() => props.contentReadyTick, (v) => {
@@ -1639,7 +1686,7 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
           v-for="(segments, i) in renderParagraphs"
           :key="i"
           class="para-block"
-          :class="{ 'para-hovered': hoveredPara === i }"
+          :class="{ 'para-hovered': hoveredPara === i, 'para-read': isParaRead(i) }"
           @mouseenter="onParaEnter(i)"
           @mouseleave="onParaLeave"
         >
@@ -1723,8 +1770,10 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
           @wheel.prevent.stop
         >
           <button class="copy-tb-btn" title="复制当前悬停段原文" @click="copyOriginal('para')">复制当前段原文</button>
-          <div class="copy-tb-divider"></div>
           <button class="copy-tb-btn" title="复制全文原文" @click="copyOriginal('all')">复制全文原文</button>
+          <div class="copy-tb-divider"></div>
+          <button class="copy-tb-btn" title="将当前段标记为已读（正文加橙黄色线框）" @click="setParaRead(true)">已读</button>
+          <button class="copy-tb-btn" title="将当前段标记为未读（移除线框）" @click="setParaRead(false)">未读</button>
         </div>
       </Teleport>
     </div>
@@ -1932,7 +1981,9 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
   position: relative;
   counter-increment: para;
 }
-.para-hovered::before {
+/* 「第N段」与「已读」常态显示（不再依赖悬停）：左上角段号 + 右上角已读标记，
+   两者同款 10px 微软雅黑，已读用绿色 #3cbf1b。均为绝对定位、不占文档流、不吃鼠标事件。 */
+.para-block::before {
   content: '第' counter(para) '段';
   position: absolute;
   left: 8px;
@@ -1940,11 +1991,23 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
   font-size: 10px;
   color: #bbb;
   white-space: nowrap;
-  font-family: 'Consolas', 'Courier New', monospace;
+  font-family: 'Microsoft YaHei', '微软雅黑', sans-serif;
   line-height: inherit;
   user-select: none;
   pointer-events: none;
-  animation: hintFade 0.2s ease-out;
+}
+.para-block.para-read::after {
+  content: '已读';
+  position: absolute;
+  right: 8px;
+  top: -4px;
+  font-size: 10px;
+  color: #3cbf1b;
+  white-space: nowrap;
+  font-family: 'Microsoft YaHei', '微软雅黑', sans-serif;
+  line-height: inherit;
+  user-select: none;
+  pointer-events: none;
 }
 .para-hovered {
   position: relative;
