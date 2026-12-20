@@ -398,6 +398,60 @@ app.get('/api/article/:id', async (req, res) => {
   }
 })
 
+// 全库文章查找：标题或正文模糊匹配，返回匹配文章 + 命中段落缩略（排除回收站）。
+// 正文按 \n 切段，与 ArticlePage 的 paragraphs 口径一致；缩略围绕首个命中位置截取。
+// 注意：必须注册在 /api/articles/:folderId 之前，否则 'search' 会被当成 folderId 匹配。
+app.get('/api/articles/search', async (req, res) => {
+  const q = String(req.query.q || '').trim()
+  if (!q) return res.json({ status: 'ok', data: [] })
+  if (q.length > 200) return res.status(400).json({ status: 'error', message: '查找内容过长' })
+  // 转义 LIKE 通配符，让用户输入的 % / _ 按字面匹配
+  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, title, content, folder_id AS folderId FROM articles
+       WHERE deleted_at IS NULL AND (title LIKE ? ESCAPE '\\\\' OR content LIKE ? ESCAPE '\\\\')
+       ORDER BY CASE WHEN title LIKE ? ESCAPE '\\\\' THEN 0 ELSE 1 END, title ASC LIMIT 100`,
+      [like, like, like]
+    )
+    const data = rows.map((row) => {
+      const titleHit = row.title.toLowerCase().includes(q.toLowerCase())
+      const paragraphs = String(row.content || '')
+        .split('\n')
+        .map((p) => p.trim())
+        .filter(Boolean)
+      let snippet = ''
+      let snippetHitStart = -1
+      let snippetHitEnd = -1
+      const lowerQ = q.toLowerCase()
+      const hitIndex = paragraphs.findIndex((p) => p.toLowerCase().includes(lowerQ))
+      if (hitIndex >= 0) {
+        const para = paragraphs[hitIndex]
+        const pos = para.toLowerCase().indexOf(lowerQ)
+        const start = Math.max(0, pos - 40)
+        const end = Math.min(para.length, pos + q.length + 100)
+        const prefix = start > 0 ? '…' : ''
+        const suffix = end < para.length ? '…' : ''
+        snippet = prefix + para.slice(start, end) + suffix
+        snippetHitStart = prefix.length + (pos - start)
+        snippetHitEnd = snippetHitStart + q.length
+      }
+      return {
+        id: row.id,
+        title: row.title,
+        folderId: row.folderId,
+        matchInTitle: titleHit,
+        snippet,
+        snippetHitStart,
+        snippetHitEnd,
+      }
+    })
+    res.json({ status: 'ok', data })
+  } catch (err) {
+    res.status(500).json({ status: 'error', message: err.message })
+  }
+})
+
 // 获取某个文件夹下的所有文章
 app.get('/api/articles/:folderId', async (req, res) => {
   try {

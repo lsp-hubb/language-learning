@@ -101,6 +101,17 @@ function onReverseSelect(text) {
   readerSearchNonce.value++
 }
 
+// 从文件管理器搜索进入文章时由 ArticlePage 调用：写入正文查找词并触发高亮 + 滚到第一个命中。
+// 复用 NotePanel → 正文 的同一条反向联动链路，无需另建高亮机制。
+function startFind(text) {
+  activeSearchMode.value = 'reverse'
+  readerHit.index = 0
+  readerSearchText.value = text
+  readerSearchNonce.value++
+}
+provide('startFind', startFind)
+provide('clearFind', clearActiveSearch)
+
 // 清除联动高亮（选区消失时调用）：两侧都清，避免只清"最后激活的一侧"时
 // 另一侧残留旧高亮（表现为正文/笔记留下已无对应的命中标记）
 function clearActiveSearch() {

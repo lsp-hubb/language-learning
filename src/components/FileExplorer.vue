@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
+import { useArticleSearch, highlightedSnippet } from '@/composables/useArticleSearch'
 import FolderTree from './FolderTree.vue'
 import ContentArea from './ContentArea.vue'
 import FolderDialog from './FolderDialog.vue'
@@ -40,8 +41,47 @@ function onContentAreaMainContextMenu(e) {
   contextMenu.value?.showMain(e)
 }
 
-function onViewArticle(articleId) {
-  router.push({ name: 'article', params: { id: articleId } })
+function onViewArticle(articleId, query = '') {
+  router.push({
+    name: 'article',
+    params: { id: articleId },
+    query: query ? { q: query } : {},
+  })
+}
+
+// ===== 全库文章查找（标题 / 正文模糊匹配）=====
+// 状态与逻辑抽到 composable，供文章页 F 浮动查找栏复用；结果跳转一律新标签页打开。
+const {
+  searchQuery,
+  searchOpen,
+  searching,
+  searchResults,
+  searchSearched,
+  closeSearch,
+  onSearchInput,
+  onSearchFocus,
+  openSearchWith,
+  openResult,
+  onDocClick,
+} = useArticleSearch()
+
+function onDocClickSearch(e) {
+  onDocClick(e, '.article-search')
+}
+
+// 从剪贴板读取内容直接检索：读入后交给 openSearchWith 触发查找（自动清洗首尾标点）
+async function pasteAndSearch() {
+  try {
+    if (!navigator.clipboard?.readText) throw new Error('浏览器不支持读取剪贴板')
+    const text = await navigator.clipboard.readText()
+    if (!text || !text.trim()) {
+      notifyError('剪贴板为空或不是文本')
+      return
+    }
+    openSearchWith(text.trim())
+  } catch (err) {
+    notifyError('读取剪贴板失败：' + (err.message || '请检查浏览器权限'))
+  }
 }
 
 // ===== 文件夹数据导入 / 导出（P0 + P1 + P3 + P4，单文件 ZIP）=====
@@ -174,6 +214,8 @@ async function onDeleteFolder(id) {
 let escNavigating = false
 function onEscapeUp(e) {
   if (e.key !== 'Escape' || escNavigating) return
+  // 查找浮层优先：Esc 先关它，不触发返回上一级文件夹
+  if (searchOpen.value) { closeSearch(); return }
   // 有右键菜单 / 删除确认 / 弹窗时让位给它们（这些浮层各自的 Esc 处理先关闭自己）
   if (
     document.querySelector('.context-menu') ||
@@ -199,10 +241,12 @@ onMounted(async () => {
   await store.restoreFolder()
   store.loadFavorites()
   document.addEventListener('keydown', onEscapeUp)
+  document.addEventListener('mousedown', onDocClickSearch)
 })
 
 onUnmounted(() => {
   document.removeEventListener('keydown', onEscapeUp)
+  document.removeEventListener('mousedown', onDocClickSearch)
 })
 </script>
 
@@ -235,6 +279,45 @@ onUnmounted(() => {
           {{ item.name }}
           <span v-if="idx < store.breadcrumb.length - 1" class="sep">›</span>
         </span>
+      </div>
+      <div class="article-search">
+        <input
+          v-model="searchQuery"
+          class="search-input"
+          type="text"
+          placeholder="查找文章（标题 / 正文）..."
+          spellcheck="false"
+          @input="onSearchInput"
+          @focus="onSearchFocus"
+          @keydown.esc.stop="closeSearch"
+        />
+        <button class="search-paste" title="从剪贴板读取并检索" @click="pasteAndSearch">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#1f2430" stroke-width="1.6" stroke-linecap="round">
+            <rect x="6" y="5" width="12" height="15" rx="2"/>
+            <path d="M9 4h6v2H9z"/>
+            <path d="M9 11h6M9 14.5h4"/>
+          </svg>
+        </button>
+        <button v-if="searchQuery" class="search-clear" title="清空查找" @click="closeSearch(); searchQuery = ''">✕</button>
+        <div v-if="searchOpen" class="search-panel">
+          <div v-if="searching" class="search-status">查找中...</div>
+          <template v-else>
+            <div v-if="searchSearched && !searchResults.length" class="search-status">未找到匹配文章</div>
+            <div v-else-if="searchResults.length" class="search-status search-count">找到 {{ searchResults.length }} 篇</div>
+            <div
+              v-for="item in searchResults"
+              :key="item.id"
+              class="search-result"
+              @click="openResult(item)"
+            >
+              <div class="search-result-title">
+                <span class="search-result-name">{{ item.title }}</span>
+                <span v-if="item.matchInTitle" class="search-tag">标题</span>
+              </div>
+              <div v-if="item.snippet" class="search-result-snippet" v-html="highlightedSnippet(item)"></div>
+            </div>
+          </template>
+        </div>
       </div>
       <button
         class="btn btn-trash"
@@ -381,6 +464,154 @@ onUnmounted(() => {
   color: #aaa;
   font-size: 18px;
   line-height: 1;
+}
+
+/* ===== 文章查找 ===== */
+.article-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.search-input {
+  width: 220px;
+  padding: 6px 52px 6px 10px;
+  border: 1px solid #d0d0d0;
+  border-radius: 6px;
+  font-size: 13px;
+  outline: none;
+  color: #1a1a1a;
+  background: #fff;
+  box-sizing: border-box;
+  user-select: text;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.search-input:focus {
+  border-color: #4a90d9;
+  box-shadow: 0 0 0 3px rgba(74, 144, 217, 0.12);
+}
+.search-paste {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  line-height: 1;
+}
+.search-paste svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.search-paste:hover {
+  background: #f0f0f0;
+}
+.search-clear {
+  position: absolute;
+  right: 28px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #999;
+  font-size: 13px;
+  cursor: pointer;
+  line-height: 1;
+}
+.search-clear:hover {
+  background: #f0f0f0;
+  color: #555;
+}
+.search-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 420px;
+  max-height: 460px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  z-index: 500;
+  padding: 4px 0;
+}
+.search-status {
+  padding: 10px 14px;
+  font-size: 13px;
+  color: #999;
+}
+.search-count {
+  color: #666;
+  border-bottom: 1px solid #f0f0f0;
+  padding-bottom: 8px;
+}
+.search-result {
+  padding: 8px 14px;
+  cursor: pointer;
+  border-bottom: 1px solid #f5f5f5;
+  transition: background 0.12s;
+}
+.search-result:last-child {
+  border-bottom: none;
+}
+.search-result:hover {
+  background: #eef5fc;
+}
+.search-result-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #2c5282;
+  font-weight: 600;
+}
+.search-result-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+.search-tag {
+  flex: none;
+  font-size: 11px;
+  font-weight: 400;
+  color: #c0392b;
+  background: #fce4ec;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.search-result-snippet {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #666;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-hit {
+  background: #ffe58f;
+  color: #a15c00;
+  border-radius: 2px;
+  padding: 0 1px;
+  font-weight: 600;
 }
 
 /* ===== 主体区域 ===== */

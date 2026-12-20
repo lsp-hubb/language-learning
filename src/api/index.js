@@ -115,6 +115,11 @@ export function fetchArticles(folderId) {
   return request(`/articles/${folderId}`)
 }
 
+// 全库文章查找（标题 / 正文模糊匹配，返回命中段落缩略）
+export function searchArticles(q, signal) {
+  return request(`/articles/search?q=${encodeURIComponent(q)}`, signal ? { signal } : {})
+}
+
 export function fetchArticle(id) {
   return request(`/article/${id}`)
 }

@@ -7,7 +7,7 @@
 ### 核心功能
 
 1. **文件夹管理** — 支持无限层级嵌套的文件夹，CRUD 操作，右键菜单，面包屑导航
-2. **外刊文章管理** — 在文件夹中创建、编辑、查看英文文章（文章卡片显示首行预览）；文章列表按标题页码 / 前导数值排序（`Page11-Lighting the Way` → 11、`27 Business...` → 27，同页码再按完整标题文字比较，无数字按整串文字比较），文件夹列表与文章页书签列表共用 `stores/fileExplorer.js` 的 `compareArticlesByTitle`；文章卡片**右键菜单**提供「✏ 重命名」（就地编辑标题）／「📁 移动到…」（二级列表选目标）／「🗑 删除」（须在**顶部通知条**上二次确认才真正删除，防误删）
+2. **外刊文章管理** — 在文件夹中创建、编辑、查看英文文章（文章卡片显示首行预览）；**全库文章查找**（文件管理器顶部工具栏搜索框，输入即查，250ms 防抖，经 `GET /api/articles/search?q=` 在标题 / 正文模糊匹配，排除回收站，浮层显示匹配文章标题 + 首个命中段落缩略（后端返回 `snippetHitStart/End`，前端 `highlightedSnippet()` 先转义 HTML 再包 `<mark class="search-hit">`），标题命中带「标题」标签，Esc / 点击外部关闭，见 `FileExplorer.vue`）。**文章页 F 键**唤出顶部居中浮动查找栏（`ArticlePage.vue` 的 `openFindBar()`，正文有选中内容则注入为查询词），两处共用 `src/composables/useArticleSearch.js`（状态 / 防抖 / 去重 / snippet 高亮 helper / 跳转 / `normalizeQuery()` 首尾标点清洗）。查找词经 `normalizeQuery()` 用 `/^[\p{P}\s]+|[\p{P}\s]+$/gu` 去除首尾连续标点（多个符号一并去除，如 `grip,` / `,,grip!!` → `grip`），输入框保留用户原输入，实际查找、`?q=` 跳转与进入文章后的高亮均用清洗后的词（ArticlePage 的 `loadArticle()` 读 `route.query.q` 时也清洗，兼容手输 URL）。FileExplorer 输入框内右侧 📋 按钮（`pasteAndSearch()`）用 `navigator.clipboard.readText()` 直接读取剪贴板文本填入并调用 `openSearchWith()` 立即检索（同样走 `normalizeQuery()`；剪贴板为空 / 权限失败经 `notifyError` 提示），输入框右 padding 加大以容纳粘贴 + 清空两个按钮。所有查找结果点击经 `openResult()` 用 `router.resolve` + `window.open(..., '_blank', 'noopener')` **新标签页打开**（保留 `?q=` 高亮）；文章卡片正常点击仍 `router.push` 当前页跳转。点击结果带词进入文章，`ArticlePage` 在 `loadArticle()` 正文稳定后读 `route.query.q` 置 `findMode` 并调 App 提供的 `startFind()`（复用 NotePanel→正文 的 `readerSearchText/nonce/hit` 反向联动链路）：正文高亮全部匹配并滚到第一个，查找模式下 **Enter** 经 `nextFindHit()` 按 `data-hit-index` 循环跳下一个（阻止冒泡避免与 NotePanel 的 window 级回车重复跳）、**Esc** 调 `clearFind()` 只退出高亮不返回列表；无 `?q=` 进入时清掉残留高亮，快捷键保持原行为（`App.vue` 的 `startFind/clearFind`、`ArticlePage.vue` 的 `nextFindHit`）；文章列表按标题页码 / 前导数值排序（`Page11-Lighting the Way` → 11、`27 Business...` → 27，同页码再按完整标题文字比较，无数字按整串文字比较），文件夹列表与文章页书签列表共用 `stores/fileExplorer.js` 的 `compareArticlesByTitle`；文章卡片**右键菜单**提供「✏ 重命名」（就地编辑标题）／「📁 移动到…」（二级列表选目标）／「🗑 删除」（须在**顶部通知条**上二次确认才真正删除，防误删）
 3. **单页阅读视图** — 滚动阅读，两端对齐排版，滚动条在容器右侧；工具栏 A−/A+ 调字号（12–32px）
 4. **智能单词查询** — 选中英文单词后，自动查询有道词典，弹出浮动词卡展示音标、释义；音标区鼠标悬停自动播放英式/美式发音；支持 T 键全局开关（默认关闭；工具栏「查词」下拉的「自动查词」项等价切换）。**查词后自动发音统一开关**：左侧工具条喇叭按钮（`ArticleReader.vue`，`useWordTts.autoPronounce`），自动查词卡片与手动查词卡片都调用 `autoPlayAudio()`，在该入口统一拦截，故一个开关同时控制两者；默认关闭、记住退出前状态下次恢复，持久化在 `localStorage.wordAutoPronounce`，关闭只影响自动发音，手动点音标仍可播放
 5. **PDF 风格批注** — 黄色高亮(E键) + 红色下划线(W键, `#e74c3c`)：屏幕上高亮为「经典荧光笔」渐变（`linear-gradient(120deg,#fff9b0,#fff176)`，参考 `标注方式大全.html` 的 `.mark-yellow`），数据色仍记 `#FFEB3B`（供 PDF 导出 Highlight 注释）；悬停 200ms 查看注释并自动播发音，点击编辑/自动填入查词结果，同类型不可重叠，按 Delete 键删除，数据保存在 MySQL。
@@ -145,6 +145,7 @@ Language-learning/
 │   │   ├── useAnnotations.js           # 批注 CRUD + 工具栏/卡片 UI
 │   │   ├── useTimer.js                 # 阅读计时器
 │   │   ├── useRedLine.js                # 标记层状态 / 颜色
+│   │   ├── useArticleSearch.js          # 全库文章查找（状态 / 防抖 / 去重 / snippet 高亮 / 新标签页跳转），FileExplorer 与文章页 F 栏共用
 │   │   └── useArticleContextMenu.js    # 文章卡右键菜单 / 删除确认通知共享状态
 │   ├── views/
 │   │   ├── ArticlePage.vue             # 文章阅读/编辑页（编排层：composables + 快捷键 + 面板联动）
@@ -396,6 +397,7 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 | ------ | ------------------------------ | -------------------------------------------------------------------------------------------------- |
 | GET    | `/article/:id`                 | 获取单篇文章（含 `notes / type`）                                                                  |
 | GET    | `/articles/:folderId`          | 获取文件夹下所有文章（前端再按标题页码 / 前导数值排序）                                            |
+| GET    | `/articles/search?q=xxx`       | 全库查找：标题 / 正文模糊匹配（`LIKE`，排除回收站），返回 `{id,title,folderId,matchInTitle,snippet,snippetHitStart,snippetHitEnd}`（标题命中优先，最多 100 篇；snippet 为首个命中段落的前后缩略，hitStart/End 为命中词在 snippet 中的下标供前端 `<mark>` 高亮）；须注册在 `/:folderId` 路由之前 |
 | POST   | `/articles`                    | 创建文章 `{ title, folderId, content?, type? }`；根目录被拒                                        |
 | PUT    | `/articles/:id`                | 更新文章（部分更新 `{ title?, content?, folderId?, type? }`）                                      |
 | GET    | `/articles/:id/notes`          | 读取笔记生文本                                                                                     |

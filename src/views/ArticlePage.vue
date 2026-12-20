@@ -9,6 +9,8 @@ import {
   findTextInParagraphs as findInParagraphs,
 } from '@/utils/noteParse'
 import { normalizeLookupText } from '@/utils/wordQuery'
+import { scrollToReaderHit } from '@/utils/selectionText'
+import { useArticleSearch, highlightedSnippet, normalizeQuery } from '@/composables/useArticleSearch'
 import { notifyError } from '@/utils/feedback'
 import { useTimer } from '@/composables/useTimer'
 import { useRedLine } from '@/composables/useRedLine'
@@ -26,6 +28,41 @@ import BookmarksPanel from '@/components/BookmarksPanel.vue'
 const route = useRoute()
 const router = useRouter()
 const store = useFileExplorerStore()
+
+// 查找模式：从文件管理器搜索进入（URL 带 ?q=）时为 true。
+// 此刻 Enter 跳正文下一个命中、Esc 只退出高亮不返回列表；无查找时保持原快捷键行为。
+const startFind = inject('startFind')
+const clearFind = inject('clearFind')
+const readerHit = inject('readerHit')
+const findMode = ref(false)
+
+// F 浮动查找栏：与文件管理器共用查找状态/防抖/跳转逻辑，结果一律新标签页打开
+const {
+  searchQuery,
+  searchOpen,
+  searching,
+  searchResults,
+  searchSearched,
+  closeSearch,
+  onSearchInput,
+  onSearchFocus,
+  openSearchWith,
+  openResult,
+  onDocClick,
+} = useArticleSearch()
+const findInputRef = ref(null)
+
+function onFindDocClick(e) {
+  onDocClick(e, '.article-find-bar')
+}
+
+// F 键唤出浮动查找栏：正文有选中内容则直接注入作为查询词
+function openFindBar() {
+  const sel = window.getSelection?.()
+  const selected = sel && !sel.isCollapsed ? String(sel.toString() || '').trim() : ''
+  openSearchWith(selected)
+  nextTick(() => findInputRef.value?.focus())
+}
 
 // ===== 手动查词卡片选中自动填充 =====
 const manualQueryText = ref('')
@@ -580,6 +617,16 @@ async function loadArticle(id) {
   applyReaderScroll()
   // 通知画布：此刻正文 DOM 才稳定，可重算 scrollHeight 与段落锚点
   contentReadyTick.value++
+  // 从文件管理器搜索进入（?q=）：开启查找模式，高亮所有匹配并滚到第一个命中。
+  // 放在正文 DOM 稳定后触发，ArticleReader 的 nonce watch 会 nextTick 后定位。
+  const q = normalizeQuery(route.query.q)
+  findMode.value = !!q
+  if (q) {
+    startFind?.(q)
+  } else {
+    // 无查找词进入（含文章间切换）：清掉上一篇文章可能残留的查找高亮
+    clearFind?.()
+  }
 }
 
 // 立即加载文章（setup 期间执行，不依赖任何生命周期）
@@ -604,6 +651,20 @@ function onReaderScrollAway() {
 }
 
 // ===== 快捷键 =====
+// 查找模式下回车跳正文下一个命中：与 NotePanel.nextReaderHit 同一套 data-hit-index 口径。
+// 这里自行跳转并 stopPropagation，避免 NotePanel 的 window 级回车处理器重复跳两个。
+function nextFindHit() {
+  const body = document.querySelector('.reader .reader-body')
+  if (!body) return false
+  const marks = body.querySelectorAll('mark.reader-hit')
+  if (!marks.length) return false
+  const count = new Set(Array.from(marks).map((m) => Number(m.getAttribute('data-hit-index')))).size
+  if (!count) return false
+  readerHit.index = (readerHit.index + 1) % count
+  scrollToReaderHit(body, readerHit.index, '.reader .reader-content')
+  return true
+}
+
 function onAnnotShortcut(e) {
   // 分两段：① 控制类（开关查词卡片 / 画布 / 各侧栏）不依赖正文选区，且在侧栏（笔记 / AI 面板）内也要能用，
   //          故统一前置处理，不参与下方的侧栏 / 笔记选区让位；
@@ -620,6 +681,20 @@ function onAnnotShortcut(e) {
     if (protoPick.value.visible) {
       e.preventDefault()
       closePrototypePicker()
+      return
+    }
+    // F 浮动查找栏打开时：Esc 先关它，不触发退出高亮 / 返回列表
+    if (searchOpen.value) {
+      e.preventDefault()
+      closeSearch()
+      return
+    }
+    // 查找模式：Esc 只退出查找高亮，不返回上一级；ArticleReader 捕获阶段的朗读 Esc 已各自处理
+    if (findMode.value) {
+      e.preventDefault()
+      e.stopPropagation()
+      clearFind?.()
+      findMode.value = false
       return
     }
     // 笔记卡片重新录入中（.card-edit 仅在 editingIndex >= 0 时存在）：Esc 由 NotePanel
@@ -650,6 +725,22 @@ function onAnnotShortcut(e) {
   }
   const tag = document.activeElement?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA') return
+  // f 键（无修饰键）：唤出浮动查找栏；正文有选中内容则注入查找，结果新标签页打开
+  const isFindKey =
+    !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyF' || e.key === 'f' || e.key === 'F')
+  if (isFindKey) {
+    e.preventDefault()
+    openFindBar()
+    return
+  }
+  // 查找模式：回车在正文命中间循环跳转，阻止冒泡避免 NotePanel 的 window 级回车重复跳
+  if (findMode.value && e.key === 'Enter') {
+    if (nextFindHit()) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    return
+  }
   // q 键：统一删除仲裁，按 红线 → 高亮 → 下划线 每次删一个
   const isDeleteKey = !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q')
   if (isDeleteKey) {
@@ -741,6 +832,7 @@ function onAnnotShortcut(e) {
 // ===== 生命周期 =====
 onMounted(() => {
   document.addEventListener('keydown', onAnnotShortcut)
+  document.addEventListener('mousedown', onFindDocClick)
   document.addEventListener('mouseup', onMouseUpHandler)
   document.addEventListener('mousedown', onClearSelection)
   document.addEventListener('click', onGlobalClick)
@@ -789,6 +881,7 @@ function onReaderContextMenu(e) {
 
 onUnmounted(() => {
   document.removeEventListener('keydown', onAnnotShortcut)
+  document.removeEventListener('mousedown', onFindDocClick)
   document.removeEventListener('mouseup', onMouseUpHandler)
   document.removeEventListener('mousedown', onClearSelection)
   document.removeEventListener('click', onGlobalClick)
@@ -920,6 +1013,41 @@ onUnmounted(() => {
       @close="showBookmarksPanel = false"
       @select="goToArticle"
     />
+    <!-- F 浮动查找栏：全库查找文章，结果新标签页打开 -->
+    <Teleport to="body">
+      <div v-if="searchOpen" class="article-find-bar">
+        <div class="article-find-row">
+          <input
+            ref="findInputRef"
+            v-model="searchQuery"
+            class="article-find-input"
+            type="text"
+            placeholder="查找文章（标题 / 正文）..."
+            spellcheck="false"
+            @input="onSearchInput"
+            @focus="onSearchFocus"
+          />
+          <button class="article-find-close" title="关闭（Esc）" @click="closeSearch">✕</button>
+        </div>
+        <div v-if="searching" class="article-find-status">查找中...</div>
+        <template v-else>
+          <div v-if="searchSearched && !searchResults.length" class="article-find-status">未找到匹配文章</div>
+          <div v-else-if="searchResults.length" class="article-find-status">找到 {{ searchResults.length }} 篇（新标签页打开）</div>
+          <div
+            v-for="item in searchResults"
+            :key="item.id"
+            class="article-find-result"
+            @click="openResult(item)"
+          >
+            <div class="article-find-result-title">
+              <span>{{ item.title }}</span>
+              <span v-if="item.matchInTitle" class="article-find-tag">标题</span>
+            </div>
+            <div v-if="item.snippet" class="article-find-result-snippet" v-html="highlightedSnippet(item)"></div>
+          </div>
+        </template>
+      </div>
+    </Teleport>
     <!-- 原词 + 原型词选择面板：E/W 标注命中单词且查词有原型词时弹出，点选注入批注 -->
     <Teleport to="body">
       <div
@@ -1014,6 +1142,107 @@ onUnmounted(() => {
   border-radius: 8px;
   box-shadow: 0 8px 28px rgba(15, 23, 42, 0.18);
   font-size: 13px;
+}
+/* F 浮动查找栏（Teleport 到 body，需 :global） */
+:global(.article-find-bar) {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 440px;
+  max-height: 70vh;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #d8dee9;
+  border-radius: 10px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+  z-index: 11000;
+  padding: 8px;
+  box-sizing: border-box;
+}
+:global(.article-find-row) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+:global(.article-find-input) {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #d0d0d0;
+  border-radius: 6px;
+  font-size: 14px;
+  outline: none;
+  color: #1a1a1a;
+  background: #fff;
+  box-sizing: border-box;
+  user-select: text;
+}
+:global(.article-find-input:focus) {
+  border-color: #4a90d9;
+  box-shadow: 0 0 0 3px rgba(74, 144, 217, 0.12);
+}
+:global(.article-find-close) {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 14px;
+  cursor: pointer;
+}
+:global(.article-find-close:hover) {
+  background: #f0f0f0;
+  color: #555;
+}
+:global(.article-find-status) {
+  padding: 8px 6px 4px;
+  font-size: 12px;
+  color: #888;
+}
+:global(.article-find-result) {
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+:global(.article-find-result:hover) {
+  background: #eef5fc;
+}
+:global(.article-find-result-title) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #2c5282;
+  font-weight: 600;
+}
+:global(.article-find-tag) {
+  flex: none;
+  font-size: 11px;
+  font-weight: 400;
+  color: #c0392b;
+  background: #fce4ec;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+:global(.article-find-result-snippet) {
+  margin-top: 3px;
+  font-size: 12px;
+  color: #666;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.article-find-bar .search-hit) {
+  background: #ffe58f;
+  color: #a15c00;
+  border-radius: 2px;
+  padding: 0 1px;
+  font-weight: 600;
 }
 :global(.proto-pick-head) {
   display: flex;
