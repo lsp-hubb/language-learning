@@ -25,7 +25,7 @@
 | 日志          | 启动 / 重启脚本           | `<项目根>\logs\*.log`（运行时创建，已 gitignore）                           |
 | 配置          | `.env`                    | 项目根，需自行新建，已 gitignore                                            |
 | 浏览器下载    | 仅文件夹包                | `Blob` + `URL.createObjectURL` + `<a download>.click()`（PDF / 图片 / 视频 / 字幕均已改后端落盘） |
-| 本地状态      | `localStorage`            | 16 个键，见 §6.5                                                            |
+| 本地状态      | `localStorage`            | 17 个键，见 §6.5                                                            |
 | 端口          | 3306 / 3000 / 5173 / 5057                         | 启停脚本用 `netstat -ano` + `taskkill` 管理；无公网入口                               |
 
 ---
@@ -268,7 +268,7 @@
 
 `src/composables/useReadAloud.js:50,61,63`、`useWordTts.js:21,32,59`、`useAnnotations.js:68,80,506`：`URL.createObjectURL(blob)` / `revokeObjectURL`，均为**内存**缓存，不写盘（持久化靠服务端 `.tts-cache`）。`useWordTts` / `useAnnotations` 另有预加载代次守卫：快速切换单词时旧请求回包直接丢弃，不覆盖新词 URL，也不在卸载后重建缓存。
 
-### 6.5 `localStorage` 键全量（16 个）
+### 6.5 `localStorage` 键全量（17 个）
 
 | 键                         | 位置                                                                                     | 用途                                                  |
 | -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -286,8 +286,9 @@
 | `videoDemoFontSize`        | `src/views/VideoDemoPage.vue:139,161,225`                                                | 视频样片页字幕字号 42–108（默认 69，watch 持久化）                 |
 | `videoDemoBurnSubtitles`   | `src/views/VideoDemoPage.vue:140,162,228`                                                | 视频样片页是否烧录双语字幕到画面（英上中下，默认 false，watch 持久化） |
 | `videoDemoBurnVocabPanel`  | `src/views/VideoDemoPage.vue:141,163,231`                                                | 视频样片页是否烧录右侧词汇栏到画面（默认 true，watch 持久化）      |
-| `readSubtitleEnabled`      | `src/components/ArticleReader.vue:276,278,308,316`                                       | 朗读双语字幕开关（英文上中文下，默认 false，记住上次状态）         |
-| `readSubtitlePos`          | `src/components/ArticleReader.vue:277,283,297-300,340,350,361`                           | 字幕浮层位置 `{x,y,scope:'viewport'}`（相对整个网页视口，可全页拖动；旧 `{x,y}` 自动忽略，双击复位） |
+| `readSubtitleEnabled`      | `src/components/ArticleReader.vue:334,336,344,366,374`                                   | 朗读双语字幕开关（英文上中文下，默认 false，记住上次状态）         |
+| `readSubtitlePos`          | `src/components/ArticleReader.vue:335,341,352-354,407,421`                               | 字幕浮层位置 `{x,y,scope:'viewport'}`（相对整个网页视口，可全页拖动；旧 `{x,y}` 自动忽略，双击复位） |
+| `autoRedLineEnabled`       | `src/components/ArticleReader.vue:57,58,60,62`                                            | 划词自动添加红线开关（默认 false，记住上次状态）                   |
 
 > 历史遗留键：`_canvas_strokes_<articleId>`（`src/components/RedLineOverlay.vue:244`）代码中只剩 `getItem` 兜底回退，**已无 `setItem` 写入方**，等价于只读残留；`note_marks_<articleId>` 已彻底废弃（重点改入库 `articles.marks`）。
 
@@ -988,11 +989,11 @@
 | 移植动作 | 新机 `npm install` 需包含 `jszip`                                            |
 | 失败症状 | 下载无反应时检查浏览器下载权限；缺 jszip 报模块找不到                         |
 
-#### `FE-03` localStorage 键（16 个）
+#### `FE-03` localStorage 键（17 个）
 
 | 字段     | 内容                                                                                                                                                                                                              |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`/`videoDemoFontSize`/`videoDemoBurnSubtitles`/`videoDemoBurnVocabPanel`/`readSubtitleEnabled`/`readSubtitlePos`） |
+| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`/`videoDemoFontSize`/`videoDemoBurnSubtitles`/`videoDemoBurnVocabPanel`/`readSubtitleEnabled`/`readSubtitlePos`/`autoRedLineEnabled`） |
 | 作用     | 浏览器本地状态（重启恢复、面板偏好、滚动位置等）                                                                                                                    |
 | 当前值   | 存于浏览器 profile，随浏览器走不随项目走                                                                                                                            |
 | 覆盖方式 | 无（浏览器本地）                                                                                                                                                    |

@@ -9,6 +9,8 @@ import { notifyError } from '@/utils/feedback'
 // 删除方式由「拖拽框选」改为：鼠标悬停波浪线后按 1 直接整组删除。
 const props = defineProps({
   drawMode: Boolean,
+  // 划词自动加线：开启后正文划词松手即调用 applySelectionLines，无需按 r
+  autoAddLine: Boolean,
   // 兼容上层传参；样式固定 RED_WAVY_COLOR，不再读取该颜色
   color: { type: String, default: '#f08200' },
   articleId: { type: String, default: '' },
@@ -682,6 +684,23 @@ function applySelectionLines() {
   window.getSelection?.()?.removeAllRanges()
 }
 
+// 划词自动加线：开关开启后，正文内左键划词松手即自动加线，无需按 r。
+// 延后一个宏任务，让 ArticleReader 的 onReaderMouseUp（正文 → 笔记高亮联动）先读完选区；
+// 真正的范围过滤交给 collectSelectionLines（只认 .reader-content，排除侧栏 / 笔记面板）。
+let _autoLineTimer = null
+function onAutoLineMouseUp(e) {
+  if (!props.autoAddLine || !props.drawMode || _disposed || _switching) return
+  if (e && e.button !== 0) return
+  if (e?.target?.closest?.('.para-read-btn, .para-loop-btn, .para-sentence-btn')) return
+  const sel = window.getSelection?.()
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !sel.toString().trim()) return
+  clearTimeout(_autoLineTimer)
+  _autoLineTimer = setTimeout(() => {
+    _autoLineTimer = null
+    applySelectionLines()
+  }, 0)
+}
+
 // ===== 供笔记英文行镜像调用：按正文坐标加 / 删红线 =====
 // 笔记侧选区已换算成正文段落坐标；这里只取其第一视觉行（跨行选区截断），
 // 生成与正文选中加线同格式的 stroke，仍走同一份 strokes 与写入器。
@@ -811,6 +830,7 @@ function onVisibilityHidden() {
 onMounted(() => {
   document.addEventListener('keydown', onKeydown)
   document.addEventListener('mousemove', onMouseMove, { passive: true })
+  document.addEventListener('mouseup', onAutoLineMouseUp)
   window.addEventListener('pagehide', _beaconPendingStrokes)
   document.addEventListener('visibilitychange', onVisibilityHidden)
   // 注册红线删除回调：悬停命中红线时返回 true 表示本轮 q 键已消费
@@ -828,6 +848,8 @@ onUnmounted(() => {
   if (deleteArbiter) deleteArbiter.redline = null
   document.removeEventListener('keydown', onKeydown)
   document.removeEventListener('mousemove', onMouseMove)
+  document.removeEventListener('mouseup', onAutoLineMouseUp)
+  clearTimeout(_autoLineTimer)
   window.removeEventListener('pagehide', _beaconPendingStrokes)
   document.removeEventListener('visibilitychange', onVisibilityHidden)
   // 每笔已即时入库；卸载时把在途/未确认的快照交给浏览器兜底投递
@@ -838,15 +860,8 @@ onUnmounted(() => {
     _observedBody = null
   }
 })
-function doNew() {
-  // 切文章窗口内清空会把「旧文章清空」误写到新文章上
-  if (_switching || _disposed) return
-  strokes.value = []
-  _redrawAll()
-  _commitStrokes() // 清空立即入库（写入空数组）
-}
-// 暴露给 ArticleReader：清空 / 主动重绘，以及笔记侧镜像所需的红线数据与增删入口
-defineExpose({ strokes, clearCanvas: doNew, redraw: _redrawAll, addRedLineRange, deleteGroup })
+// 暴露给 ArticleReader：主动重绘，以及笔记侧镜像所需的红线数据与增删入口
+defineExpose({ strokes, redraw: _redrawAll, addRedLineRange, deleteGroup })
 </script>
 
 <template>

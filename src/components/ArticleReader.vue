@@ -53,6 +53,17 @@ const hoveredPara = ref(-1)
 // 无选区右键时弹出的独立复制工具条（与有选区的批注栏完全分开）
 const copyToolbar = ref({ visible: false, x: 0, y: 0, para: -1 })
 const overlayRef = ref(null)
+// 划词自动添加红线：开启后正文划词松手即自动加线，无需按 r；开关状态记在 localStorage
+const AUTO_RED_LINE_KEY = 'autoRedLineEnabled'
+const autoRedLine = ref(loadStoredFlag(AUTO_RED_LINE_KEY, false))
+function toggleAutoRedLine() {
+  autoRedLine.value = !autoRedLine.value
+  try {
+    localStorage.setItem(AUTO_RED_LINE_KEY, autoRedLine.value ? '1' : '0')
+  } catch {
+    /* localStorage 不可用时仅本次会话生效 */
+  }
+}
 
 // 朗读音色切换：在「音频准备情况」面板点选 Andrew / Emma / Ryan（原工具条循环按钮已移除）。
 // 正在朗读时取同段文本的新音色缓存音频，按词偏移对齐后从【下一个词】续播；
@@ -1579,10 +1590,6 @@ function onAnnotLeave() {
 function onAnnotClick(e, annotation) {
   emit('annotClick', e, annotation)
 }
-// 清空全部红线标记（保留标记层开启态），复用 RedLineOverlay 暴露的 clearCanvas
-function onNewCanvas() {
-  overlayRef.value?.clearCanvas?.()
-}
 function onWheel() {
   hideCopyToolbar()
   emit('scrollAway')
@@ -1643,10 +1650,16 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
               <path d="M22 20H2" />
             </svg>
           </button>
-          <button v-if="drawMode" class="lt-cbtn" title="清空全部红线标记" @click="onNewCanvas">
-            <svg viewBox="0 0 1024 1024" width="18" height="18" fill="currentColor">
-              <path d="M66.56 66.56v890.88h890.88V66.56H66.56z m827.24352 827.24352H130.18624V130.19648h763.6224v763.60704z" />
-              <path d="M480.23552 480.25088H311.13728c-17.5616 0-32.01024 14.208-32.01024 31.74912 0 17.65888 14.33088 31.75936 32.01024 31.75936h169.09824v169.09824c0 17.5616 14.22336 32.01024 31.75936 32.01024 17.664 0 31.75936-14.33088 31.75936-32.01024v-169.09824h169.10848c17.5616 0 32-14.21824 32-31.75936 0-17.65888-14.32064-31.74912-32-31.74912h-169.10848V311.1424c0-17.56672-14.21312-32.02048-31.75936-32.02048-17.65376 0-31.75936 14.34112-31.75936 32.02048v169.10848z" />
+          <button
+            v-if="drawMode"
+            class="lt-btn"
+            :class="{ active: autoRedLine }"
+            :title="`划词自动添加红线：当前${autoRedLine ? '开启' : '关闭'}，点击切换（开启后正文划词松手即自动加线，再次划同一处取消；状态重启后保持）`"
+            @click="toggleAutoRedLine"
+          >
+            <svg class="lt-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 17c1.5-2 3-2 4.5 0s3 2 4.5 0 3-2 4.5 0 3 2 4.5 0" />
+              <path d="M8 3v6M6 4h4M6 8h4" />
             </svg>
           </button>
           <button
@@ -1760,6 +1773,7 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
       <RedLineOverlay
         ref="overlayRef"
         :draw-mode="drawMode"
+        :auto-add-line="autoRedLine"
         :color="drawColor"
         :article-id="articleId"
         :content-ready-tick="contentReadyTick"
@@ -2273,40 +2287,6 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
   background: #e6f0ff;
   color: #409eff;
   border-color: #409eff;
-}
-/* 左侧工具条内的清空红线按钮，与 .lt-btn 同尺寸 */
-.lt-cbtn {
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 1px solid #d4c5b0;
-  border-radius: 8px;
-  background: #fff;
-  cursor: pointer;
-  font-size: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.15s;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-}
-.lt-cbtn:hover {
-  background: #f0e8d8;
-  border-color: #8b3a2a;
-}
-.lt-cbtn.active {
-  background: #e6f0ff;
-  color: #409eff;
-  border-color: #409eff;
-}
-.lt-cbtn-primary {
-  background: #fff;
-  color: inherit;
-  border-color: #d4c5b0;
-}
-.lt-cbtn-primary:hover {
-  background: #f0e8d8;
-  border-color: #8b3a2a;
 }
 /* 无选区右键的独立复制工具条（与批注栏互斥） */
 .copy-original-toolbar {
