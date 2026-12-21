@@ -215,9 +215,9 @@ async function copyEntry(e, entry) {
 
         <div v-if="hasPrototypes" class="proto-section">
           <div class="proto-heading">原型词补充</div>
+          <template v-for="(p, pi) in visiblePrototypes" :key="pi">
+          <div v-if="pi > 0" class="proto-divider"></div>
           <div
-            v-for="(p, pi) in visiblePrototypes"
-            :key="pi"
             class="proto-item entry-block"
             @contextmenu.prevent="copyEntry($event, p)"
           >
@@ -234,6 +234,7 @@ async function copyEntry(e, entry) {
             </div>
             <div v-else-if="p.translation" class="card-translation">{{ p.translation }}</div>
           </div>
+          </template>
         </div>
       </div>
     </div>
@@ -335,7 +336,7 @@ async function copyEntry(e, entry) {
 /* 原型词补充：同一卡片内用分隔线分区，逐条列出原型词 */
 .proto-section {
   margin-top: 12px;
-  border-top: 1px solid #e2e8f0;
+  border-top: 3px solid #1f2430;
   padding-top: 10px;
 }
 .proto-heading {
@@ -346,8 +347,11 @@ async function copyEntry(e, entry) {
 .proto-item {
   padding: 6px 0;
 }
-.proto-item + .proto-item {
-  border-top: 1px dashed #eef2f7;
+/* 原型词之间的分割线：独立 div 容器，粗实线、横贯整宽，不受条目圆角影响 */
+.proto-divider {
+  height: 3px;
+  background: #1f2430;
+  margin: 8px 0;
 }
 .proto-word {
   font-size: 0.95rem;
