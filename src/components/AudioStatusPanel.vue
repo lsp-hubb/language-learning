@@ -3,17 +3,15 @@ import { ref, watch, onUnmounted } from 'vue'
 import { fetchReadTtsStatus } from '@/api'
 
 // 音频准备情况查看器：只读查询当前文章各段在「三音色 × 三级缓存」中的就绪状态。
-// Andrew 默认准备，Emma / Ryan 为可选；就绪判定只看当前音色，避免可选音色未准备时反复自动重试。
-// 打开面板时检测一次；当前音色未就绪才按 1 秒间隔继续检测，就绪后停止。
-// 面板自身不合成：发现当前音色 miss 且无 pending、且父组件未在预热时 emit('auto-retry')，
-// 由父组件重跑当前音色预热；「立即准备」也是父组件触发并回调 refresh。
+// 默认不自动下载音频：打开面板只查询状态，未就绪也不触发合成；只有用户点音色行 /「立即准备」
+// 父组件才预热，预热期间按 1 秒间隔检测展示进度，就绪后停止。
 const props = defineProps({
   visible: { type: Boolean, default: false },
   texts: { type: Array, default: () => [] },
   currentVoiceId: { type: String, default: '' },
   warming: { type: Boolean, default: false },
 })
-const emit = defineEmits(['close', 'rewarm', 'select-voice', 'auto-retry'])
+const emit = defineEmits(['close', 'rewarm', 'select-voice'])
 
 // loading 仅用于首次查询（骨架 / 刷新按钮），轮询期间不翻转，避免按钮闪烁。
 const loading = ref(false)
@@ -36,9 +34,8 @@ function scheduleNext() {
   checkTimer = setTimeout(refresh, CHECK_INTERVAL_MS)
 }
 
-// 返回 true 表示当前音色已就绪，调用方应停止轮询；有 pending 时只等待，不重复触发下载。
-// 默认只准备 Andrew，Emma / Ryan 未准备属预期状态：只看当前音色，避免可选音色一直
-// 触发「未准备 → 自动重试」循环。用户切换过去后，该音色成为当前音色才参与判定。
+// 返回 true 表示无需继续轮询：已全部就绪，或当前没有在途下载（预热未启动 / 已结束）时
+// 未就绪属预期状态，不再自动触发合成。只有 warming / pending 时才继续按秒查询展示进度。
 function handleStatus(res) {
   const voices = Array.isArray(res?.voices) ? res.voices : []
   const matched = props.currentVoiceId
@@ -49,9 +46,7 @@ function handleStatus(res) {
   if (!watched.length) return true
   if (watched.every((v) => v.miss === 0 && v.pending === 0)) return true
   const hasPending = watched.some((v) => v.pending > 0)
-  const hasMiss = watched.some((v) => v.miss > 0)
-  if (hasMiss && !hasPending && !props.warming) emit('auto-retry')
-  return false
+  return hasPending || props.warming ? false : true
 }
 
 async function refresh() {
@@ -105,6 +100,11 @@ watch(() => props.visible, (v) => {
 watch(() => props.currentVoiceId, () => {
   if (props.visible) refresh()
 })
+// 用户主动开始准备音频时重新启动轮询：此前因「未就绪但无在途任务」已停止检测，
+// 预热开始后要继续按秒刷新，让用户看到进度（只查询状态，不触发任何合成）。
+watch(() => props.warming, (v) => {
+  if (v && props.visible) refresh()
+})
 onUnmounted(() => {
   disposed = true
   reqId++ // 作废在途请求，回包后不再写状态 / 不再排下一次轮询
@@ -148,7 +148,7 @@ function formatSize(bytes) {
         :key="v.id"
         class="as-voice as-voice-pick"
         :class="{ current: v.id === currentVoiceId }"
-        :title="v.id === currentVoiceId ? '当前朗读音色' : `点击切换为 ${v.name} 并按需准备音频`"
+        :title="v.id === currentVoiceId ? '当前朗读音色，点击按需准备音频' : `点击切换为 ${v.name} 并按需准备音频`"
         @click="emit('select-voice', v.id)"
       >
         <div class="as-voice-head">
@@ -195,7 +195,7 @@ function formatSize(bytes) {
       </div>
 
       <button class="as-warm" :disabled="warming" @click="emit('rewarm', currentVoiceId)">立即准备当前音色</button>
-      <div class="as-hint">Andrew 与当前音色默认准备；其余可选音色点选后才按需下载。仅查询状态不会合成音频，当前音色就绪后停止检测。</div>
+      <div class="as-hint">朗读音频默认不自动下载；点选上方音色行或「立即准备当前音色」才按需合成。仅查询状态不会生成音频，无在途准备时停止检测。</div>
     </template>
   </div>
 </template>

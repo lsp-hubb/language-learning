@@ -93,7 +93,12 @@ function rangeEndMs(payload, end) {
 }
 let voiceMsg = null
 async function selectVoice(id) {
-  if (!READ_VOICES.some((v) => v.id === id) || id === currentVoice.value) return
+  if (!READ_VOICES.some((v) => v.id === id)) return
+  if (id === currentVoice.value) {
+    // 点当前音色行：不切播放，只按需准备该音色（用户主动触发，绝不自动下载）
+    await warmupAll([id])
+    return
+  }
   const next = READ_VOICES.find((v) => v.id === id)
   setVoice(id)
   const ctx = activePlayback
@@ -273,6 +278,8 @@ async function setParaRead(read) {
 // ===== 笔记面板搜索联动：正文选中文本 → 通知笔记面板查找高亮 =====
 const noteSearchText = inject('noteSearchText', null)
 const noteSearchNonce = inject('noteSearchNonce', null)
+// 正向划词的「同一句」锚点：选区起点落在哪条笔记句就只高亮那张卡片
+const noteSearchScope = inject('noteSearchScope', null)
 const showSidePanel = inject('showSidePanel', null)
 const panelMode = inject('panelMode', null)
 const activeSearchMode = inject('activeSearchMode', null)
@@ -643,6 +650,21 @@ function selectionStartOffsetInParagraph(i) {
   }
   return pre.toString().length
 }
+// 选区起点落在哪条笔记句 → noteIdx。与逐句朗读同一映射：段落号 + 段内偏移落在 [start,end)。
+// 不在任何笔记句内返回 null，NotePanel 退回全文查找（如标题 / 未纳入笔记的段落）。
+function selectionNoteIndex() {
+  const sel = window.getSelection()
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !selectionInReader()) return null
+  const node = (n) => (n && n.nodeType === 3 ? n.parentElement : n)
+  const paraEl = node(sel.getRangeAt(0).startContainer)?.closest?.('.para-block')
+  const blocks = document.querySelectorAll('.reader .reader-body .para-block')
+  const i = paraEl ? Array.prototype.indexOf.call(blocks, paraEl) : -1
+  if (i < 0) return null
+  const offset = selectionStartOffsetInParagraph(i)
+  if (offset == null) return null
+  const hit = sentenceList.value.find((s) => s.para === i && s.start <= offset && offset < s.end)
+  return hit ? hit.noteIdx : null
+}
 
 // 循环播放时读取当前选区（必须仍在正被循环的段落里），对齐到词首 / 词尾，
 // 返回整段全文坐标 {para,start,end}；无有效选区返回 null。
@@ -720,8 +742,8 @@ function prefetchAhead(currentIndex) {
   if (items.length) readAloud.prefetch(items, currentVoice.value)
 }
 
-// 文章就绪后后台预热全文音频。edge-tts 单段有约 7s 的远程建连固定开销，无法在点朗读的
-// 瞬间消除；利用用户打开文章到点朗读之间的浏览时间提前合成，点播 / 切段即命中缓存秒开。
+// 朗读音频默认不自动下载：进入文章 / 编辑保存 / 打开状态面板都只查询状态，不再后台预热。
+// 仅用户主动点「音频准备情况」面板里的音色行（或在面板点「立即准备当前音色」）才合成下载。
 // 每批 ≤20 段（对齐后端 /api/tts/read/batch 上限）串行推进，不阻塞任何交互；
 // 缓存 key 含文本，所以预热天然只下载「未缓存 / 失败」的段：成功段直接命中缓存，不重复下载。
 // 切文章 / 重新就绪时 warmupToken 自增，中断旧文章的预热循环。
@@ -740,8 +762,8 @@ function showWarmupStartMsg() {
   notifyInfo('正在后台准备朗读音频，进度可在左侧「音频准备情况」面板查看', { duration: 3000 })
 }
 
-// 统一预热入口：记录进行中标记；新预热（切文章 / 手动）仍可自增 token 中断旧循环，
-// 但自动重试会检查该标记，不会在在途批次上从头重启。
+// 统一预热入口：只由用户主动触发（面板点音色 / 立即准备）。记录进行中标记供面板轮询展示，
+// 新预热仍可自增 token 中断旧循环。
 async function warmupAll(voiceIds = null) {
   const token = ++warmupToken
   warmupActive.value = true
@@ -758,11 +780,11 @@ async function warmupAll(voiceIds = null) {
 
 async function doWarmupAll(token, voiceIds = null) {
   cancelWarmupStartMsg() // 先清掉上一次可能还在等待的「正在准备」提示
-  // 默认准备 Andrew（点播秒开）+ 当前持久化音色（上次选的可选音色下次进文章也提前就绪）。
-  // 传入 voiceIds 时只准备指定音色；ID 无效时回退默认 Andrew，避免空 targets 弹空汇总。
+  // 只准备用户点选的音色；传入 voiceIds 时按 ID 过滤，ID 无效时回退默认 Andrew，
+  // 避免空 targets 弹空汇总。默认不预下载任何音色。
   let targets = voiceIds
     ? READ_VOICES.filter((v) => voiceIds.includes(v.id))
-    : READ_VOICES.filter((v) => v.id === READ_VOICES[0].id || v.id === currentVoice.value)
+    : READ_VOICES.filter((v) => v.id === currentVoice.value)
   if (!targets.length) targets = [READ_VOICES[0]]
   const total = props.paragraphSegments.length
   const BATCH = 20
@@ -821,13 +843,6 @@ async function doWarmupAll(token, voiceIds = null) {
   // 后台预热是进入文章即启动的，用户此时打开面板看到的是那一刻的静态快照；
   // 预热完成后若面板仍开着，自动刷新一次，让统计跟上真实缓存状态。
   if (audioStatusVisible.value) nextTick(() => audioStatusPanelRef.value?.refresh())
-}
-
-// 面板轮询发现未准备段时调用：预热进行中直接跳过，避免反复从头重启在途批次。
-async function autoRetryWarmup() {
-  if (warmupActive.value) return
-  // 只重试当前音色：默认 Andrew，或用户已切换过去的可选音色
-  await warmupAll([currentVoice.value])
 }
 
 // 朗读第 i 段的底层实现。start = 段内起始偏移；onDone = 本段读完的回调（全文模式串下一段）。
@@ -1534,6 +1549,9 @@ function onReaderMouseUp(e) {
   if (!text) return
   // 标记当前激活的是正向联动（正文选中 → 笔记高亮），选区消失时按此清除
   if (activeSearchMode) activeSearchMode.value = 'forward'
+  // 逐句精确：选区起点落在哪条笔记句就只高亮那张卡片；落在句子外时 null 走全文回退
+  const noteIndex = selectionNoteIndex()
+  if (noteSearchScope) noteSearchScope.value = Number.isInteger(noteIndex) ? { noteIndex } : null
   noteSearchText.value = text
   noteSearchNonce.value++
 }
@@ -1574,18 +1592,17 @@ watch(() => props.articleId, () => {
   stopReading()
   loadReadParagraphs() // 重新加载新文章的已读段
 })
-// 正文数据 / 批注 / 滚动恢复落地后（contentReadyTick 递增）才预热，确保段落文本已就绪
-watch(() => props.contentReadyTick, (v) => {
-  if (v > 0) warmupAll()
+// 正文数据 / 批注 / 滚动恢复落地后只刷新已打开的状态面板，不触发任何下载。
+watch(() => props.contentReadyTick, () => {
+  if (audioStatusVisible.value) nextTick(() => audioStatusPanelRef.value?.refresh())
 })
-// 编辑保存后重新预热：仅当正文段落文本变化时 ArticlePage 才置 1（只改标题不触发）。
+// 编辑保存后正文变了：停止可能过期的朗读并刷新状态面板，但默认不重新下载音频。
 // 编辑期间本组件被 v-if 卸载、保存后重新挂载，故用 immediate 在挂载时读取最新值；
-// 值 <= 0 表示无需预热（含「进入编辑又取消」时被归零的场景）。
-// 不清缓存、也不 force：key 含文本，未变段落直接命中缓存，只下载新文本 / 失败段，把带宽让给它们。
+// 值 <= 0 表示文本未变（含「进入编辑又取消」时被归零的场景）。
 watch(() => props.audioForceTick, (v) => {
   if (v <= 0) return
   stopReading()
-  nextTick(() => warmupAll())
+  if (audioStatusVisible.value) nextTick(() => audioStatusPanelRef.value?.refresh())
 }, { immediate: true })
 onUnmounted(() => {
   document.removeEventListener('mousedown', onReaderMouseDown)
@@ -1805,7 +1822,6 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
         :warming="warmupActive"
         @close="closeAudioStatus"
         @rewarm="onAudioRewarm"
-        @auto-retry="autoRetryWarmup"
         @select-voice="selectVoice"
       />
       <Teleport to="body">

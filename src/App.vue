@@ -34,8 +34,12 @@ provide('currentArticleId', currentArticleId)
 // noteSearchNonce 每次选中都递增，即使文本相同也触发 NotePanel 重新查找
 const noteSearchText = ref('')
 const noteSearchNonce = ref(0)
+// 正向划词的「同一句」锚点：{ noteIndex }，由 ArticleReader 用朗读同源的 sentenceList
+// 把选区起点映射到笔记卡片；null 表示选区不在任何笔记句内，退回全文查找
+const noteSearchScope = ref(null)
 provide('noteSearchText', noteSearchText)
 provide('noteSearchNonce', noteSearchNonce)
+provide('noteSearchScope', noteSearchScope)
 
 // 反向联动：笔记面板中选中文字 → 正文高亮匹配词并跳转
 // NotePanel 写入 readerSearchText（补全后的完整词）与 readerSearchScope（所在笔记卡片下标，
@@ -130,6 +134,7 @@ function clearActiveSearch() {
   }
   if (noteSearchText.value) {
     noteSearchText.value = ''
+    noteSearchScope.value = null
     noteSearchNonce.value++ // 触发 NotePanel 清空匹配卡片高亮
   }
   readerHit.index = -1
@@ -224,6 +229,7 @@ function onVerified() {
         :article-id="currentArticleId"
         :note-search="noteSearchText"
         :note-search-nonce="noteSearchNonce"
+        :note-search-scope="noteSearchScope"
         :visible="panelMode === 'note'"
         @reverse-select="onReverseSelect"
       />

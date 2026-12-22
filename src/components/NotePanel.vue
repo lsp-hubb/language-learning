@@ -482,6 +482,8 @@ export default {
     articleId: { type: String, default: '' },
     noteSearch: { type: String, default: '' },
     noteSearchNonce: { type: Number, default: 0 },
+    // 正向划词的同一句锚点：{ noteIndex } 时只在该卡片内查找 / 高亮；null 为全文匹配
+    noteSearchScope: { type: Object, default: null },
     // 面板是否可见（由 App 的 v-show 同步传入）：隐藏态下 scrollTop 无法写入，
     // 需在变为可见时再恢复一次滚动位置
     visible: { type: Boolean, default: false },
@@ -552,6 +554,11 @@ export default {
     // 笔记面板滚动位置的存储键（按文章区分）
     noteScrollKey() {
       return `noteScroll:${this.articleId || ''}`
+    },
+    // 正向划词限定到的卡片下标；-1 表示未限定（全文匹配）
+    scopedNoteIndex() {
+      const i = this.noteSearchScope && this.noteSearchScope.noteIndex
+      return Number.isInteger(i) && i >= 0 ? i : -1
     },
     // 当前定位到的匹配卡片实际索引（-1 表示无）
     currentCardIndex() {
@@ -1481,6 +1488,10 @@ export default {
       text = this.normalizeQuotes(text)
       if (!text) return ''
       if (!q) return this.escapeHtml(text)
+      // 逐句精确：只高亮选区所在笔记卡片（中文行 / 词汇项）里的命中
+      if (this.scopedNoteIndex >= 0 && cardIndex !== this.scopedNoteIndex) {
+        return this.escapeHtml(text)
+      }
       const lower = String(text).toLowerCase()
       const out = []
       let i = 0
@@ -1542,6 +1553,8 @@ export default {
       if (!text || !this.notes.length) return
       const indices = []
       this.notes.forEach((n, i) => {
+        // 逐句精确：选区已映射到某张笔记卡片时，只在该卡片内查找，避免同词在别处一起亮
+        if (this.scopedNoteIndex >= 0 && i !== this.scopedNoteIndex) return
         const english = (n.english || '').toLowerCase()
         const chinese = (n.chinese || '').toLowerCase()
         const vocab = (n.vocabItems || []).map((v) => v.toLowerCase()).join(' ')
@@ -2203,7 +2216,9 @@ export default {
       // 避免「选中词跨批注边界时被拆分到不同片段、整词匹配失败而漏高亮」；
       // 同样按完整词边界，避免选中 heir 时把 their 里的 heir 也高亮成蓝底。
       const matchRanges = []
-      const q = this.noteSearch ? this.normKey(this.noteSearch.trim().toLowerCase()) : ''
+      // 逐句精确：仅选区所在卡片计算命中；其它卡片的英文行不因同词被一起高亮
+      const inScope = this.scopedNoteIndex < 0 || cardIndex === this.scopedNoteIndex
+      const q = inScope && this.noteSearch ? this.normKey(this.noteSearch.trim().toLowerCase()) : ''
       if (q) {
         matchRanges.push(...findWholeWordMatches(this.normKey(text), q))
       }

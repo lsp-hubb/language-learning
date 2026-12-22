@@ -64,7 +64,7 @@
 | 无黑窗           | `windowsHide: true` → `CREATE_NO_WINDOW`；注释明确不能用 `pythonw`（stdout 为 `None`）                                                                                                                |
 | 传参 / 取参      | `:1235` 向 `stdin` 写一行 JSON；stdout 读一行 JSON；脚本侧 `server/tts_synth.py:90-95` `sys.stdin/stdout.reconfigure(encoding='utf-8')`、`:32-34` `_json_dump()` 用 `ensure_ascii=True` 纯 ASCII 输出 |
 | 超时             | `:1207-1210` `30000 + 3*20000 + 3000 = 93s`，超时 `proc.kill()`                                                                                                                                      |
-| 状态查看（只读） | `:1394` `POST /api/tts/read/status`（`:1411` `readTtsDiskHas()` / `:1420` `readTtsDiskSize()`）+ ttsCache.js `:38` `readTtsDiskHas()` / `:43` `readTtsDiskSize()`：仅查内存 / 磁盘 `.json` 存在性与字节数 / 进行中合成，**不 spawn、不合成**（供「音频准备情况查看器」显示各音色音频大小；面板开启时先查一次、未全部就绪才每秒自调度轮询并在全部就绪后停止，发现未准备段且无 pending 且父组件未在预热时触发自动重试预热）                             |
+| 状态查看（只读） | `:1394` `POST /api/tts/read/status`（`:1411` `readTtsDiskHas()` / `:1420` `readTtsDiskSize()`）+ ttsCache.js `:38` `readTtsDiskHas()` / `:43` `readTtsDiskSize()`：仅查内存 / 磁盘 `.json` 存在性与字节数 / 进行中合成，**不 spawn、不合成**（供「音频准备情况查看器」显示各音色音频大小；面板开启时先查一次，仅用户主动准备中（warming / pending）才每秒自调度轮询展示进度，未就绪且无在途任务即停止、不触发自动重试或下载）                             |
 
 ### 2.3 Vite 探测 pythonw：编辑器窗口置前
 
