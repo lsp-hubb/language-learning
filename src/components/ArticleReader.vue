@@ -280,6 +280,8 @@ const activeSearchMode = inject('activeSearchMode', null)
 // ===== 反向联动：笔记面板中选中文字 → 在正文高亮命中词并跳转 =====
 const readerSearchText = inject('readerSearchText', null)
 const readerSearchNonce = inject('readerSearchNonce', null)
+// 笔记划词的「同一句」锚点 { noteIndex }，由 App 统一提供；null 表示全文查找
+const readerSearchScope = inject('readerSearchScope', null)
 // 当前定位到的命中下标（App 用 provide 共享，NotePanel 回车翻页写入）
 const readerHit = inject('readerHit', { index: -1 })
 
@@ -304,8 +306,13 @@ const sentenceState = inject('sentenceState', {
 // 数据驱动正文高亮：按关键词把每个段落片段切成 parts（命中 part 带全局 hitIdx），
 // 由模板渲染 <mark class="reader-hit">；批注 .annotated 的 class/:style 始终由 Vue 托管，
 // 不再有 JS 改写 DOM 造成的批注丢失 / vnode 失配。
+// readerSearchRange 由朗读同源的 sentenceList 算出，只在对应笔记句内高亮（见下方定义）。
 const displayParagraphs = computed(() =>
-  buildDisplayParagraphs(props.paragraphSegments, readerSearchText ? readerSearchText.value : ''),
+  buildDisplayParagraphs(
+    props.paragraphSegments,
+    readerSearchText ? readerSearchText.value : '',
+    readerSearchRange.value,
+  ),
 )
 
 // ===== 逐段朗读（Edge TTS / Andrew，服务端合成缓存 + 音频播放 + 词级高亮）=====
@@ -506,6 +513,17 @@ const sentenceList = computed(() => {
     return a.para - b.para || a.start - b.start
   })
   return list
+})
+// 笔记划词 → 正文的「同一句」范围：与逐句朗读共用 sentenceList（笔记英文行 → 正文段内区间），
+// 按 noteIdx 找到该卡片对应句的 [start,end)。找不到 / 定位不到正文时返回 null，
+// buildDisplayParagraphs 退回全文查找（兼容改写过的笔记句与 ?q= 全文查找）。
+const readerSearchRange = computed(() => {
+  const scope = readerSearchScope && readerSearchScope.value
+  if (!scope || !Number.isInteger(scope.noteIndex)) return null
+  const s = sentenceList.value.find(
+    (x) => x.noteIdx === scope.noteIndex && x.para >= 0 && x.end > x.start,
+  )
+  return s ? { paragraphIndex: s.para, startOffset: s.start, endOffset: s.end } : null
 })
 // 当前逐句模式下的句子下标（-1 为未在逐句朗读）。复用 readingPara/readingRange 做高亮，
 // 句子区间用 loopSelRange 承载，供 speakParagraph 的子段播放路径使用。

@@ -142,7 +142,7 @@
               <!-- 英文行：按正文批注切分渲染（高亮 / 下划线），并与正文共用卡片交互 -->
               <div
                 class="english-text"
-                @mouseup="onEnglishMouseUp($event)"
+                @mouseup="onEnglishMouseUp($event, i)"
                 @contextmenu="onEnglishContextMenu($event)"
               >
                 <template v-for="seg in englishSegments(n, i)" :key="seg.key"
@@ -166,7 +166,7 @@
               <div
                 class="chinese-text"
                 v-html="highlight(n.chinese, i)"
-                @mouseup="onReverseSelect"
+                @mouseup="onReverseSelect($event, i)"
                 @contextmenu.prevent.stop="onCardFavorite(i, $event)"
               ></div>
               <div v-if="n.vocabItems.length" class="vocab-section">
@@ -488,7 +488,8 @@ export default {
     // 复习页模式：只显示「收藏」全屏面板（批注 / 重点 / 句子），不显示笔记编辑区
     reviewMode: { type: Boolean, default: false },
   },
-  // 反向联动：笔记中选中文字 → emit('reverse-select', 完整词) 让 App 更新正文高亮；
+  // 反向联动：笔记中选中文字 → emit('reverse-select', { text, noteIndex }) 让 App 更新正文高亮，
+  // noteIndex 用于把命中限定在该卡片英文行对应的同一句；
   // reviewMode 下面板关闭即通知外层（复习页返回）；「查看原文」通知外层跳回文章页
   emits: ['reverse-select', 'review-close', 'review-open-original'],
   data() {
@@ -1502,9 +1503,11 @@ export default {
       }
       return out.join('')
     },
-    // 反向联动：在笔记英文/中文区域用鼠标选中文字时，通知 App 在正文高亮命中词并跳转
+    // 反向联动：在笔记英文/中文区域用鼠标选中文字时，通知 App 在正文高亮命中词并跳转。
+    // 带上 noteIndex：ArticleReader 复用朗读的 sentenceList（笔记行 → 正文段内区间）把命中
+    // 限定在同一句内，不再全文搜索导致同一单词在别的句子里一起亮。
     // （复用单词边界自动补全逻辑；由 App 更新 readerSearch* 供 ArticleReader 消费）
-    onReverseSelect(e) {
+    onReverseSelect(e, noteIndex) {
       // 右键中文区是「收藏」，不应顺带触发反向选中（否则正文高亮 / 跳转会错位）
       if (e && e.button !== 0) return
       const text = getExpandedSelectionText()
@@ -1512,7 +1515,9 @@ export default {
       // 新一次反向选中：ArticleReader 会高亮正文并定位到第一个命中，
       // 故把当前定位置为 0（第一个），回车即从第二个开始向后翻
       this.readerHit.index = 0
-      this.$emit('reverse-select', text)
+      const payload = { text }
+      if (Number.isInteger(noteIndex)) payload.noteIndex = noteIndex
+      this.$emit('reverse-select', payload)
     },
     // 回车：在正文高亮命中间循环向后跳转（反向联动）
     nextReaderHit() {
@@ -2344,14 +2349,14 @@ export default {
       this.sentenceState.cardParaLoopNonce = (this.sentenceState.cardParaLoopNonce || 0) + 1
     },
     // 英文行左键松手：保留原有反向联动，并与正文一致地触发查词
-    onEnglishMouseUp(e) {
+    onEnglishMouseUp(e, noteIndex) {
       // 右键只由 contextmenu 处理（扩展选区 + 弹批注栏），不能走左键的反向选中链路，
       // 否则正文 <mark> 重建会切碎文本节点，让红线 / 批注按字符锚点重绘时整体偏移。
       if (e && e.button !== 0) return
       // 先把视觉选区扩展到单词边界（只划到半个词时选区高亮补全为整词），
       // 后续反向联动 / 查词读到的都是扩展后的选区
       applyExpandedSelection()
-      this.onReverseSelect()
+      this.onReverseSelect(e, noteIndex)
       const b = this.bridge()
       if (!b || !b.onTextSelection) return
       const text = getExpandedSelectionText()
@@ -2402,14 +2407,34 @@ export default {
         this.showTip('请先在英文行中选中要标注的文本', ...this.tipAt(pos))
         return
       }
+      // 与正文快捷键一致：标注前先记住选区位置，供原型词选择面板定位；注入后批注卡片
+      // 也要回到笔记里这个词旁（正文路径则由 ArticleReader 自己定位）。
+      const sel = window.getSelection && window.getSelection()
+      const rect = sel && sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null
+      const noteAnchor = rect
+        ? {
+            baseX: rect.left,
+            baseY: rect.bottom,
+            cardX: rect.left + rect.width / 2,
+            cardY: rect.bottom,
+          }
+        : null
       // 首选：把选区换算成正文坐标，直接在正文里标注（无文本匹配，与显示同源）。
       // 换算失败（如本行在正文定位不到）才回退文本匹配，保证仍能标注。
       let created = null
       const range = this.selectionRangeInEnglishRow()
       if (b.annotateRange && range) {
-        created = await b.annotateRange(range, type, color, autoFill, note)
+        created = await b.annotateRange(range, type, color, autoFill, note, noteAnchor)
       } else if (b.annotateText) {
-        created = await b.annotateText(text, type, color, autoFill, this.outerAnnotId(), note)
+        created = await b.annotateText(
+          text,
+          type,
+          color,
+          autoFill,
+          this.outerAnnotId(),
+          note,
+          noteAnchor,
+        )
       }
       if (!created) {
         const found = b.findTextInParagraphs ? b.findTextInParagraphs(text) : null
@@ -2420,6 +2445,8 @@ export default {
         )
         return
       }
+      // 原型词面板已接管（与正文 E/W 同一逻辑）：此处不弹卡片，等点选注入后再回到笔记侧显示
+      if (b.isProtoPickPending && b.isProtoPickPending()) return
       // 卡片定位到笔记里刚标注的词旁：等笔记行重渲染出该批注的 span；
       // 渲染慢一拍时补定位一次，仍找不到就退到选区位置，避免卡片跑到正文处
       this.$nextTick(() => {

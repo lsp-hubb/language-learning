@@ -269,26 +269,36 @@ function onTextareaKeydown(e) {
   display: flex;
   flex-direction: column;
 }
+/* 编辑模式沿用阅读模式的 .card-note 样式：同一套字体 / 字号 / 行高 / 内边距 /
+   透明底色，避免出现白底输入框破坏卡片观感；聚焦提示与阅读态 hover 一致 */
 .card-textarea {
   flex: 1;
   width: 100%;
-  padding: 10px 12px;
-  border: 1.5px solid #e2e8f0;
+  padding: 6px 4px;
+  border: none;
   border-radius: 8px;
   font-family: 'Georgia', 'Times New Roman', serif;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 0.9rem;
+  line-height: 1.7;
   color: #2d3748;
-  background: #fff;
+  background: transparent;
   outline: none;
-  resize: vertical;
+  resize: none;
   box-sizing: border-box;
-  min-height: 160px;
+  min-height: 0;
   max-height: 60vh;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  transition: background 0.2s, box-shadow 0.2s;
 }
 .card-textarea:focus {
-  border-color: #8b3a2a;
-  box-shadow: 0 0 0 3px rgba(139, 58, 42, 0.08);
+  background: rgba(139, 58, 42, 0.04);
+  box-shadow: inset 0 0 0 1px rgba(139, 58, 42, 0.08);
+}
+.card-textarea::placeholder {
+  color: #a0aec0;
+  font-style: italic;
 }
 
 /* 过渡动画 — 向下展开 */

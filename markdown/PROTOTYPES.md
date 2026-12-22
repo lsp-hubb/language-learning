@@ -111,10 +111,15 @@
 
 ### 4.3 标注选择面板（`ArticlePage.vue` 的 `protoPick`）
 
-- `SINGLE_WORD_RE = /^[a-z]+(?:-[a-z]+)?$/`：仅单个单词参与。
-- E/W 创建批注时挂起 `protoPickWait = { annId, word }`，等查词结果返回；`maybeOpenPrototypePicker()` 只取与本次标注词一致的结果，命中原型词则弹面板 (`[result, ...result.prototypes]`)，并取消普通自动填充。
+- `SINGLE_WORD_RE = /^[a-z]+(?:-[a-z]+)?$/`：仅单个单词参与。判词用的 `normalizedSel` 与查词侧 `lookupForAnnotation` 同样剥掉非 `[a-z\s-]` 字符（`intact.` → `intact`），否则带句点的选区会被误判为非单词、不弹面板。
+- E/W 创建批注时挂起 `protoPickWait = { annId, word, baseX, baseY }`，等查词结果返回；`maybeOpenPrototypePicker()` 只取与本次标注词一致的结果，命中原型词则弹面板 (`[result, ...result.prototypes]`)，并取消普通自动填充。
+- 面板定位与自动查词卡片共用 `src/utils/floatingCardPos.js` 的 `computeFloatingPos()`（贴边 / 下方放不下翻上方 / 贴顶）：基准点 `baseX/baseY` 在 `createAnnotation()` 清空选区前从选区矩形取好（与自动查词卡片同源的选词位置），首帧用估算高度、渲染后用真实尺寸二次校正。
 - 查词结果可能早于批注 id 返回，故 `createAnnotation()` 返回新批注 id，并在 Promise 完成后主动再判一次，解决竞态。
-- 点选条目走 `injectPrototypePick()` → `buildNoteFromLookup()` 注入批注；Esc 优先关闭面板。
+- 面板出现时立即 `closeWordCard()` + `closeAnnotationCard()` 收起自动查词卡片与批注卡片；`useAnnotations` 的 `shouldShowCard` 门控阻止 `createAnnotation()` 的延迟弹批注卡片抢在面板上。
+- 取消本次标注：面板 `pending` 为 true（等待点选）时，点面板外任意处（document `mousedown` 捕获阶段 `onProtoPickOutside`）、点面板 ✕、按 Esc 三者一致，均走 `cancelPrototypePick()` 删除 E/W 刚建的空批注（正文 + 数据库，当作这次标注没发生）；点选注入前先清 `pending`，避免注入后点面板外误删。点选条目走 `injectPrototypePick()` → `buildNoteFromLookup()` 注入批注，随后延时 100ms（等 note 更新触发正文 `.annotated` DOM 重渲染后再按 `data-annot-id` 定位，必要时兜底重试一次）恢复批注卡片显示刚注入的释义，自动查词卡片保持关闭；Esc 优先关闭面板。
+- **笔记英文行 E/W 与正文同一条链路**：`NotePanel.doAnnotate()` 在清空选区前把选区矩形作为 `noteAnchor`（`baseX/baseY` + `cardX/cardY`）经 `annotateRange` / `annotateText` 传给 `ArticlePage.annotateAt()`；单词命中时同样设 `protoPickWait`（附带 `notePos`），面板基准点取笔记选区。`protoPick.pending` 期间 `annotationBridge.isProtoPickPending()` 让笔记侧跳过「立即弹卡片」，点选注入后再按 `.note-root [data-annot-id~=id]` 把卡片定位回笔记里的词旁（找不到退到 `notePos`）；取消语义与正文完全一致（点面板外 / ✕ / Esc 删除刚建批注）。
+- `showAnnotCardForAnnotation()` 的 `lockCard()` 放在按 `data-annot-id` 找到目标 DOM 之后：找不到直接 return 却不加锁，否则会吞掉随后立即悬停，表现为「要等锁到期后再悬停才有反应」。
+- 标注自动填充统一用「本次标注词」专属查词结果：E/W 无论自动查词 T 开关都调 `lookupForAnnotation()`，`createAnnotation(autoFill=true)` 挂 `pendingNoteFill` 由 `annotationLookupResult` 回填并做归一化词校验，不读划词卡片 `wordResult`（残留旧词会串词 / 空内容）。
 
 ## 五、人名释义过滤
 

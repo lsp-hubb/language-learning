@@ -9,7 +9,7 @@ import { normalizeQuotes } from '@/utils/normalizeQuotes'
 import { applyExpandedSelection, trimAnnotationEdges } from '@/utils/selectionText'
 import { createWordAudio, disposeWordAudios, playWordAudio } from '@/utils/wordTts'
 
-export function useAnnotations(route, wordResult, closeWordCard, onTextSelection) {
+export function useAnnotations(route, wordResult, closeWordCard, onTextSelection, shouldShowCard = null) {
   const annotations = ref([])
   const annotToolbarVisible = ref(false)
   const annotToolbarPos = ref({ x: 0, y: 0 })
@@ -261,9 +261,10 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
           ? note
           : (() => {
               if (!autoFill) return ''
-              const n = buildNoteFromLookup()
-              if (!n) pendingNoteFill.value = id
-              return n
+              // 自动填充一律挂起，等「本次标注词」的专属查词结果回填；
+              // 不再读共享 wordResult——那是划词卡片状态，会残留上一个词导致串词 / 空内容。
+              pendingNoteFill.value = id
+              return ''
             })(),
       ),
       createdAt: new Date().toISOString(),
@@ -278,6 +279,8 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
     if (showCard) {
       immediateEdit.value = !autoFill
       setTimeout(() => {
+        // 原型词面板接管期间不弹批注卡片，等用户点选注入后再恢复
+        if (shouldShowCard && !shouldShowCard()) return
         showAnnotCardForAnnotation(newAnn)
       }, 100)
     }
@@ -404,7 +407,6 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
   }
 
   function showAnnotCardForAnnotation(annotation) {
-    lockCard()
     const scope = annotCardScope.value
     annotCardScope.value = null // 一次性，用完即清
     // data-annot-id 在叠加处是「空格分隔的多个 id」，不能用全等比较
@@ -413,7 +415,10 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
     // 优先在指定范围内定位（如笔记面板），范围内没有（笔记未显示该批注）再回退到全局（正文）
     let target = match(document.querySelectorAll(scope ? `${scope} .annotated` : '.annotated'))
     if (!target && scope) target = match(document.querySelectorAll('.annotated'))
+    // 找不到 DOM 直接返回，且不设卡片锁：否则锁会让随后的悬停被吞掉，
+    // 表现为「要等锁到期后再悬停才有反应」。
     if (!target) return
+    lockCard() // 确认能显示后才加锁，防止悬停 200ms 切换抢走刚弹出的卡片
     activeAnnotation.value = annotation
     const r = target.getBoundingClientRect()
     annotCardPos.value = { x: r.left, y: r.bottom }

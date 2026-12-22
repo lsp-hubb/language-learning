@@ -4,6 +4,7 @@ import { useFileExplorerStore, compareArticlesByTitle } from '@/stores/fileExplo
 import { ref, computed, inject, provide, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { fetchArticle, fetchArticles, lookupWord, updateAnnotation } from '@/api'
 import { normalizeQuotes } from '@/utils/normalizeQuotes'
+import { computeFloatingPos } from '@/utils/floatingCardPos'
 import {
   normKey as normKeyUtil,
   findTextInParagraphs as findInParagraphs,
@@ -183,7 +184,7 @@ const {
   onGlobalClick,
   lockCard,
   cleanupAnnotTimers,
-} = useAnnotations(route, wordResult, closeWordCard, onTextSelection)
+} = useAnnotations(route, wordResult, closeWordCard, onTextSelection, () => !protoPick.value.visible)
 const { drawMode, drawColor } = useRedLine()
 
 // ===== 统一删除仲裁：q 键按 红线 → 高亮 → 下划线 逐个删除 =====
@@ -238,7 +239,7 @@ function findTextInParagraphs(text) {
 // 笔记侧标注的统一落点：拿到「正文坐标」后直接复用正文的创建逻辑。
 // 笔记英文行只负责给出坐标（该行在正文的落点 + 选区在行内的偏移），
 // 标注本身一律发生在正文里 —— 笔记侧不参与匹配，只是正文的镜像。
-async function annotateAt(pos, type, color, autoFill = false, note = null) {
+async function annotateAt(pos, type, color, autoFill = false, note = null, noteAnchor = null) {
   if (!pos) return null
   const para = paragraphs.value[pos.paragraphIndex]
   if (para == null) return null
@@ -261,9 +262,27 @@ async function annotateAt(pos, type, color, autoFill = false, note = null) {
   const before = annotations.value.length
   pendingSelection.value = sel
   // showCard = false：不在这里弹卡片，交由笔记侧定位到刚标注的词旁
-  await createAnnotation(type, color, autoFill, note, false)
+  const annId = await createAnnotation(type, color, autoFill, note, false)
   const ok = annotations.value.length > before
-  return ok ? annotations.value[annotations.value.length - 1] : null
+  const created = ok ? annotations.value[annotations.value.length - 1] : null
+  if (!created || !autoFill || note != null) return created
+  // 与正文 E/W 快捷键一致：单词命中且查词有原型词时，弹原型词选择面板代替直接回填。
+  // noteAnchor 由笔记侧传入（选区来自笔记英文行），面板定位与注入后的卡片都回到笔记侧。
+  const normalized = String(sel.text).toLowerCase().replace(/[^a-z\s-]/g, '').trim()
+  if (SINGLE_WORD_RE.test(normalized)) {
+    protoPickWait = {
+      annId,
+      word: normalized,
+      baseX: noteAnchor?.baseX ?? 200,
+      baseY: noteAnchor?.baseY ?? 120,
+      notePos: noteAnchor
+        ? { x: noteAnchor.cardX, y: noteAnchor.cardY }
+        : null,
+    }
+    // 查词结果可能早于 createAnnotation 返回：此处主动再判一次
+    maybeOpenPrototypePicker()
+  }
+  return created
 }
 // 手动批注（顶栏 / 右键浮动工具栏按钮）：点击时读取剪贴板作为注释自动填入。
 // 浏览器可能拒绝剪贴板读取权限，失败则留空、仍进入编辑态，由用户手动输入。
@@ -290,11 +309,11 @@ if (annotationBridge) {
     title: computed(() => article.value?.title || ''),
     findTextInParagraphs,
     // 首选入口：笔记侧已把选区换算成正文坐标，直接在正文标注（无文本匹配）
-    annotateRange(pos, type, color, autoFill = false, note = null) {
-      return annotateAt(pos, type, color, autoFill, note)
+    annotateRange(pos, type, color, autoFill = false, note = null, noteAnchor = null) {
+      return annotateAt(pos, type, color, autoFill, note, noteAnchor)
     },
     // 回退入口：只有英文行在正文中定位不到时才按文本搜（保留 oldId 以缩小范围）
-    annotateText(text, type, color, autoFill = false, outerId = '', note = null) {
+    annotateText(text, type, color, autoFill = false, outerId = '', note = null, noteAnchor = null) {
       let pos = null
       if (outerId) {
         const outer = annotations.value.find((a) => a.id === outerId)
@@ -315,7 +334,7 @@ if (annotationBridge) {
         }
       }
       if (!pos) pos = findTextInParagraphs(text)
-      return annotateAt(pos, type, color, autoFill, note)
+      return annotateAt(pos, type, color, autoFill, note, noteAnchor)
     },
     // 供笔记侧在指定坐标弹出批注卡片（笔记面板里那个词的下方）
     showCardAt(annotation, x, y, autoFill = false) {
@@ -328,6 +347,11 @@ if (annotationBridge) {
       // 与正文工具栏标注一致：autoFill=false（右键 / 工具栏）时立即进入编辑并聚焦输入框；
       // autoFill=true（e / w 快捷键已自动填充内容）时不强制聚焦
       immediateEdit.value = !autoFill
+    },
+    // 笔记侧标注后据此判断是否要跳过「立即弹卡片」：原型词面板待选择时由面板接管，
+    // 点选注入后再按 notePos 把卡片定位回笔记里的词旁（与正文快捷键同一条链路）。
+    isProtoPickPending() {
+      return protoPick.value.pending
     },
     // 查词（与正文选中一致）与批注卡片交互
     onTextSelection: (x, y) => onTextSelection(x, y),
@@ -501,13 +525,15 @@ async function goBack() {
 // 任一返回新词都可回填 pendingNoteFill。
 function fillPendingNote(result) {
   if (!result.word || !pendingNoteFill.value) return
+  // 只回填与本次标注词一致的查词结果，避免划词卡片残留旧词串入。
+  // 归一化忽略大小写 / 撇号 / 连字符：查词 word 会剥掉这些符号（don't→dont）。
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  const ann = annotations.value.find((a) => a.id === pendingNoteFill.value)
+  if (!ann || norm(result.word) !== norm(ann.text)) return
   const note = buildNoteFromLookup(result)
   if (note) {
-    const ann = annotations.value.find((a) => a.id === pendingNoteFill.value)
-    if (ann) {
-      ann.note = note
-      updateAnnotation(pendingNoteFill.value, note)
-    }
+    ann.note = note
+    updateAnnotation(pendingNoteFill.value, note)
   }
   pendingNoteFill.value = null
 }
@@ -523,41 +549,120 @@ watch(pendingNoteFill, (id) => {
 
 // ===== 原型词选择面板（标注快捷键 E/W 命中单词且有原型词时）=====
 // 单个单词才参与：短语 / 多词结果不弹面板，保持原自动填充行为。
-const protoPick = ref({ visible: false, results: [], annId: null, x: 0, y: 0 })
+// pending：面板处于「等待用户点选释义」状态，此时取消（点面板外 / ✕ / Esc）会删除刚建的空批注
+const protoPick = ref({
+  visible: false,
+  pending: false,
+  results: [],
+  annId: null,
+  x: 0,
+  y: 0,
+  notePos: null, // 笔记侧标注时记住选区位置，注入后把批注卡片定位回笔记里的词旁
+})
+const protoPickRef = ref(null)
 const SINGLE_WORD_RE = /^[a-z]+(?:-[a-z]+)?$/
 // 查词结果返回时若正处于「等待原型词选择」状态，弹面板代替自动填充；返回 true 表示已接管。
 function maybeOpenPrototypePicker() {
   if (!protoPickWait || !protoPickWait.annId) return false
-  const { annId, word } = protoPickWait
+  const { annId, word, baseX, baseY, notePos } = protoPickWait
   // 两个查词源都可能残留旧词：只取与本次标注词一致的那个结果。
   const result = [annotationLookupResult.value, wordResult.value]
     .find((r) => r.word && r.word.toLowerCase() === word)
   if (!result) return false
   protoPickWait = null
   if (!result.prototypes?.length || !SINGLE_WORD_RE.test(result.word.toLowerCase())) return false
-  const rect = window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0).getBoundingClientRect() : null
-  const x = Math.max(8, Math.min(rect?.left ?? 200, window.innerWidth - 340))
-  const y = Math.max(8, Math.min((rect?.bottom ?? 120) + 8, window.innerHeight - 320))
-  protoPick.value = { visible: true, results: [result, ...result.prototypes], annId, x, y }
+  // 与自动查词卡片同一套定位：基准点为选词位置（标注时已保存），首帧估算、渲染后按真实尺寸精算
+  const pos = computeFloatingPos(baseX, baseY, { maxWidth: 320 })
+  protoPick.value = {
+    visible: true,
+    pending: true,
+    results: [result, ...result.prototypes],
+    annId,
+    x: pos.x,
+    y: pos.y,
+    notePos: notePos || null,
+  }
   pendingNoteFill.value = null // 面板接管注入，取消普通自动填充
+  // 面板出现时立即收起自动查词卡片与批注卡片，避免遮挡选择；注入后由 injectPrototypePick 只恢复批注卡片
+  closeWordCard()
+  closeAnnotationCard()
+  nextTick(() => {
+    if (!protoPickRef.value || !protoPick.value.visible) return
+    const r = protoPickRef.value.getBoundingClientRect()
+    const exact = computeFloatingPos(baseX, baseY, { width: r.width, height: r.height })
+    protoPick.value = { ...protoPick.value, x: exact.x, y: exact.y }
+  })
   return true
 }
-let protoPickWait = null // { annId, word }：E/W 创建批注后等待查词结果，命中单词才置位
+let protoPickWait = null // { annId, word, baseX, baseY }：E/W 创建批注后等待查词结果，命中单词才置位
 function closePrototypePicker() {
   protoPick.value = { ...protoPick.value, visible: false }
   protoPickWait = null
 }
+// 取消本次标注：面板处于待选择状态时，删除刚建的空批注，当作这次标注没发生
+function cancelPrototypePick() {
+  const wasPending = protoPick.value.pending
+  const annId = protoPick.value.annId
+  closePrototypePicker()
+  protoPick.value = { ...protoPick.value, pending: false, annId: null }
+  if (wasPending && annId) {
+    deleteAnnotation(annId).catch(() => {})
+    closeAnnotationCard()
+  }
+}
+// 面板处于待选择状态时，点击面板以外区域即取消本次标注（捕获阶段，先于面板内 @click）
+function onProtoPickOutside(e) {
+  if (!protoPick.value.visible || !protoPick.value.pending) return
+  if (e.target.closest?.('.proto-pick-panel')) return
+  cancelPrototypePick()
+}
+// 滚轮：面板有内容时允许原生滚动；滚到边界则阻断，避免穿透到下层文章
+function onProtoPickWheel(e) {
+  const scroller = protoPickRef.value
+  if (!scroller) return
+  const atTop = scroller.scrollTop <= 0
+  const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+  const canScroll = (e.deltaY < 0 && !atTop) || (e.deltaY > 0 && !atBottom)
+  if (canScroll) {
+    e.stopPropagation()
+  } else {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+}
 function injectPrototypePick(result) {
   const annId = protoPick.value.annId
+  const notePos = protoPick.value.notePos
+  // 先清待选择标志：面板一旦点选注入，后续点击面板外不再算「取消本次标注」
+  protoPick.value = { ...protoPick.value, pending: false }
+  let injected = null
   if (annId && result.word) {
     const note = buildNoteFromLookup(result)
     if (note) {
-      const ann = annotations.value.find((a) => a.id === annId)
-      if (ann) ann.note = note
+      injected = annotations.value.find((a) => a.id === annId)
+      if (injected) injected.note = note
       updateAnnotation(annId, note).catch(() => {})
     }
   }
   closePrototypePicker()
+  // 只恢复批注卡片并显示刚注入的释义；自动查词卡片保持关闭，不重新自动打开。
+  // 注入 note 会触发 annotations 深层 watch → paragraphSegments 重算 → .annotated DOM 重渲染，
+  // nextTick 太早会按 data-annot-id 找不到目标；与 createAnnotation 弹卡片一致延时到 DOM 就绪。
+  if (injected) {
+    setTimeout(() => {
+      if (notePos) {
+        // 笔记侧标注：注入后卡片回到笔记里刚标注的词旁（与 NotePanel.locateCard 同一落点）
+        const el = document.querySelector(`.note-root [data-annot-id~="${injected.id}"]`)
+        const r = el && el.getBoundingClientRect()
+        const card = annotationBridge.value && annotationBridge.value.showCardAt
+        if (card) card(injected, r && (r.left || r.top) ? r.left : notePos.x, r && (r.bottom || r.top) ? r.bottom : notePos.y, true)
+        return
+      }
+      showAnnotCardForAnnotation(injected)
+      // 重渲染较慢时再兜底一次：仍未显示（找不到 DOM）才重试
+      if (!annotCardVisible.value) setTimeout(() => showAnnotCardForAnnotation(injected), 120)
+    }, 100)
+  }
 }
 
 // ===== 书签（同文件夹文章导航）=====
@@ -680,7 +785,7 @@ function onAnnotShortcut(e) {
     // 原型词选择面板优先消费 Esc：只关面板，不触发关闭浮层 / 返回上一级
     if (protoPick.value.visible) {
       e.preventDefault()
-      closePrototypePicker()
+      cancelPrototypePick()
       return
     }
     // F 浮动查找栏打开时：Esc 先关它，不触发退出高亮 / 返回列表
@@ -811,18 +916,23 @@ function onAnnotShortcut(e) {
   pendingSelection.value = offsets
 
   // 单个单词（原型词功能只对此生效）：创建批注时挂起等待查词结果，命中原型词则弹选择面板。
-  const normalizedSel = String(offsets.text).toLowerCase().trim()
+  // 归一化与查词侧 lookupForAnnotation 一致：剥掉两端标点（intact. → intact），否则带句点的选区
+  // 会被 SINGLE_WORD_RE 判为「非单词」而不弹面板。
+  const normalizedSel = String(offsets.text).toLowerCase().replace(/[^a-z\s-]/g, '').trim()
   const isSingleWordSel = SINGLE_WORD_RE.test(normalizedSel)
-  if (!wordLookupEnabled.value) {
-    // 批注专用查词，带 signal/令牌/错误提示，不写划词卡片的 wordResult
-    lookupForAnnotation(offsets.text)
-  }
+  // 面板定位基准点：必须在 createAnnotation 清空选区前取好选区矩形（与自动查词卡片同源的选词位置）
+  const selRect = window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0).getBoundingClientRect() : null
+  const baseX = selRect?.left ?? 200
+  const baseY = selRect?.bottom ?? 120
+  // 无论自动查词开关如何，标注都发起「本次标注词」的专属查词：
+  // 挂起的批注内容只由 annotationLookupResult 回填，不依赖会残留旧词的划词卡片 wordResult
+  lookupForAnnotation(offsets.text)
 
   const annPromise = createAnnotation(isE ? 'highlight' : 'underline', isE ? '#FFEB3B' : '#e74c3c', true)
   if (isSingleWordSel) {
     Promise.resolve(annPromise).then((annId) => {
       if (!annId) { protoPickWait = null; return }
-      protoPickWait = { annId, word: normalizedSel }
+      protoPickWait = { annId, word: normalizedSel, baseX, baseY }
       // 查词结果可能早于 createAnnotation 返回：此处主动再判一次
       maybeOpenPrototypePicker()
     })
@@ -833,6 +943,7 @@ function onAnnotShortcut(e) {
 onMounted(() => {
   document.addEventListener('keydown', onAnnotShortcut)
   document.addEventListener('mousedown', onFindDocClick)
+  document.addEventListener('mousedown', onProtoPickOutside, true)
   document.addEventListener('mouseup', onMouseUpHandler)
   document.addEventListener('mousedown', onClearSelection)
   document.addEventListener('click', onGlobalClick)
@@ -882,6 +993,7 @@ function onReaderContextMenu(e) {
 onUnmounted(() => {
   document.removeEventListener('keydown', onAnnotShortcut)
   document.removeEventListener('mousedown', onFindDocClick)
+  document.removeEventListener('mousedown', onProtoPickOutside, true)
   document.removeEventListener('mouseup', onMouseUpHandler)
   document.removeEventListener('mousedown', onClearSelection)
   document.removeEventListener('click', onGlobalClick)
@@ -1052,13 +1164,14 @@ onUnmounted(() => {
     <Teleport to="body">
       <div
         v-if="protoPick.visible"
+        ref="protoPickRef"
         class="proto-pick-panel"
         :style="{ left: protoPick.x + 'px', top: protoPick.y + 'px' }"
-        @wheel.prevent.stop
+        @wheel="onProtoPickWheel"
       >
         <div class="proto-pick-head">
           <span>选择要注入批注的释义</span>
-          <button class="proto-pick-close" title="关闭" @click="closePrototypePicker">✕</button>
+          <button class="proto-pick-close" title="关闭" @click="cancelPrototypePick">✕</button>
         </div>
         <div class="proto-pick-list">
           <div

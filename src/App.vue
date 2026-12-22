@@ -38,12 +38,16 @@ provide('noteSearchText', noteSearchText)
 provide('noteSearchNonce', noteSearchNonce)
 
 // 反向联动：笔记面板中选中文字 → 正文高亮匹配词并跳转
-// NotePanel 写入 readerSearchText（补全后的完整词），并递增 readerSearchNonce
-// ArticleReader watch readerSearchNonce 后在正文 DOM 中高亮所有命中并滚动到第一个
+// NotePanel 写入 readerSearchText（补全后的完整词）与 readerSearchScope（所在笔记卡片下标，
+// 用于把命中限定在同一句），并递增 readerSearchNonce
+// ArticleReader watch readerSearchNonce 后在正文 DOM 中高亮同一句内的命中并滚动到第一个
 const readerSearchText = ref('')
 const readerSearchNonce = ref(0)
+// 笔记划词的「同一句」锚点：{ noteIndex }；null 表示全文查找（如 ?q= 进入 / 文件管理器查找）
+const readerSearchScope = ref(null)
 provide('readerSearchText', readerSearchText)
 provide('readerSearchNonce', readerSearchNonce)
+provide('readerSearchScope', readerSearchScope)
 
 // 反向联动当前定位到的正文命中下标（-1 表示无）。由 App 统一持有：
 // ArticleReader 用它渲染 .reader-hit-current，NotePanel 回车翻页写入。
@@ -93,20 +97,24 @@ const sentenceState = reactive({
 provide('sentenceState', sentenceState)
 
 // NotePanel 笔记中选中文字时回调：写入 readerSearch* 并自增，
-// 触发 ArticleReader 在正文高亮命中词并滚动到第一个
-function onReverseSelect(text) {
+// 触发 ArticleReader 在正文高亮「同一句内」的命中词并滚动到第一个。
+// payload 兼容旧的字符串形态；带 noteIndex 时按该笔记卡片对应的正文句限定范围。
+function onReverseSelect(payload) {
+  const data = typeof payload === 'string' ? { text: payload } : (payload || {})
   activeSearchMode.value = 'reverse'
   readerHit.index = 0 // 新一次反向选中：定位到第一个命中
-  readerSearchText.value = text
+  readerSearchText.value = data.text || ''
+  readerSearchScope.value = Number.isInteger(data.noteIndex) ? { noteIndex: data.noteIndex } : null
   readerSearchNonce.value++
 }
 
 // 从文件管理器搜索进入文章时由 ArticlePage 调用：写入正文查找词并触发高亮 + 滚到第一个命中。
-// 复用 NotePanel → 正文 的同一条反向联动链路，无需另建高亮机制。
+// 复用 NotePanel → 正文 的同一条反向联动链路，无需另建高亮机制；此处是全文查找，不按句限定。
 function startFind(text) {
   activeSearchMode.value = 'reverse'
   readerHit.index = 0
   readerSearchText.value = text
+  readerSearchScope.value = null
   readerSearchNonce.value++
 }
 provide('startFind', startFind)
@@ -117,6 +125,7 @@ provide('clearFind', clearActiveSearch)
 function clearActiveSearch() {
   if (readerSearchText.value) {
     readerSearchText.value = ''
+    readerSearchScope.value = null
     readerSearchNonce.value++ // 触发 ArticleReader 清除正文 reader-hit
   }
   if (noteSearchText.value) {

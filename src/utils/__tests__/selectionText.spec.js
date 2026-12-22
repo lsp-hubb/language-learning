@@ -78,6 +78,23 @@ describe('buildDisplayParagraphs（数据驱动正文高亮）', () => {
     expect(hitsOf(paragraphs).map((h) => h.hitIdx)).toEqual([0, 1, 2])
   })
 
+  it('scope 限定同一句：只高亮该句内的命中，不扫整段 / 全文', () => {
+    const paragraphs = buildDisplayParagraphs(
+      [[seg('The cat sat. The cat ran.')], [seg('a cat here')]],
+      'cat',
+      { paragraphIndex: 0, startOffset: 0, endOffset: 12 },
+    )
+    expect(hitsOf(paragraphs)).toEqual([{ text: 'cat', hitIdx: 0 }])
+    expect(textOf(paragraphs)).toBe('The cat sat. The cat ran.\na cat here')
+    // 锚点指到第 1 段且只覆盖其后半句：第 0 段不命中，第 1 段只命中句内的那个 cat
+    const otherPara = buildDisplayParagraphs([[seg('cat')], [seg('cat and cat')]], 'cat', {
+      paragraphIndex: 1,
+      startOffset: 4,
+      endOffset: 11,
+    })
+    expect(hitsOf(otherPara)).toEqual([{ text: 'cat', hitIdx: 0 }])
+  })
+
   it('多词短语在逐词 seg 中命中时共享同一 hitIdx', () => {
     const paragraphs = buildDisplayParagraphs(
       [[seg('chaos'), seg(' in'), seg(' the'), seg(' years'), seg(' life.')]],

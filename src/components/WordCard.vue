@@ -3,6 +3,7 @@ import { ref, watch, nextTick, computed } from 'vue'
 import { useWordTts, playWordAudioFor } from '@/composables/useWordTts'
 import { isLongQuery as isLongQueryText, lookupErrorMessage } from '@/utils/wordQuery'
 import { copyText, showCopyTip } from '@/utils/clipboard'
+import { computeFloatingPos } from '@/utils/floatingCardPos'
 
 const props = defineProps({
   word: { type: String, default: '' },
@@ -41,74 +42,16 @@ watch(() => props.result, () => {
 
 function adjustPosition() {
   if (!cardRef.value) return
-  const vw = window.innerWidth
-  const vh = window.innerHeight
-  const gap = 8
-  const margin = 16
-
-  // 先求理想 maxWidth（不超视口）
-  const maxW = Math.min(360, vw - margin * 2)
-
-  // 水平：尽量让卡片左边缘对齐选中位置，右溢出则改右对齐
-  let x = props.position.x
-  if (x + maxW > vw - margin) {
-    x = vw - margin - maxW        // 贴右
-  }
-  if (x < margin) x = margin      // 贴左
-
-  // 垂直：优先放在下方
-  let y = props.position.y + gap
-  let placeAbove = false
-
-  // 如果下方放不下，尝试放在上方
-  // （先做一次估算，取典型高度 200px）
-  if (y + 200 > vh - margin) {
-    placeAbove = true
-    y = props.position.y - gap
-  }
-  if (y < margin) {
-    // 上下都放不下，强制贴顶
-    placeAbove = false
-    y = margin
-  }
-
-  adjustedPos.value = { x, y, placeAbove }
-
-  // 二次校正：获取卡片真实尺寸后微调
+  // 首帧用估算高度定位
+  adjustedPos.value = computeFloatingPos(props.position.x, props.position.y)
+  // 二次校正：拿到卡片真实宽高后精算（贴边 / 翻上 / 贴顶）
   nextTick(() => {
     if (!cardRef.value) return
     const r = cardRef.value.getBoundingClientRect()
-
-    // 下方溢出 → 移到上方
-    if (!adjustedPos.value.placeAbove && r.bottom > vh - margin) {
-      adjustedPos.value = {
-        x: adjustedPos.value.x,
-        y: props.position.y - r.height - gap,
-        placeAbove: true,
-      }
-      // 移到上方后仍溢出底部 → 直接贴顶
-      if (props.position.y - r.height - gap + r.height > vh - margin) {
-        adjustedPos.value = { ...adjustedPos.value, y: margin, placeAbove: false }
-      }
-    }
-
-    // 已在上方但仍溢出底部 → 上移使底部不超出
-    if (adjustedPos.value.placeAbove && r.bottom > vh - margin) {
-      adjustedPos.value = { ...adjustedPos.value, y: vh - margin - r.height }
-    }
-
-    // 顶部溢出 → 贴顶
-    if (adjustedPos.value.y < margin) {
-      adjustedPos.value = { ...adjustedPos.value, y: margin }
-    }
-
-    // 右/左贴边二次确认
-    if (adjustedPos.value.x + r.width > vw - margin) {
-      adjustedPos.value = { ...adjustedPos.value, x: vw - margin - r.width }
-    }
-    if (adjustedPos.value.x < margin) {
-      adjustedPos.value = { ...adjustedPos.value, x: margin }
-    }
+    adjustedPos.value = computeFloatingPos(props.position.x, props.position.y, {
+      width: r.width,
+      height: r.height,
+    })
   })
 }
 

@@ -184,24 +184,38 @@ export function applyFavoriteBold(renderParagraphs, rangeMap) {
 // 命中在「段落逻辑全文」上查找（可跨 seg / 跨批注边界），再投影回各 seg；
 // 同一次命中跨 seg 的多个 part 共享 hitIdx，供 scrollToReaderHit 与 .reader-hit-current 定位。
 // 纯函数：不碰 DOM、不改变 seg 原始字段（批注元数据原样保留，Vue 照常渲染 .annotated）。
-export function buildDisplayParagraphs(paragraphSegments, keyword) {
+export function buildDisplayParagraphs(paragraphSegments, keyword, scope = null) {
   const kw = (keyword || '').trim()
   const kLower = kw.toLowerCase()
   const kLen = kw.length
   let nextHitIdx = 0
-  return (paragraphSegments || []).map((segments) => {
+  return (paragraphSegments || []).map((segments, paraIdx) => {
     const paraText = segments.map((s) => s.text || '').join('')
     const ranges = [] // [start, end, hitIdx]，段落内偏移
-    if (kLen && paraText) {
+    // 同一句约束：笔记划词只在该笔记行映射的正文句 [startOffset,endOffset) 内查找，
+    // 其它段落一律跳过；不再对整段 / 全文 indexOf，避免同一单词在别的句子里一起亮。
+    // scope=null（文件管理器 ?q= 查找 / 该笔记句在正文定位不到）保持原有全文语义。
+    if (kLen && paraText && (!scope || scope.paragraphIndex === paraIdx)) {
+      const scopeStart = scope
+        ? Math.max(0, Math.min(scope.startOffset || 0, paraText.length))
+        : 0
+      const scopeEnd = scope
+        ? Math.max(
+            scopeStart,
+            Math.min(scope.endOffset == null ? paraText.length : scope.endOffset, paraText.length),
+          )
+        : paraText.length
+      const pool = paraText.slice(scopeStart, scopeEnd)
+      const poolLower = pool.toLowerCase()
       let idx = 0
-      while (true) {
-        idx = paraText.toLowerCase().indexOf(kLower, idx)
+      while (scopeEnd > scopeStart) {
+        idx = poolLower.indexOf(kLower, idx)
         if (idx === -1) break
         // 命中区间不允许包含换行符与首尾空白：跨行选中的关键词自带 \n（正文 white-space: pre-wrap），
         // 若 <mark> 包住 \n / 行尾空格，其 box-shadow 描边会在行边界画出一条游离横线。
         // 故按 \n 拆成多段并裁掉每段首尾空白（换行与空白留在 mark 外作普通文本）。
-        const s = idx
-        const e = idx + kLen
+        const s = scopeStart + idx
+        const e = s + kLen
         let segStart = s
         for (let i = s; i <= e; i++) {
           if (i === e || paraText[i] === '\n') {
