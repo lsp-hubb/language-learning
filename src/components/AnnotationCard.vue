@@ -77,7 +77,11 @@ function adjustPosition() {
 
   nextTick(() => {
     if (!cardRef.value) return
-    const r = cardRef.value.getBoundingClientRect()
+    // 用不受 transform 影响的布局尺寸：入场动画带 scale(0.95)，
+    // getBoundingClientRect() 会读到缩放后的宽高，导致边界修正偏差、整卡文字漂移
+    const w = cardRef.value.offsetWidth
+    const h = cardRef.value.offsetHeight
+    const r = { left: adjustedPos.value.x, top: adjustedPos.value.y, width: w, height: h, bottom: adjustedPos.value.y + h }
 
     if (!adjustedPos.value.placeAbove && r.bottom > vh - margin) {
       adjustedPos.value = { x: adjustedPos.value.x, y: props.position.y - r.height - gap, placeAbove: true }
@@ -97,9 +101,9 @@ function startEdit() {
   editNote.value = props.annotation.note || ''
   // 锁定当前尺寸避免编辑模式卡片变形
   if (cardRef.value) {
-    const { width, height } = cardRef.value.getBoundingClientRect()
-    cardRef.value.style.width = width + 'px'
-    cardRef.value.style.minHeight = height + 'px'
+    // 用 offsetWidth/offsetHeight 取布局尺寸，避免入场动画 transform: scale() 污染锁定值
+    cardRef.value.style.width = cardRef.value.offsetWidth + 'px'
+    cardRef.value.style.minHeight = cardRef.value.offsetHeight + 'px'
   }
   isEditing.value = true
 }
@@ -199,7 +203,6 @@ function onTextareaKeydown(e) {
   box-sizing: border-box;
   overflow-wrap: break-word;
   word-break: break-word;
-  backdrop-filter: blur(10px);
 }
 
 .card-arrow {
@@ -301,15 +304,16 @@ function onTextareaKeydown(e) {
   font-style: italic;
 }
 
-/* 过渡动画 — 向下展开 */
-.card-down-enter-active { transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
-.card-down-leave-active { transition: all 0.15s ease-in; }
+/* 过渡动画 — 向下展开：只过渡 opacity/transform，
+   避免 left/top/width/min-height 被一起动画化造成内容文字漂移 */
+.card-down-enter-active { transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1), transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
+.card-down-leave-active { transition: opacity 0.15s ease-in, transform 0.15s ease-in; }
 .card-down-enter-from { opacity: 0; transform: translateY(10px) scale(0.95); }
 .card-down-leave-to { opacity: 0; transform: translateY(-6px) scale(0.95); }
 
 /* 过渡动画 — 向上展开 */
-.card-up-enter-active { transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
-.card-up-leave-active { transition: all 0.15s ease-in; }
+.card-up-enter-active { transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1), transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
+.card-up-leave-active { transition: opacity 0.15s ease-in, transform 0.15s ease-in; }
 .card-up-enter-from { opacity: 0; transform: translateY(-10px) scale(0.95); }
 .card-up-leave-to { opacity: 0; transform: translateY(6px) scale(0.95); }
 
