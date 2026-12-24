@@ -10,7 +10,7 @@ import {
   lookupWord, fetchSuggestions, normalizeLookupText, isLongQuery, lookupErrorMessage,
 } from './lookup.js'
 import { getExpandedSelectionText } from '@shared/selectionText.js'
-import { downloadArticleAudio, isArticleAudioReady } from './edgeTtsClient.js'
+import { downloadArticleAudio, isArticleAudioReady, getArticleAudioStatus } from './edgeTtsClient.js'
 import appIcon from './assets/app-icon.png'
 
 const view = ref('home') // 'home' | 'reader'
@@ -195,7 +195,7 @@ function hideLookupTool() {
 function anyOverlayOpen() {
   return (
     showWordCard.value || !!activeNote.value || activeMarkedNoteIndex.value >= 0 ||
-    showFolderDrawer.value || showSettings.value
+    showFolderDrawer.value || showSettings.value || showAudioPanel.value
   )
 }
 // 切换正文 / 重点标签时收起可能残留的弹层与选区，避免跨页留着查词卡
@@ -296,8 +296,16 @@ const readingRange = ref(null) // 当前朗读词的段内字符区间 { start, 
 const subtitleText = ref({ english: '', chinese: '' })
 const paraList = ref([])
 const audioReady = ref(false)       // 当前文章音频是否已全部缓存（决定朗读按钮/提示）
-let ttsDownloading = false           // 正在按文章在线合成，避免重复点
+const ttsDownloading = ref(false)    // 正在按文章并发合成，避免重复点
+const ttsCancel = ref(false)         // 停止下载标记：在途段结束后不再领新段
 const ttsProgress = ref({ done: 0, total: 0 })
+const showAudioPanel = ref(false)    // 音频准备情况可视化面板（单音色 Andrew）
+const showAudioDetail = ref(false)
+const audioStatus = ref({ total: 0, ready: 0, missing: 0, items: [] })
+const activeAudioIndices = ref([])   // 正在并发合成的段下标，用于面板橙色标记
+const audioStatusLoading = ref(false)
+let audioStatusSeq = 0
+let audioStatusTimer = 0
 let toastTimer = null
 const toastMsg = ref('')
 function showToast(msg, ms = 2600) {
@@ -307,6 +315,52 @@ function showToast(msg, ms = 2600) {
 }
 async function refreshAudioReady() {
   audioReady.value = await isArticleAudioReady(paraList.value)
+}
+async function refreshAudioStatus() {
+  const seq = ++audioStatusSeq
+  audioStatusLoading.value = true
+  try {
+    const res = await getArticleAudioStatus(paraList.value)
+    if (seq !== audioStatusSeq) return
+    audioStatus.value = res
+    audioReady.value = res.total > 0 && res.ready === res.total
+  } finally {
+    if (seq === audioStatusSeq) audioStatusLoading.value = false
+  }
+}
+function stopAudioStatusTimer() {
+  clearInterval(audioStatusTimer)
+  audioStatusTimer = 0
+}
+function startAudioStatusTimer() {
+  stopAudioStatusTimer()
+  audioStatusTimer = setInterval(refreshAudioStatus, 800)
+}
+function openAudioPanel() {
+  showAudioPanel.value = true
+  refreshAudioStatus()
+}
+function closeAudioPanel() {
+  showAudioPanel.value = false
+  showAudioDetail.value = false
+  stopAudioStatusTimer()
+}
+const readyPct = computed(() => audioStatus.value.total
+  ? (audioStatus.value.ready / audioStatus.value.total) * 100 + '%' : '0%')
+const pendingPct = computed(() => audioStatus.value.total
+  ? (activeAudioIndices.value.length / audioStatus.value.total) * 100 + '%' : '0%')
+function audioItemStatus(p) {
+  if (p.ready) return 'ready'
+  if (activeAudioIndices.value.includes(p.index)) return 'pending'
+  return 'miss'
+}
+const downloadPct = computed(() => ttsProgress.value.total
+  ? Math.round((ttsProgress.value.done / ttsProgress.value.total) * 100) : 0)
+function formatAudioSize(bytes) {
+  const n = Number(bytes) || 0
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / 1024 / 1024).toFixed(2)} MB`
 }
 let wordRafId = 0
 let lastWordIdx = -1 // 上次已高亮的词下标，与网页 useReadAloud.current.lastIdx 同源
@@ -342,6 +396,8 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopReading()
+  ttsCancel.value = true
+  stopAudioStatusTimer()
   if (redResizeObserver) redResizeObserver.disconnect()
   delete window.__onMobileBack
   document.removeEventListener('selectionchange', onReaderSelection)
@@ -451,6 +507,7 @@ function openArticle(a) {
   activeTab.value = 'body'
   activeNote.value = null
   showFolderDrawer.value = false
+  closeAudioPanel()
   localStorage.setItem(LAST_ARTICLE_KEY, a.id)
   stopReading()
   refreshAudioReady()
@@ -466,6 +523,7 @@ function backHome() {
 // 统一返回入口（手机系统返回键与左上角返回按钮共用）：
 // 浮层 → 重点切回正文 → 退出正文回文章所在文件夹 → 逐级回父文件夹 → 到根目录返回 false 交还原生退出 APP
 function goBack() {
+  if (showAudioPanel.value) { closeAudioPanel(); return true }
   if (showSettings.value) { showSettings.value = false; return true }
   if (showFolderDrawer.value) { showFolderDrawer.value = false; return true }
   if (lookupTool.value) { hideLookupTool(); return true }
@@ -903,29 +961,44 @@ function toggleReading() {
     // 未下载音频时提示按文章在线下载，不静默跳过
     isArticleAudioReady(paraList.value).then((ready) => {
       audioReady.value = ready
-      if (!ready) { showToast('本文音频未下载，点右上角「下载音频」在线获取'); return }
+      if (!ready) { showToast('本文音频未下载，点右上角音频按钮查看并下载'); return }
       playParagraph(0)
     })
   }
 }
 
-// 按文章在线合成并缓存音频（已缓存段落自动跳过），带进度提示
+// 按文章并发在线合成并缓存音频（已缓存段自动跳过），带进度与逐段状态刷新
 async function downloadCurrentAudio() {
-  if (ttsDownloading) return
+  if (ttsDownloading.value) return
   if (!paraList.value.length) return
   if (audioReady.value) { showToast('本文音频已缓存，可直接朗读'); return }
-  ttsDownloading = true
+  ttsDownloading.value = true
+  ttsCancel.value = false
+  activeAudioIndices.value = []
   ttsProgress.value = { done: 0, total: paraList.value.length }
-  showToast('开始在线下载音频 0/' + paraList.value.length)
+  showToast('开始并发下载音频 0/' + paraList.value.length)
+  startAudioStatusTimer()
   const res = await downloadArticleAudio(
     paraList.value,
     (done, total) => { ttsProgress.value = { done, total }; showToast(`下载音频 ${done}/${total}`, 1200) },
+    () => ttsCancel.value,
+    undefined,
+    (indices) => { activeAudioIndices.value = indices },
   )
-  ttsDownloading = false
-  await refreshAudioReady()
+  ttsDownloading.value = false
+  ttsCancel.value = false
+  activeAudioIndices.value = []
+  stopAudioStatusTimer()
+  await refreshAudioStatus()
   if (res.error) showToast('音频下载失败：' + res.error, 3500)
-  else if (res.cancelled) showToast('已取消音频下载')
+  else if (res.cancelled) showToast('已停止音频下载')
   else showToast('音频下载完成，可离线朗读')
+}
+
+function stopCurrentAudioDownload() {
+  if (!ttsDownloading.value) return
+  ttsCancel.value = true
+  showToast('正在停止音频下载…')
 }
 
 // 逐段跳转（控制条最外层两个按钮）
@@ -1072,11 +1145,10 @@ function requestSync() {
         </button>
         <div class="reader-actions">
           <button
-            v-if="!audioReady || ttsDownloading"
             class="icon-btn dl-audio-btn"
-            :class="{ busy: ttsDownloading }"
-            :title="ttsDownloading ? `下载音频 ${ttsProgress.done}/${ttsProgress.total}` : '在线下载本文音频'"
-            @click="downloadCurrentAudio"
+            :class="{ busy: ttsDownloading, ready: audioReady }"
+            :title="ttsDownloading ? `下载音频 ${ttsProgress.done}/${ttsProgress.total}` : (audioReady ? '音频已就绪，查看音频情况' : '查看音频情况 / 在线下载')"
+            @click="openAudioPanel"
           >
             <svg class="icon" viewBox="0 0 1024 1024" width="200" height="200"><path d="M512 64a448 448 0 1 0 0 896 448 448 0 0 0 0-896z m0 64a384 384 0 1 1 0 768 384 384 0 0 1 0-768z m0 128a32 32 0 0 1 32 32v256h128a32 32 0 0 1 0 64H480a32 32 0 0 1-32-32V288a32 32 0 0 1 32-32z m-160 384h320a32 32 0 0 1 0 64H352a32 32 0 0 1 0-64z" fill="currentColor"/></svg>
           </button>
@@ -1389,6 +1461,47 @@ function requestSync() {
             </div>
             <div v-if="!folderArticles.length" class="empty">暂无文章</div>
           </div>
+        </div>
+      </div>
+
+      <!-- 音频准备情况面板（单音色 Andrew，参考网页 AudioStatusPanel） -->
+      <div v-if="showAudioPanel" class="note-modal settings-modal audio-status-modal" @click.self="closeAudioPanel">
+        <div class="note-modal-card settings-card audio-status-card">
+          <div class="as-head">
+            <span class="as-title">音频准备情况</span>
+            <button class="as-icon-btn" title="重新检测" :disabled="audioStatusLoading" @click="refreshAudioStatus">↻</button>
+            <button class="as-icon-btn" title="关闭" @click="closeAudioPanel">✕</button>
+          </div>
+          <div class="as-meta">Andrew 单音色 · 共 {{ audioStatus.total }} 段 · 已就绪 {{ audioStatus.ready }} · 未准备 {{ audioStatus.missing }}</div>
+          <div class="as-bar" :class="{ downloading: ttsDownloading }">
+            <span class="seg ready" :style="{ width: readyPct }"></span>
+            <span class="seg pending" :style="{ width: pendingPct }"></span>
+          </div>
+          <div class="as-legend">
+            <span><i class="dot ready"></i>已就绪 {{ audioStatus.ready }}</span>
+            <span v-if="ttsDownloading"><i class="dot pending"></i>准备中 {{ activeAudioIndices.length }}</span>
+            <span><i class="dot miss"></i>未准备 {{ audioStatus.missing }}</span>
+            <span v-if="audioStatus.ready" class="as-size">音频 {{ formatAudioSize(audioStatus.items.reduce((s, it) => s + it.bytes, 0)) }}</span>
+          </div>
+          <div v-if="ttsDownloading" class="as-downloading">正在并发下载（6 路）… {{ ttsProgress.done }}/{{ ttsProgress.total }}（{{ downloadPct }}%）</div>
+
+          <button class="as-toggle" @click="showAudioDetail = !showAudioDetail">
+            {{ showAudioDetail ? '收起' : '展开' }}逐段明细
+          </button>
+          <div v-if="showAudioDetail" class="as-detail">
+            <div v-for="p in audioStatus.items" :key="p.index" class="as-row">
+              <span class="as-idx">{{ p.index + 1 }}</span>
+              <span class="as-preview" :title="p.text">{{ p.preview }}</span>
+              <span class="as-badge" :class="audioItemStatus(p)">{{ { ready: '就绪', pending: '准备中', miss: '未备' }[audioItemStatus(p)] }}</span>
+            </div>
+            <div v-if="!audioStatus.items.length" class="as-empty">本文章没有可朗读的段落</div>
+          </div>
+
+          <button v-if="!ttsDownloading" class="as-warm" :disabled="audioReady || !audioStatus.total || audioStatusLoading" @click="downloadCurrentAudio">
+            {{ audioReady ? '音频已全部就绪' : '下载音频' }}
+          </button>
+          <button v-else class="as-warm stop" @click="stopCurrentAudioDownload">停止下载</button>
+          <p class="setting-tip">仅下载 Andrew 一种音色；已缓存段落自动跳过，下载后可离线朗读。</p>
         </div>
       </div>
 

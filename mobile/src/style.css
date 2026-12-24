@@ -503,3 +503,76 @@
   font-size: 14px; color: #333; line-height: 1.45;
   white-space: normal; overflow-wrap: anywhere;
 }
+
+/* ===== 音频准备情况面板（复用设置抽屉底部弹出，单音色 Andrew，配色对齐网页 AudioStatusPanel） ===== */
+.mobile-app .dl-audio-btn.ready svg { fill: #52c41a; }
+@keyframes ll-download-stripes {
+  from { background-position: 0 0; }
+  to { background-position: 24px 0; }
+}
+.mobile-app .audio-status-card .as-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.mobile-app .audio-status-card .as-title { flex: 1; font-size: 17px; font-weight: 600; letter-spacing: 0.5px; color: #8b3a2a; }
+.mobile-app .audio-status-card .as-icon-btn {
+  width: 28px; height: 28px; border: 1px solid #d4c5b0; border-radius: 6px;
+  background: #fff; color: #6b5b46; font-size: 14px; line-height: 1; cursor: pointer;
+}
+.mobile-app .audio-status-card .as-icon-btn:disabled { opacity: 0.5; }
+.mobile-app .audio-status-card .as-meta { font-size: 12px; color: #8a7a63; margin-bottom: 10px; }
+.mobile-app .audio-status-card .as-bar {
+  height: 8px; border-radius: 4px; overflow: hidden; background: #e8e2d7;
+}
+.mobile-app .audio-status-card .as-bar.downloading {
+  background-image: linear-gradient(45deg, #f6efe2 25%, transparent 25%, transparent 50%, #f6efe2 50%, #f6efe2 75%, transparent 75%, transparent);
+  background-size: 12px 12px;
+  animation: ll-download-stripes 0.6s linear infinite;
+}
+.mobile-app .audio-status-card .as-bar .seg.ready {
+  display: block; height: 100%; background: #52c41a; transition: width 0.3s;
+}
+.mobile-app .audio-status-card .as-bar .seg.pending {
+  display: block; height: 100%; background: #faad14; transition: width 0.3s;
+}
+.mobile-app .audio-status-card .as-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  margin-top: 8px; font-size: 11px; color: #7a6a53;
+}
+.mobile-app .audio-status-card .as-legend span { display: inline-flex; align-items: center; gap: 3px; }
+.mobile-app .audio-status-card .as-size { margin-left: auto; color: #8b3a2a; font-weight: 600; }
+.mobile-app .audio-status-card .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+.mobile-app .audio-status-card .dot.ready { background: #52c41a; }
+.mobile-app .audio-status-card .dot.pending { background: #faad14; }
+.mobile-app .audio-status-card .dot.miss { background: #cfc7ba; }
+.mobile-app .audio-status-card .as-downloading {
+  margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+  background: #fffbe6; border: 1px solid #ffe58f; color: #ad6800; font-size: 12px;
+}
+.mobile-app .audio-status-card .as-toggle {
+  margin: 12px 0 8px; padding: 0; border: none; background: none;
+  color: #8b3a2a; font-size: 12px; text-decoration: underline; cursor: pointer;
+}
+.mobile-app .audio-status-card .as-detail {
+  max-height: 240px; overflow-y: auto; border: 1px solid #ebe1d2;
+  border-radius: 8px; background: #fff;
+}
+.mobile-app .audio-status-card .as-row {
+  display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+  border-bottom: 1px solid #f2ece2; font-size: 12px;
+}
+.mobile-app .audio-status-card .as-row:last-child { border-bottom: none; }
+.mobile-app .audio-status-card .as-idx { flex: 0 0 22px; color: #a08f76; text-align: right; }
+.mobile-app .audio-status-card .as-preview {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: #4a3f33;
+}
+.mobile-app .audio-status-card .as-badge { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 10px; }
+.mobile-app .audio-status-card .as-badge.ready { background: #52c41a; color: #fff; }
+.mobile-app .audio-status-card .as-badge.pending { background: #faad14; color: #fff; }
+.mobile-app .audio-status-card .as-badge.miss { background: #cfc7ba; color: #6b5b46; }
+.mobile-app .audio-status-card .as-empty { padding: 12px; text-align: center; color: #a08f76; font-size: 12px; }
+.mobile-app .audio-status-card .as-warm {
+  width: 100%; height: 44px; margin-top: 12px; border: none; border-radius: 14px;
+  background: #8b3a2a; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.mobile-app .audio-status-card .as-warm:active { opacity: 0.85; }
+.mobile-app .audio-status-card .as-warm:disabled { opacity: 0.5; cursor: default; }
+.mobile-app .audio-status-card .as-warm.stop { background: #cf1322; }
