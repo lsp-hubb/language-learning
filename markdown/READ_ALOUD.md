@@ -122,7 +122,7 @@ Edge TTS 单段合成约 **6 秒**，其中本地 `import edge_tts` 仅约 0.25 
 - 触发：**默认不自动下载**。进入文章（`contentReadyTick`）/ 编辑保存（`audioForceTick`）只刷新状态面板，不再调 `warmupAll()`；只有用户在「音频准备情况」面板点音色行（含当前音色）或「立即准备当前音色」才触发 `warmupAll([voiceId])`。
 - 方式：只准备用户点选的音色。全文按每批 20 段（对齐后端 batch 上限）走 `readAloud.prefetch(items, voice.id)`，不阻塞交互；缓存 key 含音色互不串味。
 - **消息提示（短暂告知、不打扰）**：预热开始**延迟 600ms** 才弹一条**自动关闭**的 info 消息（`duration: 3000`：「正在后台准备朗读音频，进度可在左侧「音频准备情况」面板查看」）；全命中缓存时预热转瞬完成、timer 被 `cancelWarmupStartMsg()` 清掉，**完全不闪提示**。逐段进度 / 缓存来源不再用常驻消息（`duration:0` + 响应式 VNode）展示——**详情一律到「音频准备情况」面板查看**。完成后弹一条**自动关闭**的汇总：全命中缓存（`downloaded === 0 && failed === 0`）弹「朗读音频已就绪 · Andrew（全部命中缓存 36 段）」（2.8s，可选音色则显示对应名称），有新下载弹「…（新下载 X 段，已缓存 Y 段）」（2.8s），有失败弹警告并提示「详情见面板，可点音色行重新准备」（3.2s）。汇总按 `prefetch` 返回 payload 的 `cache` 字段区分来源：`MISS`=本次下载，`HIT/DISK/DEDUP`=已有缓存命中。
-- 中断：抽出 `abortWarmup()`（`warmupToken++` + `cancelWarmupStartMsg()` + `abortReadTts()`），在切文章 / 组件卸载时都调用——旧文章预热循环在下一检查点退出、面板「正在准备」提示清掉、**在途 fetch 通过 `AbortController` 取消**，避免离开文章后仍继续下载、写缓存、弹「已就绪」汇总（卸载不再漏中断）。`abortReadTts()` 取消 `useReadAloud.js` 模块级 `activeFetches` 集合里所有在途的 `/tts/read` 与 `/tts/read/batch` 请求；请求被取消后按失败落定，不写前端缓存。因前端取消无法保证后端停算，删除文章 / 文件夹永久删除时后端额外走 `cleanupTtsCacheAfterDelete()`（立即清 + 25s 延迟补清）兜住孤儿。
+- 中断：抽出 `abortWarmup()`（`warmupToken++` + `cancelWarmupStartMsg()` + `abortReadTts()`），在切文章 / 组件卸载时都调用——旧文章预热循环在下一检查点退出、面板「正在准备」提示清掉、**在途 fetch 通过 `AbortController` 取消**，避免离开文章后仍继续下载、写缓存、弹「已就绪」汇总（卸载不再漏中断）。`abortReadTts()` 取消 `useReadAloud.js` 模块级 `activeFetches` 集合里所有在途的 `/tts/read` 与 `/tts/read/batch` 请求；请求被取消后按失败落定，不写前端缓存。因前端取消无法保证后端停算，正文变更 / 删除文章 / 文件夹永久删除时后端额外走 `cleanupTtsCacheWithRecheck()`（立即清 + 25s 延迟补清）兜住孤儿。
 - 效果：用户主动准备后音频落盘，之后点播 / 切段命中缓存秒开；用户可从提示与面板直观看到准备进度与缓存来源。默认不占用带宽，未点选前不下载。
 
 ### 2. 滑动窗口预取（`ArticleReader.prefetchAhead()`）
@@ -156,11 +156,11 @@ Edge TTS 单段合成约 **6 秒**，其中本地 `import edge_tts` 仅约 0.25 
 
 | 场景 | 触发 | 行为 |
 |------|------|------|
-| **编辑文章后** | `saveEdit()` 成功且**段落文本真的变了**才置 `audioForceTick = 1` → 阅读器重新挂载时 watch（`immediate`）→ 只 `stopReading()` + 刷新面板，**不再预热**；下次用户点音色行 /「立即准备」时按新文本补缺（**不清缓存、不 force**） | 只改标题、或仅换行 / 空白差异**不触发**。用户主动准备时未变段落直接命中已缓存音频（`HIT`，**不重复下载**），只有新文本段落（key miss）和之前失败的段落（无缓存）才真正合成下载。旧文本的无引用磁盘文件由 `PUT /api/articles/:id` 后的清理逻辑删除 |
+| **编辑文章后** | `saveEdit()` 成功且**段落文本真的变了**才置 `audioForceTick = 1` → 阅读器重新挂载时 watch（`immediate`）→ 只 `stopReading()` + `clearReadCache()` 清空前端旧文本 blob + 刷新面板，**不再预热**；下次用户点音色行 /「立即准备」时按新文本补缺（**不清服务端缓存、不 force**） | 只改标题、或仅换行 / 空白差异**不触发**。用户主动准备时未变段落直接命中已缓存音频（`HIT`，**不重复下载**），只有新文本段落（key miss）和之前失败的段落（无缓存）才真正合成下载。旧文本的无引用磁盘文件由 `PUT /api/articles/:id` 后的 `cleanupTtsCacheWithRecheck()`（立即清 + 25s 延迟补清）删除 |
 
 > 编辑期间阅读器被 `v-if` 卸载、保存后重新挂载，故该 watch 必须 `immediate`；`startEdit()` 会把 `audioForceTick` 归零，避免"进入编辑又取消"时重挂载误触发预热。
 
-**force 保留为底层能力**：前端 `prepare`/`prefetch` 的 `force` 参数 → 请求体 `force:true` → 后端 `getReadTts`/batch 跳过缓存强制合成并覆盖写回，标 `X-Cache: REBUILT`。**当前编辑流程不再使用它**（否则已成功的段也会被重下，浪费带宽）；`clearReadCache(voice?)` 仍可手动清空指定音色 / 全部前端 blob 缓存。
+**force 保留为底层能力**：前端 `prepare`/`prefetch` 的 `force` 参数 → 请求体 `force:true` → 后端 `getReadTts`/batch 跳过缓存强制合成并覆盖写回，标 `X-Cache: REBUILT`。**当前编辑流程不再使用它**（否则已成功的段也会被重下，浪费带宽）；`clearReadCache(voice?)` 在编辑正文变化后被调用以清空前端旧文本 blob 释放 objectURL（可按音色清指定音色，编辑流程无参全清）。
 
 ### 无用缓存清理
 
@@ -169,10 +169,10 @@ Edge TTS 单段合成约 **6 秒**，其中本地 `import edge_tts` 仅约 0.25 
 | 时机 | 说明 |
 |------|------|
 | 服务端启动 | `cleanupUnusedTtsCache('startup')` 兜底历史残留 |
-| `PUT /api/articles/:id` | 请求里的 `content` 与库中不一致（真的改了正文）才触发，改标题不触发 |
+| `PUT /api/articles/:id` | 请求里的 `content` 与库中不一致（真的改了正文）才触发 `cleanupTtsCacheWithRecheck()`，改标题不触发 |
 | `DELETE /api/articles/:id` / `DELETE /api/folders/:id/force` | 文章被永久删除后清理其音频 |
 
-实现：`collectLiveTtsKeys()` 用 `SELECT content FROM articles`（**含回收站文章**，恢复后仍可命中）按前端相同规则切段（`\n` 分隔、丢弃纯空白行、`normalizeQuotes`）再与三音色 × `+0%` 组合算出 sha256 集合；目录内不在集合中的 `.json` 直接删除（`.tmp` 仅删 1 分钟前的），同时清掉内存 `readTtsCache` 里的无用 key。并发调用合并为一次补跑，失败只记日志、不影响接口响应。删除类操作（文章硬删 / 文件夹永久删）走 `cleanupTtsCacheAfterDelete()`：立即清一次并在 25s 后补清一次，覆盖「前端取消在途请求但后端合成仍完成写盘、且晚于首轮清理」的竞态窗口（定时器 unref 不阻塞进程退出）。
+实现：`collectLiveTtsKeys()` 用 `SELECT content FROM articles`（**含回收站文章**，恢复后仍可命中）按前端相同规则切段（`\n` 分隔、丢弃纯空白行、`normalizeQuotes`）再与三音色 × `+0%` 组合算出 sha256 集合；目录内不在集合中的 `.json` 直接删除（`.tmp` 仅删 1 分钟前的），同时清掉内存 `readTtsCache` 里的无用 key。并发调用合并为一次补跑，失败只记日志、不影响接口响应。正文变更 / 删除类操作（文章硬删 / 文件夹永久删）走 `cleanupTtsCacheWithRecheck()`：立即清一次并在 25s 后补清一次，覆盖「前端取消在途请求或编辑保存后，后端在途合成仍完成写盘、且晚于首轮清理」的竞态窗口（连续操作合并为单个定时器，unref 不阻塞进程退出）。前端则在 `audioForceTick` watch 中调 `clearReadCache()` 清空旧文本 blob 缓存，及时释放无引用 objectURL（按文本寻址不会误播，下次从服务端缓存重新加载即可）。
 
 
 ---

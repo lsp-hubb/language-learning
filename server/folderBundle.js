@@ -153,15 +153,16 @@ async function queryOptional(conn, sql, params) {
 
 // ===== 导出：只读聚合 =====
 // 按与后端清理 / 前端预热完全相同的规则，为导出文章生成音频清单（只列磁盘上真实存在的 key）。
-// 规则：normalizeTtsText → '\n' 切段 → 丢纯空白行 → 三音色 × +0% → readTtsKey。
-function buildAudioManifestForArticles(articles) {
+// 规则：normalizeTtsText → '\n' 切段 → 丢纯空白行 → voices × +0% → readTtsKey。
+// voices 可收窄为单音色（手机同步包只带 Andrew），传空数组则生成空清单（无音频同步包）；默认三音色，保持原有导出行为不变。
+function buildAudioManifestForArticles(articles, voices = READ_TTS_VOICES) {
   const files = []
   let missing = 0
   let bytes = 0
   for (const article of articles) {
     for (const [paraIndex, line] of normalizeTtsText(article.content).split('\n').entries()) {
       if (!line.trim()) continue
-      for (const voice of READ_TTS_VOICES) {
+      for (const voice of voices) {
         const key = readTtsKey(line, voice, READ_TTS_RATE)
         if (!readTtsDiskHas(key)) { missing++; continue }
         const size = readTtsDiskSize(key)
@@ -173,7 +174,7 @@ function buildAudioManifestForArticles(articles) {
   return { files, missing, bytes }
 }
 
-export async function buildExport(pool, folderId) {
+export async function buildExport(pool, folderId, voices = READ_TTS_VOICES, articleId = null) {
   const isRoot = !folderId || folderId === 'root' || folderId === 'null'
 
   const [allFolders] = await pool.query(
@@ -189,9 +190,31 @@ export async function buildExport(pool, folderId) {
     childrenOf.get(key).push(f)
   }
 
+  // 单篇文章模式：先取该文章（排除回收站），再收窄文件夹到其所属文件夹及祖先链，
+  // 保证手机首次单篇同步时文件夹层级完整、不产生孤儿文章。
+  let singleArticle = null
+  if (articleId) {
+    const [rows] = await pool.query(
+      `SELECT id, title, content, folder_id AS folderId, notes, marks, type, note_favorites, read_paragraphs, created_at AS createdAt
+       FROM articles WHERE id = ? AND deleted_at IS NULL`,
+      [articleId]
+    )
+    if (!rows.length) throw fail('文章不存在或已在回收站中', 404)
+    singleArticle = rows[0]
+  }
+
   let selected
   let sourceName = '全部文件夹'
-  if (isRoot) {
+  if (singleArticle) {
+    const keep = new Set()
+    let cur = allFolders.find((f) => f.id === singleArticle.folderId)
+    while (cur && !keep.has(cur.id)) {
+      keep.add(cur.id)
+      cur = cur.parentId ? allFolders.find((f) => f.id === cur.parentId) : null
+    }
+    selected = allFolders.filter((f) => keep.has(f.id))
+    sourceName = singleArticle.title
+  } else if (isRoot) {
     selected = allFolders
   } else {
     const target = allFolders.find((f) => f.id === folderId)
@@ -221,7 +244,27 @@ export async function buildExport(pool, folderId) {
   let skippedOrphans = 0
   let noteFavCount = 0
   let readParaCount = 0
-  if (selectedIds.size) {
+  const mapArticle = (r) => {
+    const noteFavorites = parseNoteFavorites(r.note_favorites)
+    noteFavCount += noteFavorites.length
+    const readParagraphs = parseReadParagraphs(r.read_paragraphs)
+    readParaCount += readParagraphs.length
+    return {
+      id: r.id,
+      folderId: r.folderId,
+      title: r.title,
+      content: r.content == null ? '' : r.content, // 逐字保留，不做任何清洗
+      notes: r.notes == null ? '' : r.notes,
+      marks: parseMarks(r.marks),
+      type: r.type == null ? '' : r.type,
+      noteFavorites,
+      readParagraphs,
+      createdAt: r.createdAt ? toDate(r.createdAt).toISOString() : null,
+    }
+  }
+  if (singleArticle) {
+    articles = [mapArticle(singleArticle)]
+  } else if (selectedIds.size) {
     const ids = [...selectedIds]
     const placeholders = ids.map(() => '?').join(',')
     const [rows] = await pool.query(
@@ -229,24 +272,7 @@ export async function buildExport(pool, folderId) {
        FROM articles WHERE deleted_at IS NULL AND folder_id IN (${placeholders})`,
       ids
     )
-    articles = rows.map((r) => {
-      const noteFavorites = parseNoteFavorites(r.note_favorites)
-      noteFavCount += noteFavorites.length
-      const readParagraphs = parseReadParagraphs(r.read_paragraphs)
-      readParaCount += readParagraphs.length
-      return {
-        id: r.id,
-        folderId: r.folderId,
-        title: r.title,
-        content: r.content == null ? '' : r.content, // 逐字保留，不做任何清洗
-        notes: r.notes == null ? '' : r.notes,
-        marks: parseMarks(r.marks),
-        type: r.type == null ? '' : r.type,
-        noteFavorites,
-        readParagraphs,
-        createdAt: r.createdAt ? toDate(r.createdAt).toISOString() : null,
-      }
-    })
+    articles = rows.map(mapArticle)
     if (isRoot) {
       const [cnt] = await pool.query(
         `SELECT COUNT(*) AS n FROM articles WHERE deleted_at IS NULL AND folder_id NOT IN (${placeholders})`,
@@ -335,15 +361,17 @@ export async function buildExport(pool, folderId) {
     }
   }
 
-  const audio = buildAudioManifestForArticles(articles)
+  const audio = buildAudioManifestForArticles(articles, voices)
 
   return {
     format: BUNDLE_FORMAT,
     version: BUNDLE_VERSION,
     exportedAt: new Date().toISOString(),
     source: {
-      folderId: isRoot ? 'root' : folderId,
+      folderId: singleArticle ? 'root' : (isRoot ? 'root' : folderId),
       folderName: sourceName,
+      // 单篇文章包标记：手机 H5 据此走 mergeArticleSnapshot 而非整包覆盖/单文件夹合并
+      articleId: singleArticle ? singleArticle.id : null,
       app: 'language-learning',
     },
     counts: {
@@ -359,7 +387,7 @@ export async function buildExport(pool, folderId) {
     },
     audioManifest: {
       rate: READ_TTS_RATE,
-      voices: [...READ_TTS_VOICES],
+      voices: [...voices],
       files: audio.files,
       missing: audio.missing,
     },

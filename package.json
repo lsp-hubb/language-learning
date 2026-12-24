@@ -7,6 +7,7 @@
     "dev": "vite",
     "dev:server": "node server/index.js",
     "build": "vite build",
+    "build:mobile": "vite build --config mobile/vite.config.js",
     "preview": "vite preview",
     "test:unit": "vitest",
     "format": "prettier --write src/"
@@ -20,6 +21,7 @@
     "mediabunny": "^1.66.5",
     "mysql2": "^3.22.4",
     "pinia": "^3.0.4",
+    "qrcode": "^1.5.4",
     "vue": "^3.5.32",
     "vue-router": "^5.0.4"
   },

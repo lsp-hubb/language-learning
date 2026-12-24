@@ -184,7 +184,8 @@ function prefetch(items, voice = currentVoice.value, force = false) {
   return Promise.all(entries.map((e) => e.promise))
 }
 
-// 清空朗读缓存（可选只清某音色），释放 objectURL。编辑文章后调用，配合 force 预热重新下载。
+// 清空朗读缓存（可选只清某音色），释放 objectURL。编辑文章正文变化后调用，及时释放旧文本 blob。
+// 缓存按文本寻址，清空不会误播旧音频；下次朗读 / 主动准备会重新从服务端缓存加载（不重新合成）。
 // 注意：不清除进行中的 pending（让在飞请求自然落定），仅清已缓存载荷。
 export function clearReadCache(voice) {
   for (const [key, payload] of cache) {

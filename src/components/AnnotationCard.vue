@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 
 const props = defineProps({
   annotation: { type: Object, default: () => ({}) },
@@ -18,12 +18,19 @@ const adjustedPos = ref({ x: 0, y: 0, placeAbove: false })
 const isEditing = ref(false)
 const editNote = ref('')
 
+// 查看 / 编辑共用一个 textarea：空态提示随状态切换
+const placeholderText = computed(() => {
+  if (isEditing.value) return '输入注释内容...'
+  return props.readonly ? '暂无注释' : '暂无注释，点击编辑'
+})
+
 // 卡片显示/隐藏
 watch(() => props.visible, async (val) => {
   if (val) {
     isEditing.value = false
     editNote.value = props.annotation.note || ''
     await nextTick()
+    autoSizeTextarea()
     adjustPosition()
     // 工具栏创建批注时，直接进入编辑模式（只读卡片不进入）
     if (props.startEditing && !props.readonly) {
@@ -40,6 +47,14 @@ watch(() => props.visible, async (val) => {
   }
 })
 
+// 外部回填 note（如查词结果注入）时同步查看态显示；编辑态不覆盖用户输入
+watch(() => props.annotation?.note, (val) => {
+  if (!isEditing.value) {
+    editNote.value = val || ''
+    nextTick(autoSizeTextarea)
+  }
+})
+
 watch(() => props.position, () => {
   if (props.visible) nextTick(() => adjustPosition())
 }, { deep: true })
@@ -52,6 +67,18 @@ watch(isEditing, async (val) => {
     textareaRef.value?.focus()
   }
 })
+
+// 内容变化即自适应高度，且自身不出现滚动条：
+// 否则 Windows 垂直滚动条会占掉约 15px 宽度，把行尾字符挤到下一行
+watch(editNote, () => nextTick(autoSizeTextarea))
+
+function autoSizeTextarea() {
+  const el = textareaRef.value
+  if (!el) return
+  // 先压到 0 再读 scrollHeight，让高度严格贴合内容、不产生空白行
+  el.style.height = '0px'
+  el.style.height = el.scrollHeight + 'px'
+}
 
 function adjustPosition() {
   if (!cardRef.value) return
@@ -77,8 +104,7 @@ function adjustPosition() {
 
   nextTick(() => {
     if (!cardRef.value) return
-    // 用不受 transform 影响的布局尺寸：入场动画带 scale(0.95)，
-    // getBoundingClientRect() 会读到缩放后的宽高，导致边界修正偏差、整卡文字漂移
+    // 用布局尺寸 offsetWidth/offsetHeight 做边界修正，避免受临时 transform 影响
     const w = cardRef.value.offsetWidth
     const h = cardRef.value.offsetHeight
     const r = { left: adjustedPos.value.x, top: adjustedPos.value.y, width: w, height: h, bottom: adjustedPos.value.y + h }
@@ -97,29 +123,21 @@ function adjustPosition() {
 }
 
 function startEdit() {
-  if (props.readonly) return
+  if (props.readonly || isEditing.value) return
   editNote.value = props.annotation.note || ''
-  // 锁定当前尺寸避免编辑模式卡片变形
-  if (cardRef.value) {
-    // 用 offsetWidth/offsetHeight 取布局尺寸，避免入场动画 transform: scale() 污染锁定值
-    cardRef.value.style.width = cardRef.value.offsetWidth + 'px'
-    cardRef.value.style.minHeight = cardRef.value.offsetHeight + 'px'
-  }
   isEditing.value = true
 }
 
 function saveNote() {
+  // 仅在编辑态失焦时保存；查看态 readonly 的失焦不触发保存
+  if (!isEditing.value) return
   emit('save', props.annotation.id, editNote.value)
-  // 解锁尺寸
-  if (cardRef.value) {
-    cardRef.value.style.width = ''
-    cardRef.value.style.minHeight = ''
-  }
   isEditing.value = false
 }
 
 // 编辑框键盘：Enter 保存，Shift+Enter 换行
 function onTextareaKeydown(e) {
+  if (!isEditing.value) return
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault()
     saveNote()
@@ -146,38 +164,19 @@ function onTextareaKeydown(e) {
     >
       <div class="card-arrow"></div>
 
-      <!-- 查看模式：显示注释内容；非只读时点击可进入编辑 -->
-      <template v-if="!isEditing">
-        <div
-          v-if="annotation.note"
-          class="card-note"
-          :class="{ 'is-readonly': readonly }"
-          @click="!readonly && startEdit()"
-        >
-          {{ annotation.note }}
-        </div>
-        <div
-          v-else
-          class="card-note-empty"
-          :class="{ 'is-readonly': readonly }"
-          @click="!readonly && startEdit()"
-        >
-          {{ readonly ? '暂无注释' : '暂无注释，点击编辑' }}
-        </div>
-      </template>
-
-      <!-- 编辑模式 -->
-      <template v-else>
-        <textarea
-          ref="textareaRef"
-          v-model="editNote"
-          class="card-textarea"
-          placeholder="输入注释内容..."
-          rows="3"
+      <!-- 查看 / 编辑共用同一个 textarea：同一套样式，彻底消除两态渲染差异 -->
+      <textarea
+        ref="textareaRef"
+        v-model="editNote"
+        class="card-note"
+        :class="{ 'is-readonly': readonly, 'is-editing': isEditing }"
+        :readonly="readonly || !isEditing"
+        :placeholder="placeholderText"
+        rows="1"
+        @click="!readonly && !isEditing && startEdit()"
         @blur="saveNote"
         @keydown="onTextareaKeydown"
-        ></textarea>
-      </template>
+      ></textarea>
     </div>
   </Transition>
 </template>
@@ -188,8 +187,6 @@ function onTextareaKeydown(e) {
   z-index: 9998;
   min-width: 300px;
   max-width: 440px;
-  max-height: 85vh;
-  overflow-y: auto;
   background: linear-gradient(145deg, #fefefe 0%, #f9f7f4 100%);
   border: 1px solid rgba(0, 0, 0, 0.06);
   border-radius: 14px;
@@ -224,97 +221,60 @@ function onTextareaKeydown(e) {
   filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.03));
 }
 
+/* 查看 / 编辑共用一个 textarea，字体 / 行高 / 内边距 / 盒模型只有这一套，
+   彻底消除 div↔textarea 切换带来的字距偏移、滚动条与多一行问题。
+   textarea 作为表单控件默认不继承 body 的字体平滑 / text-rendering，需显式补齐 */
 .card-note {
-  font-family: 'Georgia', 'Times New Roman', serif;
-  font-size: 0.9rem;
-  color: #2d3748;
-  line-height: 1.7;
-  padding: 6px 4px;
-  white-space: pre-wrap;
-  cursor: pointer;
-  border-radius: 8px;
-  transition: background 0.2s, box-shadow 0.2s;
-}
-.card-note:hover {
-  background: rgba(139, 58, 42, 0.04);
-  box-shadow: inset 0 0 0 1px rgba(139, 58, 42, 0.08);
-}
-
-.card-note-empty {
-  font-family: 'Georgia', 'Times New Roman', serif;
-  font-size: 0.9rem;
-  color: #a0aec0;
-  font-style: italic;
-  padding: 6px 4px;
-  cursor: pointer;
-  border-radius: 8px;
-  transition: all 0.2s;
-}
-.card-note-empty:hover {
-  background: rgba(0, 0, 0, 0.03);
-  color: #718096;
-}
-/* 只读卡片（集中卡片三栏列表）：去掉「可点击编辑」的视觉暗示 */
-.card-note.is-readonly,
-.card-note-empty.is-readonly {
-  cursor: default;
-}
-.card-note.is-readonly:hover,
-.card-note-empty.is-readonly:hover {
-  background: transparent;
-  box-shadow: none;
-}
-.card-note-empty.is-readonly:hover {
-  color: #a0aec0;
-}
-
-.annot-card.is-editing {
-  display: flex;
-  flex-direction: column;
-}
-/* 编辑模式沿用阅读模式的 .card-note 样式：同一套字体 / 字号 / 行高 / 内边距 /
-   透明底色，避免出现白底输入框破坏卡片观感；聚焦提示与阅读态 hover 一致 */
-.card-textarea {
-  flex: 1;
+  display: block;
   width: 100%;
+  font-family: 'Georgia', 'Times New Roman', serif;
+  font-size: 0.9rem;
+  font-weight: normal;
+  line-height: 1.7;
+  color: #2d3748;
   padding: 6px 4px;
   border: none;
   border-radius: 8px;
-  font-family: 'Georgia', 'Times New Roman', serif;
-  font-size: 0.9rem;
-  line-height: 1.7;
-  color: #2d3748;
-  background: transparent;
-  outline: none;
-  resize: none;
   box-sizing: border-box;
-  min-height: 0;
-  max-height: 60vh;
+  margin: 0;
+  text-indent: 0;
+  letter-spacing: normal;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   word-break: break-word;
-  transition: background 0.2s, box-shadow 0.2s;
+  background: transparent;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  cursor: pointer;
 }
-.card-textarea:focus {
-  background: rgba(139, 58, 42, 0.04);
-  box-shadow: inset 0 0 0 1px rgba(139, 58, 42, 0.08);
+.card-note.is-editing {
+  cursor: text;
 }
-.card-textarea::placeholder {
+.card-note::placeholder {
   color: #a0aec0;
   font-style: italic;
 }
+/* 只读卡片（集中卡片三栏列表）：去掉「可点击编辑」的视觉暗示 */
+.card-note.is-readonly {
+  cursor: default;
+}
+.card-note.is-readonly::placeholder {
+  color: #a0aec0;
+}
 
-/* 过渡动画 — 向下展开：只过渡 opacity/transform，
-   避免 left/top/width/min-height 被一起动画化造成内容文字漂移 */
-.card-down-enter-active { transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1), transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
-.card-down-leave-active { transition: opacity 0.15s ease-in, transform 0.15s ease-in; }
-.card-down-enter-from { opacity: 0; transform: translateY(10px) scale(0.95); }
-.card-down-leave-to { opacity: 0; transform: translateY(-6px) scale(0.95); }
-
-/* 过渡动画 — 向上展开 */
-.card-up-enter-active { transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1), transform 0.25s cubic-bezier(0.16, 1, 0.3, 1); }
-.card-up-leave-active { transition: opacity 0.15s ease-in, transform 0.15s ease-in; }
-.card-up-enter-from { opacity: 0; transform: translateY(-10px) scale(0.95); }
-.card-up-leave-to { opacity: 0; transform: translateY(6px) scale(0.95); }
+/* 过渡动画：仅淡入淡出，不做 scale / 位移，
+   彻底消除缩放以卡片中心放大时每行文字向右下扩散的抖动，与正文静态文本一致 */
+.card-down-enter-active,
+.card-up-enter-active { transition: opacity 0.2s ease-out; }
+.card-down-leave-active,
+.card-up-leave-active { transition: opacity 0.12s ease-in; }
+.card-down-enter-from,
+.card-up-enter-from,
+.card-down-leave-to,
+.card-up-leave-to { opacity: 0; }
 
 </style>

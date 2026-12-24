@@ -211,7 +211,6 @@ describe('NotePanel 重点集中卡片', () => {
     expect(sidebar.exists()).toBe(true)
     const card = wrapper.find('.marked-sidebar .note-card')
     expect(card.exists()).toBe(true)
-    expect(card.text()).toContain('s1') // 副标题
     expect(card.text()).toContain('e1') // 英文
     expect(card.text()).toContain('c1') // 中文
   })
@@ -234,7 +233,8 @@ describe('NotePanel 重点集中卡片', () => {
     expect(wrapper.vm.activeNoteIndex).toBe(1)
     expect(wrapper.vm.activeNote.subtitle).toBe('s2')
     const card = wrapper.find('.marked-sidebar .note-card')
-    expect(card.text()).toContain('s2')
+    expect(card.text()).toContain('e2')
+    expect(card.text()).toContain('c2')
     expect(wrapper.findAll('.marked-item')[1].classes()).toContain('is-active')
     expect(wrapper.findAll('.marked-item')[0].classes()).not.toContain('is-active')
   })

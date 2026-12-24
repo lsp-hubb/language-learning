@@ -14,6 +14,7 @@ import {
 import {
   useReadAloud,
   abortReadTts,
+  clearReadCache,
   READ_VOICES,
   currentVoice,
   setVoice,
@@ -30,7 +31,7 @@ const props = defineProps({
   articleId: String,
   // 正文渲染完成计数：文章数据/批注/滚动恢复落地后由 ArticlePage 递增
   contentReadyTick: { type: Number, default: 0 },
-  // 编辑保存标记：=1 表示正文段落文本已变，需重新预热（只下载新文本 / 失败段）
+  // 编辑保存标记：=1 表示正文段落文本已变，需停止过期朗读、清前端 blob 缓存并刷新状态面板（不自动下载）
   audioForceTick: { type: Number, default: 0 },
   // 批注章节横版（仅影响 PDF 中「批注」一节），开关在本组件左侧工具条
   annotationsLandscape: { type: Boolean, default: true },
@@ -840,7 +841,7 @@ async function doWarmupAll(token, voiceIds = null) {
     const voiceLabel = targets.map((v) => v.name).join(' / ')
     notifySuccess(`朗读音频已就绪 · ${voiceLabel}${detail} · 详情见面板`, { duration: 2800 })
   }
-  // 后台预热是进入文章即启动的，用户此时打开面板看到的是那一刻的静态快照；
+  // 用户主动准备期间面板可能开着，此时看到的是那一刻的静态快照；
   // 预热完成后若面板仍开着，自动刷新一次，让统计跟上真实缓存状态。
   if (audioStatusVisible.value) nextTick(() => audioStatusPanelRef.value?.refresh())
 }
@@ -1596,12 +1597,14 @@ watch(() => props.articleId, () => {
 watch(() => props.contentReadyTick, () => {
   if (audioStatusVisible.value) nextTick(() => audioStatusPanelRef.value?.refresh())
 })
-// 编辑保存后正文变了：停止可能过期的朗读并刷新状态面板，但默认不重新下载音频。
+// 编辑保存后正文变了：停止可能过期的朗读、清空前端旧文本 blob 缓存（避免残留无引用 objectURL），
+// 并刷新状态面板，但默认不重新下载音频。缓存按文本寻址不会误播，清 blob 只是及时释放内存。
 // 编辑期间本组件被 v-if 卸载、保存后重新挂载，故用 immediate 在挂载时读取最新值；
 // 值 <= 0 表示文本未变（含「进入编辑又取消」时被归零的场景）。
 watch(() => props.audioForceTick, (v) => {
   if (v <= 0) return
   stopReading()
+  clearReadCache()
   if (audioStatusVisible.value) nextTick(() => audioStatusPanelRef.value?.refresh())
 }, { immediate: true })
 onUnmounted(() => {

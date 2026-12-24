@@ -23,6 +23,11 @@ const router = createRouter({
       name: 'videoDemo',
       component: () => import('@/views/VideoDemoPage.vue'),
     },
+    {
+      path: '/mobile-preview',
+      name: 'mobilePreview',
+      component: () => import('@/views/MobilePreview.vue'),
+    },
   ],
 })
 

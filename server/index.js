@@ -1,9 +1,11 @@
 import express from 'express'
 import cors from 'cors'
 import 'dotenv/config'
+import JSZip from 'jszip'
 import crypto from 'node:crypto'
+import os from 'node:os'
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, unlinkSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, unlinkSync, statSync, cpSync, rmSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pool from './db.js'
@@ -279,6 +281,142 @@ app.get('/api/folders/:id/export', async (req, res) => {
   }
 })
 
+// ===== 手机同步：本机局域网 IPv4 列表（供电脑端生成二维码）=====
+// 前端拿到后与自身 location.port 拼出 http://<LAN_IP>:5173/api/mobile/sync；
+// 后端仍只监听 127.0.0.1，手机经 Vite 5173 的 /api 代理访问。
+app.get('/api/mobile/lan-info', (req, res) => {
+  try {
+    const ifaces = os.networkInterfaces()
+    const ips = []
+    for (const entries of Object.values(ifaces)) {
+      for (const e of entries || []) {
+        if (e.family === 'IPv4' && !e.internal && e.address) ips.push(e.address)
+      }
+    }
+    // 优先常见私网段，去重
+    const preferred = (ip) => /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+    const unique = [...new Set(ips)].sort((a, b) => Number(preferred(b)) - Number(preferred(a)))
+    res.json({ status: 'ok', data: { ips: unique } })
+  } catch (err) {
+    res.status(500).json({ status: 'error', message: err.message })
+  }
+})
+
+// ===== 手机同步包（全量覆盖 / 单文件夹合并 / 单篇文章合并，仅 Andrew 单音色音频）=====
+// 复用 folder-bundle v2 + tts-audio-bundle v1，打成 llsync.zip 供手机 APK 扫码下载。
+// 可选 ?folderId=<id>：只导出该文件夹及其子文件夹；可选 ?articleId=<id>：只导出该一篇文章
+// （含其正文/笔记/批注/收藏/笔迹/已读段与已缓存音频）。手机 H5 按 bundle.source 决定
+// 「全量覆盖」「按文件夹粒度合并」还是「按单篇文章粒度合并」，保留其余数据（见 MOBILE_SYNC_ALIGNMENT.md）。
+// 可选 ?audio=1：连同已缓存 Andrew 音频生成 audio.json；默认不含音频、不生成 audio.json（包更小更快，
+// 手机端保留 IndexedDB 中上次已缓存音频）。后端仍只监听 127.0.0.1，手机经 Vite 5173 代理访问。
+// 供电脑端「同步到手机」弹窗选单篇文章：返回全部未删除文章的 id/title/folderId（轻量，不含正文）
+app.get('/api/mobile/articles', async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT id, title, folder_id AS folderId FROM articles
+       WHERE deleted_at IS NULL ORDER BY title ASC`
+    )
+    res.json({ status: 'ok', data: rows })
+  } catch (err) {
+    res.status(err.status || 500).json({ status: 'error', message: err.message })
+  }
+})
+
+const MOBILE_SYNC_VOICE = 'en-US-AndrewNeural'
+app.get('/api/mobile/sync', async (req, res) => {
+  try {
+    const folderId = typeof req.query.folderId === 'string' && req.query.folderId.trim()
+      ? req.query.folderId.trim()
+      : 'root'
+    const articleId = typeof req.query.articleId === 'string' && req.query.articleId.trim()
+      ? req.query.articleId.trim()
+      : null
+    const includeAudio = req.query.audio === '1' || req.query.audio === 'true'
+    const bundle = await buildExport(pool, folderId, includeAudio ? [MOBILE_SYNC_VOICE] : [], articleId)
+    const sidecar = includeAudio
+      ? buildAudioSidecar(bundle.source, bundle.audioManifest, bundle.exportedAt)
+      : { audio: [], bytes: 0 }
+    const zip = new JSZip()
+    zip.file('bundle.json', JSON.stringify(bundle))
+    if (includeAudio) zip.file('audio.json', JSON.stringify(sidecar))
+    const buffer = await zip.generateAsync({
+      type: 'nodebuffer',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 },
+    })
+    res.set({
+      'Content-Type': 'application/zip',
+      'Content-Disposition': 'attachment; filename="llsync.zip"',
+      'Cache-Control': 'no-store',
+      'X-Sync-Voice': MOBILE_SYNC_VOICE,
+      'X-Sync-Audio': includeAudio ? '1' : '0',
+      'X-Sync-Scope': bundle.source.articleId ? 'article' : (bundle.source.folderId === 'root' ? 'root' : 'folder'),
+      'X-Sync-Folder-Id': bundle.source.folderId,
+      'X-Sync-Article-Id': bundle.source.articleId || '',
+      'X-Sync-Counts': JSON.stringify({ ...bundle.counts, audioItems: includeAudio ? sidecar.audio.length : 0 }),
+    })
+    res.send(buffer)
+  } catch (err) {
+    res.status(err.status || 500).json({ status: 'error', message: err.message })
+  }
+})
+
+// ===== 桌面预览页「同步到 APK」：构建手机 H5 → 拷进 APK assets → 重编译 APK =====
+// 路径固定、不接受用户输入；可被环境变量覆盖以便换机（见 DISK_INTERFACES.md NET-06 / FILE-10）。
+const PROJECT_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const APK_DIR = process.env.MOBILE_APK_DIR || 'D:\\AndroidSdk\\LanguageLearningAPK'
+const APK_ASSETS_MOBILE = path.join(APK_DIR, 'app', 'src', 'main', 'assets', 'mobile')
+const APK_OUT = path.join(APK_DIR, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
+const ANDROID_JBR = process.env.ANDROID_JBR || 'D:\\Program Files\\Android\\Android Studio\\jbr'
+let mobileBuildRunning = false
+
+function runCmd(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { windowsHide: true, ...opts })
+    let out = ''
+    child.stdout?.on('data', (d) => { out += d.toString() })
+    child.stderr?.on('data', (d) => { out += d.toString() })
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(new Error('命令超时：' + cmd + ' ' + args.join(' ')))
+    }, opts.timeoutMs || 300000)
+    child.on('error', (e) => { clearTimeout(timer); reject(e) })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolve(out)
+      else reject(new Error(`${cmd} 退出码 ${code}\n` + out.slice(-1500)))
+    })
+  })
+}
+
+app.post('/api/mobile/build-apk', async (req, res) => {
+  if (mobileBuildRunning) {
+    return res.status(409).json({ status: 'error', message: '已有构建在进行中，请稍候' })
+  }
+  mobileBuildRunning = true
+  try {
+    if (!existsSync(APK_DIR)) throw new Error('未找到 APK 工程目录：' + APK_DIR)
+    // 1) 构建手机 H5（mobile/dist）
+    await runCmd('cmd.exe', ['/c', 'npm', 'run', 'build:mobile'], { cwd: PROJECT_ROOT })
+    const dist = path.join(PROJECT_ROOT, 'mobile', 'dist')
+    if (!existsSync(dist)) throw new Error('手机 H5 构建产物不存在：' + dist)
+    // 2) 覆盖 APK assets/mobile
+    rmSync(APK_ASSETS_MOBILE, { recursive: true, force: true })
+    mkdirSync(APK_ASSETS_MOBILE, { recursive: true })
+    cpSync(dist, APK_ASSETS_MOBILE, { recursive: true })
+    // 3) 重编译 debug APK
+    const env = { ...process.env, JAVA_HOME: ANDROID_JBR }
+    await runCmd('cmd.exe', ['/c', 'gradlew.bat', 'assembleDebug', '--console=plain', '--no-daemon'], {
+      cwd: APK_DIR, env, timeoutMs: 300000,
+    })
+    if (!existsSync(APK_OUT)) throw new Error('构建结束但未找到 APK 产物')
+    res.json({ status: 'ok', message: 'H5 与 APK 已同步更新', apk: APK_OUT })
+  } catch (err) {
+    res.status(500).json({ status: 'error', message: err.message })
+  } finally {
+    mobileBuildRunning = false
+  }
+})
 
 // ===== 创建文件夹 =====
 app.post('/api/folders', async (req, res) => {
@@ -374,7 +512,7 @@ app.delete('/api/folders/:id/force', async (req, res) => {
   try {
     const { articleIds } = await withTransaction(pool, (conn) => forceDeleteFolder(folderId, conn))
     // 级联删掉的文章音频已无引用：后台清理（事务提交后触发，避免回滚留下已清缓存）
-    if (articleIds.length > 0) cleanupTtsCacheAfterDelete('folder-force-delete')
+    if (articleIds.length > 0) cleanupTtsCacheWithRecheck('folder-force-delete')
     res.json({ status: 'ok', message: '永久删除成功' })
   } catch (err) {
     res.status(500).json({ status: 'error', message: err.message })
@@ -527,8 +665,8 @@ app.put('/api/articles/:id', async (req, res) => {
     if (result.affectedRows === 0) {
       return res.status(404).json({ status: 'error', message: '文章不存在' })
     }
-    // 旧段落文本的音频已无文章引用：后台清理，不阻塞响应
-    if (contentChanged) cleanupUnusedTtsCache('article-update')
+    // 旧段落文本的音频已无文章引用：后台清理（含延迟补清，覆盖在途合成晚写盘的竞态），不阻塞响应
+    if (contentChanged) cleanupTtsCacheWithRecheck('article-update')
     res.json({ status: 'ok', message: '更新成功' })
   } catch (err) {
     res.status(500).json({ status: 'error', message: err.message })
@@ -673,7 +811,7 @@ app.delete('/api/articles/:id', async (req, res) => {
       return res.status(404).json({ status: 'error', message: '文章不存在' })
     }
     // 文章已删：其段落音频不再被引用，后台清理（含延迟补清，覆盖在途合成后写盘）
-    cleanupTtsCacheAfterDelete('article-delete')
+    cleanupTtsCacheWithRecheck('article-delete')
     res.json({ status: 'ok', message: '删除成功' })
   } catch (err) {
     res.status(500).json({ status: 'error', message: err.message })
@@ -1293,14 +1431,15 @@ async function cleanupUnusedTtsCache(reason = '') {
   }
 }
 
-// 删除类操作专用：客户端「取消在途请求」只断前端连接，已到后端的合成仍会完成并写盘，
-// 若写盘发生在首轮清理之后就会留下孤儿。故立即清一次 + 延迟补清覆盖该窗口。
-// 定时器 unref，不阻塞进程退出；即便错过窗口，下次启动 / 编辑 / 删除也会再清。
+// 正文变更 / 删除类操作专用：客户端「取消在途请求」只断前端连接，已到后端的合成仍会完成并写盘，
+// 若写盘发生在首轮清理之后就会留下孤儿（编辑保存时同段落的在途合成也可能晚于清理写盘）。
+// 故立即清一次 + 延迟补清覆盖该窗口。定时器 unref，不阻塞进程退出；
+// 即便错过窗口，下次启动 / 编辑 / 删除也会再清。
 let ttsRecheckTimer = null
 let ttsRecheckReason = ''
-function cleanupTtsCacheAfterDelete(reason) {
+function cleanupTtsCacheWithRecheck(reason) {
   cleanupUnusedTtsCache(reason)
-  // 批量删除时只保留一个补清定时器，避免重复触发全表正文读取 + 目录扫描
+  // 连续操作时只保留一个补清定时器，避免重复触发全表正文读取 + 目录扫描
   if (ttsRecheckTimer) clearTimeout(ttsRecheckTimer)
   ttsRecheckReason = reason
   const timer = setTimeout(() => {

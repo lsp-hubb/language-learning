@@ -9,6 +9,7 @@ import FolderDialog from './FolderDialog.vue'
 import ArticleDialog from './ArticleDialog.vue'
 import ContextMenu from './ContextMenu.vue'
 import FolderImportDialog from './FolderImportDialog.vue'
+import MobileSyncDialog from './MobileSyncDialog.vue'
 import { exportBundleZip, formatBytes } from '@/utils/folderBundle'
 import { showResult, notifySuccess, notifyError, askConfirm } from '@/utils/feedback'
 
@@ -19,6 +20,7 @@ const folderDialog = ref(null)
 const articleDialog = ref(null)
 const contextMenu = ref(null)
 const importDialog = ref(null)
+const mobileSyncDialog = ref(null)
 const currentFolderName = computed(
   () => store.folders[store.currentFolderId]?.name || '根目录'
 )
@@ -319,6 +321,8 @@ onUnmounted(() => {
           </template>
         </div>
       </div>
+      <button class="btn btn-mobile btn-preview" @click="router.push('/mobile-preview')">📱 手机预览</button>
+      <button class="btn btn-mobile" @click="mobileSyncDialog?.open()">📱 同步到手机</button>
       <button
         class="btn btn-trash"
         :class="{ active: store.showTrash }"
@@ -383,6 +387,7 @@ onUnmounted(() => {
       :current-folder-name="currentFolderName"
       @imported="onImported"
     />
+    <MobileSyncDialog ref="mobileSyncDialog" />
   </div>
 </template>
 
@@ -621,7 +626,20 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-/* ===== 回收站按钮 ===== */
+/* ===== 手机同步 / 回收站按钮 ===== */
+.btn-mobile {
+  background: #ebf8ff;
+  border: 1px solid #90cdf4;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #2b6cb0;
+  cursor: pointer;
+  transition: all 0.15s;
+  white-space: nowrap;
+}
+.btn-preview { margin-left: auto; }
+.btn-mobile:hover { background: #bee3f8; border-color: #63b3ed; }
 .btn-trash {
   background: transparent;
   border: 1px solid #d0d0d0;
@@ -629,7 +647,6 @@ onUnmounted(() => {
   padding: 6px 12px;
   font-size: 12px;
   cursor: pointer;
-  margin-left: auto;
   transition: all 0.15s;
   white-space: nowrap;
 }

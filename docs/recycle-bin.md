@@ -101,10 +101,10 @@ ALTER TABLE articles ADD COLUMN deleted_at TIMESTAMP NULL DEFAULT NULL;
 - 递归仍是逐层 `SELECT`（N+1），但已复用事务连接、无环风险；深层级性能可接受（正常建树无环）。
 - 成功响应 `{ status:'ok', message }`，失败 `500 { status:'error', message }`，无逐项失败明细。
 - **无「是否已软删」状态校验**：对非回收站文件夹调 restore 会把整棵子树 `deleted_at` 置 NULL（幂等，语义略越界）；重复软删也无副作用（重复打 NOW()）。
-- 永久删除触发 `cleanupUnusedTtsCache('folder-force-delete')` **仅在 `articleIds.length > 0` 且事务提交后**；软删 / 恢复不触发（原因见下）。
+- 永久删除触发 `cleanupTtsCacheWithRecheck('folder-force-delete')` **仅在 `articleIds.length > 0` 且事务提交后**；软删 / 恢复不触发（原因见下）。
 - 单测 `server/folderDelete.test.js` 13 项覆盖：root 防护、多层递归、成环保护、三种操作的 SQL 顺序（含笔迹清理优先）、事务提交 / 回滚。
 
-> **TTS 缓存清理的四个触发点**（`server/index.js:1318` 启动、`:397` 文章正文真变、`:507` 文章硬删、`:278` 文件夹永久删）：`collectLiveTtsKeys()` 读的是 `SELECT content FROM articles` **含回收站文章**，所以软删不会让音频被清掉；恢复后立即可用。只有真正从库里删掉的文章，其无引用缓存文件才会被异步清理。详见 `markdown/DISK_INTERFACES.md §3.2`。
+> **TTS 缓存清理的四个触发点**（`server/index.js:1700` 启动、`:646` 文章正文真变、`:791` 文章硬删、`:492` 文件夹永久删）：`collectLiveTtsKeys()` 读的是 `SELECT content FROM articles` **含回收站文章**，所以软删不会让音频被清掉；恢复后立即可用。只有真正从库里删掉的文章，其无引用缓存文件才会被异步清理；正文真变与删除类均含 25s 延迟补清。详见 `markdown/DISK_INTERFACES.md §3.2`。
 
 ### 核心逻辑
 
@@ -135,7 +135,7 @@ app.delete('/api/folders/:id/force', async (req, res) => {
   const { articleIds } = await withTransaction(pool, (conn) => forceDeleteFolder(folderId, conn))
   // forceDeleteFolder：先 DELETE canvas_strokes（无外键，手工清）
   //                   → DELETE articles（cascade 批注/收藏）→ DELETE folders
-  if (articleIds.length > 0) cleanupUnusedTtsCache('folder-force-delete') // 提交后
+  if (articleIds.length > 0) cleanupTtsCacheWithRecheck('folder-force-delete') // 提交后
   res.json({ status: 'ok', message: '永久删除成功' })
 })
 ```
@@ -364,7 +364,7 @@ store.restoreFromTrash(id) → POST /api/folders/:id/restore
   ├── DELETE FROM canvas_strokes（无外键，手工清）
   ├── DELETE FROM articles（cascade 删 annotations/favorites）
   └── DELETE FROM folders
-提交后：若有文章被删 → cleanupUnusedTtsCache('folder-force-delete')
+提交后：若有文章被删 → cleanupTtsCacheWithRecheck('folder-force-delete')
 前端：notifySuccess + loadTrash() 刷新列表
 ```
 

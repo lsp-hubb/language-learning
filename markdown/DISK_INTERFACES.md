@@ -119,10 +119,10 @@
 | key 生成       | `ttsCache.js:16-18` `readTtsKey()`                                                                                                                                             | `sha256(\`${text}\0${voice}\0${rate}\`)`，与文章 / 文件夹 ID 无关                                                                                                                                                                                                                                                                                                      |
 | 音色集合       | `ttsCache.js:10-11`                                                                                                                                                            | `READ_TTS_VOICES` 三音色 × `READ_TTS_RATE='+0%'`（决定 key universe）                                                                                                                                                                                                                                                                                                  |
 | 原子写         | `ttsCache.js:49-61` `writeTtsDiskFile()`（返回是否成功）                                                                                                                       | 先写 `<key>.json.<pid>.tmp`，再 `renameSync(tmp, file)`，避免半截文件；导入边车时统计写失败数                                                                                                                                                                                                                                                                          |
-| 无用缓存清理   | `server/index.js:1119` `cleanupUnusedTtsCache()`（起止约 `:1119-1159`）、`:1166` `cleanupTtsCacheAfterDelete()`                                                                | `collectLiveTtsKeys()` 读 `SELECT content FROM articles`（含回收站）按前端规则切段 × 三音色算 key 集合；`readdirSync` 目录，不在集合中的 `.json` 与 1 分钟前的 `.tmp` 用 `unlinkSync` 删除；并发调用合并补跑。删除类额外走 `cleanupTtsCacheAfterDelete()`：立即清 + 25s 延迟补清（多次删除合并为单个定时器，覆盖「前端取消在途请求后，后端合成仍完成写盘」晚于首轮清理的竞态，定时器 unref） |
+| 无用缓存清理   | `server/index.js:1369` `cleanupUnusedTtsCache()`（起止约 `:1369-1409`）、`:1417` `cleanupTtsCacheWithRecheck()`（起止约 `:1417-1429`）                                                                | `collectLiveTtsKeys()` 读 `SELECT content FROM articles`（含回收站）按前端规则切段 × 三音色算 key 集合；`readdirSync` 目录，不在集合中的 `.json` 与 1 分钟前的 `.tmp` 用 `unlinkSync` 删除；并发调用合并补跑。正文变更 / 删除类额外走 `cleanupTtsCacheWithRecheck()`：立即清 + 25s 延迟补清（连续操作合并为单个定时器，覆盖「前端取消在途请求或编辑保存后，后端合成仍完成写盘」晚于首轮清理的竞态，定时器 unref） |
 | 随包迁移（P3/P4） | `server/index.js` `app.use('/api/folders/export-audio', audioExportRouter)`、`server/folderBundle.js` 的 `buildAudioSidecar/validateAudioSidecar/writeAudioSidecar`；前端 `src/utils/folderBundle.js` `exportBundleZip/readBundleZipFile` | 主包 v2 内嵌 `audioManifest`，选择「含音频 ZIP」时生成 `.llaudio.json` 并作为 ZIP 内第二个文件；导入在 DB 事务提交后落盘；详见 `markdown/FOLDER_IMPORT_EXPORT.md §13` |
 | 独立音频导入   | `server/index.js` `app.use('/api/tts/import-sidecar', audioSidecarImportRouter)`（自带 500mb 解析，挂在全局 2mb 前）、`server/folderBundle.js` `validateAudioSidecarForImport` | 文本先导入、音频后补的可选步骤：body 仅 `audioSidecar`，用 `collectLiveTtsKeys()` 当前库 live keys 作白名单（无主包对象），校验通过后原子写盘；超 500MB 返回 413 |
-| 触发时机       | `server/index.js:1448`（启动）、`:472`（正文变更）、`:582`（文章硬删，延迟补清）、`:372`（文件夹永久删，延迟补清）                                                             | 服务启动、`PUT /api/articles/:id` 正文真变、文章 / 文件夹永久删除后异步执行；删除类含 25s 延迟补清；软删 / 恢复不触发                                                                                                                                                                                                                                                  |
+| 触发时机       | `server/index.js:1700`（启动）、`:646`（正文变更，延迟补清）、`:791`（文章硬删，延迟补清）、`:492`（文件夹永久删，延迟补清）                                                             | 服务启动、`PUT /api/articles/:id` 正文真变、文章 / 文件夹永久删除后异步执行；正文变更 / 删除类含 25s 延迟补清；软删 / 恢复不触发                                                                                                                                                                                                                                                  |
 | 命中顺序       | `ARCHITECTURE.md:942`                                                                                                                                                          | 内存 → 磁盘（回填内存）→ 合成（写回两级）；响应头 `X-Cache: HIT/DISK/DEDUP/MISS`                                                                                                                                                                                                                                                                                       |
 | Git 忽略       | `.gitignore:58-59`                                                                                                                                                             | `.tts-cache/`                                                                                                                                                                                                                                                                                                                                                          |
 
@@ -216,13 +216,20 @@
 7. `where code` / `where CodeBuddy`（`:36-44`），从 `<安装目录>\bin\code.cmd` 反推 `Code.exe`（`:48-51`）
 8. 找不到返回 `not-found`（`:55`），启动时打印警告（`:58-63`）
 
-### 5.2 无黑窗打开编辑器：Vite 插件 `no-window-open-in-editor()`（`vite.config.js:126-193`）
+### 5.2 无黑窗打开编辑器：Vite 插件 `no-window-open-in-editor()`（`vite.config.js:127-176`）
 
-- 拦截 Vite 内置 `/__open-in-editor` 请求（`:133-135`），解析 `path:line:col`（`:143-153`）。
-- `spawn(editorExe, args, { detached:true, windowsHide:true, stdio:'ignore' })` + `unref()`（`:155-160`），绕开 `cmd.exe`。
-- 按 `VITE_FOCUS_EDITOR=1` 决定是否再 spawn `pythonw focus_editor.py`（`:164-171`，见 §2.3）。
-- 插件注册顺序最前（`:182-183`）；devtools `launchEditor: editorExe || 'code'`（`:191`）。
-- 触发者：Vite 组件检查器（`Ctrl+I`，`toggleComboKey: 'control-i'`，`:195-209`）。
+- 拦截 Vite 内置 `/__open-in-editor` 请求（`:132-135`），解析 `path:line:col`（`:142-153`）。
+- `spawn(editorExe, args, { detached:true, windowsHide:true, stdio:'ignore' })` + `unref()`（`:154-160`），绕开 `cmd.exe`。
+- 按 `VITE_FOCUS_EDITOR=1` 决定是否再 spawn `pythonw focus_editor.py`（`:163-171`，见 §2.3）。
+- 插件注册顺序最前（`:205-206`）；devtools `launchEditor: editorExe || 'code'`（`:213`）。
+- 触发者：Vite 组件检查器（`Ctrl+I`，`toggleComboKey: 'control-i'`，`:208-214`）。
+
+### 5.2.1 开发服务器禁用响应缓存 + 入口版本号：Vite 插件 `devNoCache()`（`vite.config.js:184-213`）
+
+- `DEV_CACHE_BUST = String(Date.now())`（`:184`）：每次 Vite 启动生成一次版本号；`transformIndexHtml`（`order:'post'`，`:188-196`）给入口 HTML 的本地 `src`/`href`（`/src/...` 等，跳过 `/@` 开头的 Vite 虚拟资源）追加 `?v=<版本号>` 或 `&v=`，浏览器按新 URL 回源，绕过此前已缓存的 immutable/旧 URL。
+- 在 `configureServer` 注册中间件，包装 `res.setHeader` 强制把所有 `Cache-Control` 改写成 `no-store, must-revalidate`，并设 `Pragma: no-cache`、`Expires: 0`（`:197-211`）；注册于 plugins 末尾（`:229`）。
+- 目的：Vite 内置中间件会给预构建依赖写 `max-age=31536000,immutable`、给模块写 `no-cache`，浏览器（尤其 `/mobile-preview` 手机预览页）一旦缓存了旧 CSS/JS 会导致样式全丢（顶栏竖排、图标撑满等）；`no-store` 保证新响应不缓存、版本号保证旧缓存 URL 失效，双保险免去手动强刷。
+- 影响范围：仅开发服务器响应头与入口 HTML，不改端口/路径/构建产物；配置改动 Vite 会自动重载，**清 `node_modules/.vite` 依赖缓存并重启 Vite 5173** 后新版本号与重建依赖一起生效，首次打开页面自动按新 URL 回源。
 
 ### 5.3 编辑器窗口置前：`scripts/focus_editor.py`
 
@@ -313,7 +320,7 @@
 ### 7.2 配置文件
 
 - `server/index.js:3` `import 'dotenv/config'` 加载项目根 `.env`。
-- `vite.config.js:195-209` `@` alias → `./src`；`server: { host:'0.0.0.0', port:5173 }`；`/api` 代理。
+- `vite.config.js:231-237` `@` alias → `./src`；`server: { host:'0.0.0.0', port:5173 }`（`:238-254`）；`/api` 代理；`devNoCache()` 插件禁用开发服务器响应缓存并注入入口版本号（见 §5.2.1）。
 - `jsconfig.json:1-8` `@/* → ./src/*`，排除 `node_modules` / `dist`。
 - `vitest.config.js:1-12` `mergeConfig(viteConfig, ...)`、`environment:'jsdom'`——⚠️ vitest 也会加载 `vite.config.js` 里的编辑器 / pythonw 探测与插件。
 
@@ -336,6 +343,7 @@
 7. **`db/language_learning.sql`**：数据备份，Git 同步；新库需先 `/api/init` 或导入 SQL，再重启后端补列（`notes` / `marks` / `note_favorites` / `read_paragraphs` / `type` / `content` 由启动 IIFE 幂等补齐，其中 `read_paragraphs` 存正文已读段下标数组；若用文件夹包迁移，已读标记随 `read_paragraphs` 列一并带走）。
 9. **`netsh` 防火墙放行 5173**（LAN 访问需要，见 §1）。
 10. **导出文件目录**：`server/pdf_service.py:109` `EXPORT_IMAGE_DIR = D:\EdgeDownload\外刊内容导出`（PDF / 图片 / 视频 / 字幕共用）；新机若不存在该盘/目录，后端会自动创建，需保证运行 PDF 服务的账号对该路径有写权限（`FILE-09`）。
+11. **手机 APK 工程**：`D:\AndroidSdk\LanguageLearningAPK`（`FILE-10`），随项目外单独复制；`local.properties` 的 `sdk.dir` 指向新机 Android SDK；若工程或 JBR 路径不同，在 `.env` 设 `MOBILE_APK_DIR` / `ANDROID_JBR`（`ENV-10`）。同步包走局域网二维码（`NET-06`），电脑端可选全量、单文件夹（`?folderId=`）或单篇文章（`?articleId=`），另有「同步音频」开关默认关闭（勾选才追加 `audio=1` 导出 `audio.json`，不勾选仅文字数据、手机保留已缓存音频），手机端也可在阅读页点右上角「下载音频」按文章联网调 Edge TTS 在线合成并缓存（需放通 `speech.platform.bing.com:443` 且装含 `synthEdgeTts` Bridge 的 APK，见 `NET-04`）；换机后 LAN IP 变了重新扫码即可；手机 H5 用 IndexedDB 基线（`FE-08`）做单文件夹/单篇合并，APK 原生壳无需改动，首次使用建议先全量同步；桌面预览页「同步到 APK」可直接重编（需 `JAVA_HOME` 指向 JBR，`DEP-04`）。
 
 > ⚠️ 本节只是「显式接口」清单。**整包迁移能否跑起来还取决于 §10 的隐式依赖**（venv / pip 包 / PID 字体 / MySQL ACL / SSH / WMIC 等），务必一起看。若想把这些接口收敛到单一配置文件，见 §11 可行性评估。
 
@@ -391,8 +399,8 @@
 
 | 功能       | 证据                                                                                                                           | 无外网表现                             |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
-| 有道联想词 | `server/index.js:753` `https://dict.youdao.com/suggest?...`（5s 超时）                                                         | 502 + 「联想词服务暂时不可用」         |
-| 有道查词   | `server/index.js:800,841` `https://dict.youdao.com/result?...`；`fetchYoudaoHtml()` `:697-741` 8s 超时 + 3 次重试 + 伪装 Chrome UA | 等满 8s 重试 3 次才报错，明显卡顿      |
+| 有道联想词 | `server/index.js:956` `https://dict.youdao.com/suggest?...`（5s 超时）；手机端 `mobile/src/lookup.js` 经 `Bridge.fetchYoudao()` | 502 + 「联想词服务暂时不可用」；手机端联想词静默隐藏 |
+| 有道查词   | `server/index.js:1085/1105` `https://dict.youdao.com/result?...`；`fetchYoudaoHtml()` `:909` 8s 超时 + 3 次重试 + 伪装 Chrome UA；手机端同 URL 经 `Bridge.fetchYoudao()` 代发 | 等满 8s 重试 3 次才报错，明显卡顿；手机端「词典服务连接失败」 |
 | 单词发音   | `src/utils/wordTts.js:5-14` 浏览器 `Audio` 直连 `https://dict.youdao.com/dictvoice?audio=...&type=1|2`；旧兼容端点在 `server/index.js:985,1005` | 无声；浏览器自动播放可能被拦截，且无提示 |
 | 逐段朗读   | `server/tts_synth.py:20,38-40,65-70` edge-tts 走微软在线 WebSocket（端点在库内固定）+ 3 次重试/20s 超时                        | 每段带 `error`，前端报「TTS 进程退出」 |
 | 侧边栏 AI  | `src/App.vue:126-127` 元宝/豆包两个 `https://...`                                                                            | iframe 空白（无外部打开入口）          |
@@ -431,9 +439,9 @@
 
 | 端口 | 重复位置                                                                                                                                          |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 3000 | `vite.config.js:205`（proxy）、`scripts/start-all.py:39`、`scripts/stop-all.py:61`、`scripts/restart-backend.py:42`、`server/index.js:38`         |
+| 3000 | `vite.config.js:243`（proxy）、`scripts/start-all.py:39`、`scripts/stop-all.py:61`、`scripts/restart-backend.py:42`、`server/index.js:38`         |
 | 5057 | `src/utils/pdfService.js:3`（前端共用）、`server/pdf_service.py:105,460`、`scripts/start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
-| 5173 | `vite.config.js:202`、`scripts/start-all.py:40,357`、`scripts/stop-all.py:60`                                                                     |
+| 5173 | `vite.config.js:240`、`scripts/start-all.py:40,357`、`scripts/stop-all.py:60`                                                                     |
 | 3306 | `server/db.js:6`、`scripts/start-all.py:41`、`scripts/stop-all.py:122`                                                                            |
 
 - **项目里没有任何中央配置模块**（无 `config.js` / `config.py` / `settings.*` / `constants.*`，无 `.env` / `.env.example`）。
@@ -490,17 +498,18 @@
 | ---------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | 换 Python 解释器 / 虚拟环境        | `PATH-01` `PATH-04` `PATH-10` `ENV-03`  | `server/index.js:1065`、两个 `.bat`、`scripts/start-all.py:328`                                                 |
 | 换数据库连接（密码 / 端口 / 库名） | `ENV-01` `PORT-01`                      | 项目根 `.env`（新建）、`server/db.js:5-9`                                                                      |
-| 改后端端口                         | `PORT-02` `ENV-02`                      | `.env` 的 `SERVER_PORT` + `vite.config.js:205` 代理 target                                                     |
-| 改前端端口                         | `PORT-03`                               | `vite.config.js:202`、`start-all.py:40,357`、`stop-all.py:60`                                                  |
+| 改后端端口                         | `PORT-02` `ENV-02`                      | `.env` 的 `SERVER_PORT` + `vite.config.js:243` 代理 target                                                     |
+| 改前端端口                         | `PORT-03`                               | `vite.config.js:240`、`start-all.py:40,357`、`stop-all.py:60`                                                  |
 | 改 PDF 端口                        | `PORT-04` `FE-01`                       | `server/pdf_service.py:105`、`src/utils/pdfService.js:3`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
 | 换导出文件目录（PDF/图/视频/字幕） | `FILE-09` `PORT-04` `FE-01` `FE-07`    | `server/pdf_service.py:109` `EXPORT_IMAGE_DIR`；`NotePanel.vue:13,252`、`PdfExportButton.vue:170`、`VideoDemoPage.vue:105,190` 的目录文案同步改 |
 | 换 MySQL 数据目录 / 服务名         | `FILE-01` `PROC-08` `PATH-11` `PATH-12` | `my.ini` 的 `datadir` + ACL 授权 + `start-all.py:66-86,214-222`                                                |
 | 换编辑器（VS Code→Cursor 等）      | `EXE-01` `EXE-02` `EXE-03`              | `vite.config.js:26-31`、`focus_editor.py:207`                                                                  |
-| 装依赖 / 补 pip 包                 | `DEP-01` `DEP-02` `DEP-03`              | 新机 `python -m venv` + `pip install`、`npm install`                                                          |
+| 装依赖 / 补 pip 包                 | `DEP-01` `DEP-02` `DEP-03` `DEP-04`     | 新机 `python -m venv` + `pip install`、`npm install`；APK 编译设 `JAVA_HOME` 指向 Android Studio JBR         |
+| 手机扫码同步 / 预览 / 一键重编 APK | `NET-06` `FILE-10` `FE-08` `DEP-04` `ENV-10` | `server/index.js` `/api/mobile/*`、`MobileSyncDialog.vue`、`MobilePreview.vue`、`mobile/`、`D:\AndroidSdk\LanguageLearningAPK` |
 | 解决 PDF 中文方框 / PNG 音标方框  | `PATH-12` `FILE-06`                     | `pdf_export.py:56`/`notes_pdf_export.py:96` 字体 + 阅读器；`favorites_png_export.py:68-83` Arial/DejaVuSans   |
 | 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1200`                                                             |
 | 无外网时哪些功能失效               | `NET-01`~`NET-05`                       | 有道查词 / 联想词仍走服务端，单词发音浏览器直连 dictvoice；edge-tts / AI 站点 URL 通常不动，只需放通网络       |
-| 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-09`               | 需架构改造，见 §11 可行性评估                                                                                  |
+| 让改一个配置就能移植               | §11.3 + `ENV-01`~`ENV-10`               | 需架构改造，见 §11 可行性评估；`ENV-10` 为手机 APK/JDK 路径                                                     |
 
 ### 12.2 路径 / 解释器类（PATH）
 
@@ -631,23 +640,23 @@
 
 | 字段     | 内容                                                                                                                                     |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | `server/index.js:38`（`SERVER_PORT`）、`vite.config.js:205`（代理 target）、`start-all.py:39`、`stop-all.py:61`、`restart-backend.py:42` |
+| 位置     | `server/index.js:38`（`SERVER_PORT`）、`vite.config.js:243`（代理 target）、`start-all.py:39`、`stop-all.py:61`、`restart-backend.py:42` |
 | 作用     | Express 监听 + Vite `/api` 代理目标 + 健康检查地址                                                                                       |
 | 当前值   | `3000`                                                                                                                                   |
 | 覆盖方式 | 部分：`SERVER_PORT` 可改后端；**代理 target 与脚本写死**                                                                                 |
-| 移植动作 | 改端口须同步 `vite.config.js:205` 的 target，否则前端 `/api` 全 404                                                                      |
+| 移植动作 | 改端口须同步 `vite.config.js:243` 的 target，否则前端 `/api` 全 404                                                                      |
 | 失败症状 | 代理指向旧端口 → 前端请求 500/404；健康检查失败                                                                                          |
 
 #### `PORT-03` 前端端口 5173
 
 | 字段     | 内容                                                                         |
 | -------- | ---------------------------------------------------------------------------- |
-| 位置     | `vite.config.js:202`、`start-all.py:40,357`、`stop-all.py:60`                |
-| 作用     | Vite 监听（`0.0.0.0`，LAN 可达）+ 浏览器打开地址                             |
-| 当前值   | `5173`                                                                       |
+| 位置     | `vite.config.js:240`、`start-all.py:40,357`、`stop-all.py:60`；`devNoCache()` 在 `vite.config.js:184-213` |
+| 作用     | Vite 监听（`0.0.0.0`，LAN 可达）+ 浏览器打开地址；`devNoCache()` 对所有响应强制 `no-store` 并给入口 HTML 注入 `?v=<启动时间戳>`，防 `/mobile-preview` 加载到旧 CSS/JS |
+| 当前值   | `5173`；响应头 `Cache-Control: no-store, must-revalidate` / `Pragma: no-cache` / `Expires: 0`；入口 `?v=Date.now()` |
 | 覆盖方式 | ❌ 硬编码，需改多处                                                          |
 | 移植动作 | 改端口须同步浏览器 URL、停止脚本；LAN 访问需防火墙放行（见 §1）              |
-| 失败症状 | 浏览器打开旧端口无响应                                                       |
+| 失败症状 | 浏览器打开旧端口无响应；`/mobile-preview` 顶栏竖排、图标撑满 = 浏览器残留旧缓存，重启 Vite 5173（必要时清 `node_modules/.vite`）后按新版本号回源 |
 
 #### `PORT-04` PDF 服务端口 5057
 
@@ -681,7 +690,7 @@
 | 作用     | 覆盖后端监听端口（见 `PORT-02`）                               |
 | 当前值   | 未设（用 3000）                                                |
 | 覆盖方式 | ✅ env                                                         |
-| 移植动作 | 若改端口，`.env` 写 `SERVER_PORT`，同时改 `vite.config.js:205` |
+| 移植动作 | 若改端口，`.env` 写 `SERVER_PORT`，同时改 `vite.config.js:243` |
 | 失败症状 | 只改 env 不改代理 → 前端不通                                   |
 
 #### `ENV-03` Python 路径两项
@@ -749,6 +758,17 @@
 | 覆盖方式 | ✅ env（但 PDF 服务等其它 Python 进程未被 Node 注入，靠 bat 或系统环境）          |
 | 移植动作 | GBK locale 新机上建议系统级设 `PYTHONUTF8=1`                                      |
 | 失败症状 | 中文日志乱码或 `UnicodeEncodeError`（见 `LOC-01`~`03`）                           |
+
+#### `ENV-10` 手机 APK 工程目录 `MOBILE_APK_DIR` 与 JDK `ANDROID_JBR`
+
+| 字段     | 内容                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 位置     | `server/index.js` `POST /api/mobile/build-apk` 的 `APK_DIR = process.env.MOBILE_APK_DIR \|\| 'D:\AndroidSdk\LanguageLearningAPK'`、`ANDROID_JBR = process.env.ANDROID_JBR \|\| 'D:\Program Files\Android\Android Studio\jbr'` |
+| 作用     | 桌面预览页「同步到 APK」时定位 APK 工程与编译用 JDK（见 `FILE-10`、`DEP-04`）                                                          |
+| 当前值   | `MOBILE_APK_DIR` 未设（用默认值）；`ANDROID_JBR` 未设（用默认值）                                                                         |
+| 覆盖方式 | ✅ env（可写进 `.env`）                                                                                                                   |
+| 移植动作 | 新机 Android Studio 工程或 JBR 路径不同则在 `.env` 设这两个值，无需改源码                                                               |
+| 失败症状 | 点「同步到 APK」报「未找到 APK 工程目录」或 `gradlew` 报 `JAVA_HOME is not set` → 检查这两个变量                                        |
 
 ### 12.5 文件 / 目录类（FILE）
 
@@ -839,6 +859,17 @@
 | 覆盖方式 | ❌ 需改代码常量 `EXPORT_IMAGE_DIR`（未走环境变量 / `.env`）                                                                             |
 | 移植动作 | 新机若无 D 盘或想换目录，改常量；确认启动 PDF 服务的账号对该目录有写权限；前端目录文案（`NotePanel.vue:13,252`、`PdfExportButton.vue:171-172`、`VideoDemoPage.vue:106,190`）同步改 |
 | 失败症状 | 导出报「落盘失败 / 保存文件失败」（权限 / 路径不存在 / 盘符不对）；图片目录混入旧页 → 检查 `NN_` 前缀清理逻辑；文件名缺字符 → 检查 `_safe_export_name()` 非法字符集合 |
+
+#### `FILE-10` 手机 APK 工程与本地同步数据目录
+
+| 字段     | 内容                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 位置     | `D:\AndroidSdk\LanguageLearningAPK`（Android Studio 工程，不在项目 Git 内）；`local.properties` `sdk.dir=D:\AndroidSdk`；H5 产物 `mobile/dist/` → `app/src/main/assets/mobile/`；手机同步数据落 `filesDir/sync/`（`bundle.json` + 勾选「同步音频」时才有的 `audio.json`）；应用图标源 `D:\MyFiles\APPavatar.png`（1536×1536）→ 缩放生成 `res/mipmap-*/ic_launcher.png` / `ic_launcher_round.png`（mipmap-mdpi 48 / hdpi 72 / xhdpi 96 / xxhdpi 144 / xxxhdpi 192，圆形版做圆形裁切，已移除 `mipmap-anydpi-v26/ic_launcher*.xml` 的 adaptive-icon 覆盖） |
+| 作用     | 手机端独立离线阅读 APK：扫码下载同步包解压到 App 私有目录，WebView 加载内置 H5 同源读取                                                  |
+| 当前值   | `compileSdk 37` / `minSdk 24` / `targetSdk 37` / Java 11；`assembleDebug` 产物 `app/build/outputs/apk/debug/app-debug.apk`（约 8 MB，不含同步数据）；桌面图标 `android:icon=@mipmap/ic_launcher`、圆形 `android:roundIcon=@mipmap/ic_launcher_round`（Manifest `:14,16`） |
+| 覆盖方式 | 无（路径随 Android Studio 工程位置；SDK 路径在 `local.properties`）                                                                     |
+| 移植动作 | 换机后把 APK 工程目录一并复制，确认 `local.properties` 的 `sdk.dir` 指向新机 SDK；更新 H5 走 `npm run build:mobile` → 拷 `mobile/dist/` 到 `assets/mobile/` → 重编 APK |
+| 失败症状 | `gradlew` 找不到 SDK / `JAVA_HOME`；手机页「未找到本地 bundle.json」= 未扫码同步或 `filesDir/sync/` 解压失败；Android 9+ 明文 HTTP 失败 = Manifest 缺 `usesCleartextTraffic="true"` |
 
 ### 12.6 进程 / 命令类（PROC）
 
@@ -947,7 +978,7 @@
 
 | 字段     | 内容                                                                               |
 | -------- | ---------------------------------------------------------------------------------- |
-| 位置     | `vite.config.js:126-193` `no-window-open-in-editor()`                              |
+| 位置     | `vite.config.js:127-176` `no-window-open-in-editor()`                              |
 | 作用     | 拦截 `/__open-in-editor`，`spawn(editorExe, ..., {windowsHide:true})` 绕开 cmd.exe |
 | 当前值   | 插件注册顺序最前；devtools `launchEditor: editorExe \|\| 'code'`                   |
 | 覆盖方式 | 无（依赖 `EXE-01` 的结果）                                                         |
@@ -1035,6 +1066,19 @@
 | 移植动作 | 换 PDF 端口 / 目录时同步 `FE-01`、`FILE-09`；跨域需保证 5057 CORS 允许 `application/octet-stream` 预检（当前 `allow_headers=["*"]`）      |
 | 失败症状 | 保存按钮报「保存文件失败」：先查 5057 是否启动 / 目录写权限；预检被拦说明 CORS 头不全；大视频上传失败注意浏览器内存与超时              |
 
+#### `FE-08` 手机端 H5 本地数据与本机偏好
+
+| 字段     | 内容                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 位置     | `mobile/src/data.js` `IDB_NAME`（`:15`）、`bundleSignature()`/:45、`getAudio()`/:90、`putAudio()`/:95、`syncAudioStore()`/:102、`mergeFolderSnapshot()`/:128、`mergeArticleSnapshot()`/:231、`resolveSnapshot()`/:300（无 `audio.json` 时跳过 `syncAudioStore()` 保留已缓存音频）、`loadBundle()`、`setPreviewSource()`（`/data/bundle.json`，`/data/audio.json` 仅新包且有音频时读）；`mobile/src/edgeTtsToken.js` `generateSecMsGecV2()` / `EDGE_TTS_GEC_VERSION`（移植自 Python `edge_tts/drm.py` v2 CS64+改版 SHA256，无需密钥）；`mobile/src/edgeTtsClient.js` `downloadArticleAudio()` / `isArticleAudioReady()` / `window.__ttsSynthCb()`（按文章在线合成并缓存音频）；`mobile/src/lookup.js` `lookupWord()` / `fetchSuggestions()` / `window.__youdaoCb()`；`mobile/src/App.vue` `appEl`/:56、`openWordCard()`/:77、`doWordLookup()`/:87、`lookupTool`/:61、`lookupToolPos`/:62、`audioReady`/:298、`ttsProgress`/:300、`toastMsg`/:302、`showToast()`/:303、`refreshAudioReady()`/:308、`playParagraph()`/:854、`toggleReading()`/:890、`downloadCurrentAudio()`（按文章在线下载音频）、`.dl-audio-btn`/:1076、`.ui-toast`/:1425、`SELECTION_SETTLE_MS`/:143（松手后选区稳定 900ms 才浮出查词按钮）、`scheduleReaderSelection()`/:148（`isTouching || isMouseDown` 守卫，松手离开屏幕后才浮出查词按钮）、`commitReaderSelection()`/:156（只读取词并按选区末行 `getClientRects()` 右端 + 6px、垂直居中算出 `lookupToolPos`，展示查词按钮，不自动弹卡、不改选区）、`onLookupToolClick()`/:182（点查词按钮才 `openWordCard`）、`hideLookupTool()`/:189、`anyOverlayOpen()`/:194、`switchReaderTab()`/:201、`MARKED_VIEWS`/:212、`switchMarkedView()`/:213（收藏页内左右滑动切批注/重点/句子）、`SWIPE_MIN_DX`/:218、`onReaderSelection()/onReaderTouchStart()/onReaderTouchEnd()/onReaderMouseDown()/onReaderMouseUp()`/:226-278（含 `touchcancel`）、`goBack()`/:453（`window.__onMobileBack`，系统返回键/左上角返回按钮统一分级返回）、`onReaderScroll()`/:474、`refreshRedOverlay()`/:592、`markedPanel`/:629、`annotationColumns`/:637（双栏列优先切分）、`annotClasses()`/:643 / `annotStyle()`/:646（对齐网页 `NotePanel` 批注样式与黄色高亮 `#fff593`）、`noteAnchors`/:654、`favoriteAnchors`/:669（收藏句定位正文区间，`segmentParagraph` 的 `extra.favoriteSpans` 标记 `.favorite-bold` 加粗，对齐网页 `ArticleReader.favoriteRangeMap`）、`alignNoteRedWavePhase()`/:713、`toggleNoteMode()`/:732、`onSegClick()`/:737、`scrollReadingWord()`/:789、`updateWordHighlight()`/:806（rAF 逐帧 + 最后一个已开始词，与网页 `useReadAloud.tick` 同源，逐词高亮 + 双语字幕）、`wordTick()`/:834、`playParagraph()`/:839 → `getAudio(key)`；阅读页查词按钮 `.lookup-tool`/:1197（`mobile/src/style.css:278` 由 `lookupToolPos` 给 `left/top` 定位在选区右端、垂直居中，不放选区上方以避开安卓原生选词工具栏）、收藏页顶部三标签 `.marked-tabs`/:1108（批注/重点/句子，选中态底部下划线）、批注双栏 `.annot-columns`/:1121 与条目 `.annot-fold`/:1123（点击复用正文 `activeNote` 批注详情弹层）、底部主导航「正文/笔记/收藏」；`src/utils/selectionText.js:14` `expandedSelectionRange()` / `:94` `applyExpandedSelection()` / `:83` `getExpandedSelectionText()`（手机端与网页复用同一套选区补全：仅边界落在单词内部才按空白或连字符/破折号 `- – —` 补全到词首/词尾并裁首尾标点；手机端只调 `getExpandedSelectionText()` 只读取词保留原生选择柄，网页 `onMouseUp` 另调 `applyExpandedSelection()` 扩展真实选区；经 `@shared` 复用）、`NOTE_MODE_KEY` / `noteMode` / `MOBILE_FONT_SIZE_KEY` / `MOBILE_FONT_KEY` / `subtitleEnabled` / `LAST_ARTICLE_KEY` / `readerScrollKey`，未导入引导页 `.welcome-state` 用 `mobile/src/assets/app-icon.png`；APK `MainActivity.kt` `toastSyncSummary()`/:118（无音频包显示「未含音频」）、`startScanOrSync()`/:134（指定 `ScanCaptureActivity`）、`showProgressDialog()`/`updateProgress()`/:196、`unpackAtomically()`/:288（`audio.json` 可选）、`onBackPressed()`/:325、`Bridge.removeAudioFile()`/:360、`Bridge.fetchYoudao()`/:369、`Bridge.synthEdgeTts()`/:408（OkHttp WebSocket 代发 Edge TTS，解析音频帧与 WordBoundary 回调 `window.__ttsSynthCb`），`activity_main.xml` 仅全屏普通 `WebView`（无 `syncBar`；保留安卓原生选词工具栏、原生选区高亮与拖动选择柄——不再禁用原生工具栏：覆写 `startActionMode` 返回 `null` 或清空菜单都会导致 WebView 判定 ActionMode 启动失败并立即清除选区，表现为「选中后马上取消」；改由 H5 的 `.lookup-tool` 贴在选区右端、垂直居中（不放选区上方）从交互上避开原生工具栏）、`dialog_sync_progress.xml` 为原生同步进度弹窗、`ScanCaptureActivity.kt` + `ScanViewfinderView.kt` + `activity_scan.xml` / `scan_viewfinder_layout.xml` 为居中正方形扫码界面；桌面 `src/views/MobilePreview.vue`（`/mobile-preview`，`loadPreview()`/:46 始终带 `audio=1` 保证朗读预览） |
+| 作用     | 手机 APK 内 WebView 通过 WebViewAssetLoader 同源读取 `/data/bundle.json`（约 4 MB，全量），用包签名判断有无新同步：签名未变则直接读 IndexedDB 分层数据（不碰 194 MB 的 audio.json）；有新包且有 audio.json 才按 key 拆进 IndexedDB（无音频包跳过 `syncAudioStore()`、保留 IndexedDB 已缓存音频）、单文件夹同步时按文件夹粒度合并、单篇文章同步时按 `mergeArticleSnapshot()` 仅替换该篇及其附属数据，处理后调 `NativeBridge.removeAudioFile()` 删磁盘音频副本避免双份；朗读 `getAudio(key)` 按段取；**除同步包外，手机端可按文章在线合成音频**：阅读页右上角 `.dl-audio-btn` 触发 `downloadCurrentAudio()`，经 `NativeBridge.synthEdgeTts()` 由 APK OkHttp WebSocket 代发微软 Edge TTS 公开接口（Andrew 单音色，token 由 `edgeTtsToken.js` 生成 v2 `Sec-MS-GEC`，不需密钥），`putAudio()` 按同一 `readTtsKey` 写回 IndexedDB `audio` store，已缓存段跳过，未下载时点朗读提示先下载；长按选中正文英文经 `NativeBridge.fetchYoudao()` 由 APK 代发有道查词（英/美音标仅展示不发音、释义/原型词/联想词，底部卡片，输入时联想词出现收起下方释义，需手机联网），查词无条件执行；底部「笔记」按钮改为正文点句笔记开关（`noteMode`），开关打开后点正文句子（含红线/无批注片段，由 `noteAnchors` 定位到笔记卡片）弹出对应笔记卡片，关闭时点有批注文字仍弹批注详情。桌面预览页工具栏可选同步文件夹（默认 `2026-11-28`，可选全量），解 `/api/mobile/sync`（带 `?folderId=` 与 `audio=1`，始终含音频）注入同源数据并挂载 `mobile/src/App.vue`（不读写 IndexedDB，查词走同源 `/api/lookup`）；阅读偏好与上次阅读文章/滚动位置存本机 localStorage（不随同步包走） |
+| 当前值   | `/data/bundle.json`（每次启动读）+ `/data/audio.json`（仅新包且勾选同步音频时存在，处理后由 APK 删除；无音频包缺省）；IndexedDB 库 `llsync-baseline` v2，三 store：`meta`（key `current`，存包签名）、`bundle`（key `current`，存合并基线）、`audio`（keyPath `key`，存 `{key, audio, words}`）；localStorage 键 `mobileFontSize`、`mobileFontFamily`（`f1`~`f8`）、`readSubtitleEnabled`、`lastArticleId`、`readerScroll:<articleId>`、`mobileNoteMode`（笔记模式开关，缺省 `0`，记住上次状态）；Bridge 回调 `window.__youdaoCb(callbackId, payload)`、`window.__ttsSynthCb(callbackId, {ok, audio, words})`、`window.__onMobileBack()`（H5 返回布尔值表示是否消费系统返回，false 时原生 `super.onBackPressed()` 退出）；桌面 `vite.config.js` 别名 `@shared` → `src/utils`、`@server` → `server`（供 `mobile/src/lookup.js` 复用 `server/youdaoParser.js`、`server/wordPrototypes.js` 纯函数） |
+| 覆盖方式 | 无（由 APK 原生壳 `filesDir/sync/` 与 `assets/mobile/` 映射决定）；改 UI 直接改 `mobile/src/App.vue` + `style.css`（作用域 `.mobile-app`） |
+| 移植动作 | 桌面改完点「同步到 APK」或手动 `npm run build:mobile` → 拷 `mobile/dist/` 到 `app/src/main/assets/mobile/` → 重编译 APK（`ENV-10`）；同步包路径、`removeAudioFile()` / `fetchYoudao()` / `synthEdgeTts()` 由 `MainActivity.kt` 固定；手机查词需放通外网 `dict.youdao.com:443`（见 `NET-01`/`NET-02`），按文章在线合成音频需放通外网 `speech.platform.bing.com:443` WebSocket 且装含 `synthEdgeTts` Bridge 的新版 APK（见 `NET-04`） |
+| 失败症状 | 手机页显示未导入引导页（「还没有导入学习资料」+ 扫码按钮，底层错误「未找到本地 bundle.json，请先扫码同步」）= 尚未同步或解压失败；「同步数据不完整，请重新扫码同步」= 曾同步过音频且磁盘 audio.json 已删但 IndexedDB 被清空，勾选同步音频重扫即可（无音频包不会再报此错）；查词卡「词典服务连接失败」= 手机未联网或有道不可达（不影响阅读）；「音频下载失败」= 手机未联网 / `speech.platform.bing.com:443` 不可达 / APK 未含 `synthEdgeTts` Bridge（提示「当前 APP 不支持在线合成，请升级 APK」）；预览页「加载同步包失败」= 后端未启动；字号/字幕每次重置 = WebView 清了数据或换了虚拟源域名 |
+
+> 边界：手机页面（`mobile/src/`）与桌面网页（`src/`）是两套独立界面/代码/构建/localStorage，仅共用纯逻辑 `src/utils/noteParse.js`、`src/utils/articleSort.js`；预览页挂的是手机页面而非桌面网页，详见 `MOBILE_SHARE.md §0`。
+
 ### 12.9 依赖 / 网络 / 编码类（DEP / NET / LOC）
 
 #### `DEP-01` pip 依赖（无清单）
@@ -1070,27 +1114,38 @@
 | 移植动作 | 新 venv 内 `pip install pywin32`                                                                  |
 | 失败症状 | 置前功能静默失效（exit(3)）；`resolvePythonw()` 跳过该候选                                        |
 
+#### `DEP-04` 手机同步相关依赖（qrcode / Android Gradle / JDK）
+
+| 字段     | 内容                                                                                                                                     |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 位置     | `package.json` `qrcode` / `jszip`；`vite.config.js` `@shared` → `src/utils`、`@server` → `server` 别名（`:193-198`）；`mobile/vite.config.js` `@shared` / `@server` 别名（`:14-19`）；`D:\AndroidSdk\LanguageLearningAPK\app\build.gradle.kts` 的 `androidx.webkit:webkit:1.14.0` / `okhttp:4.12.0` / `zxing-android-embedded:4.3.0` |
+| 作用     | 电脑端二维码生成、桌面预览页解包同步包（JSZip）+ 解析 `mobile/src/data.js` / `lookup.js` 的 `@shared`、`@server` 引用 + 手机 APK 的 WebViewAssetLoader / 下载 / 扫码 |
+| 当前值   | `npm install qrcode` 已装；Android 依赖经 `google()` + `mavenCentral()` 拉取；编译用 `JAVA_HOME=D:\Program Files\Android\Android Studio\jbr` |
+| 覆盖方式 | 装包 / 改 `app/build.gradle.kts`；换机时 JDK 路径随 Android Studio 安装位置变（`ENV-10`）                                                |
+| 移植动作 | `npm install` 自动带 `qrcode`/`jszip`；Android Studio 打开 `D:\AndroidSdk\LanguageLearningAPK` 自动 Sync Gradle；命令行编译需设 `JAVA_HOME` 指向本机 JBR |
+| 失败症状 | 电脑端弹窗报「二维码生成失败」= 缺 qrcode；桌面/预览页报无法解析 `@shared/noteParse.js` 或 `@server/youdaoParser.js` = 缺别名；`gradlew` 报 `JAVA_HOME is not set` = 未设 JBR |
+
 #### `NET-01` 有道查词
 
 | 字段     | 内容                                                                        |
 | -------- | --------------------------------------------------------------------------- |
-| 位置     | `server/index.js:800,841`、`fetchYoudaoHtml()` `:697-741`（8s 超时 + 3 次重试） |
-| 作用     | 单词释义查询                                                                |
-| 当前值   | `https://dict.youdao.com/result?...`                                        |
+| 位置     | `server/index.js:1085/1105`、`fetchYoudaoHtml()` `:909`（8s 超时 + 3 次重试）；手机端 `mobile/src/lookup.js` `RESULT_URL()` + `APK MainActivity.kt Bridge.fetchYoudao()` |
+| 作用     | 单词释义查询（桌面后端抓 HTML；手机端经 APK Bridge 用 OkHttp 代发同一 URL 绕 CORS，复用 `server/youdaoParser.js` 解析） |
+| 当前值   | `https://dict.youdao.com/result?word=...&lang=en`（桌面与手机一致，UA 均用桌面 UA，避免 Android UA 被 302 到移动版 `/m/result`） |
 | 覆盖方式 | ❌ 硬编码（一般不动）                                                       |
-| 移植动作 | 确保新机 DNS/代理/防火墙放通 443；被拦截时等满 8s×3 才报错                  |
-| 失败症状 | 查词卡显示中文错误；明显卡顿                                                |
+| 移植动作 | 确保新机 DNS/代理/防火墙放通 443；手机查词需手机联网，与电脑是否开机无关；被拦截时等满 8s×3 才报错 |
+| 失败症状 | 查词卡显示中文错误；明显卡顿；手机端无网络时提示「词典服务连接失败」       |
 
 #### `NET-02` 有道联想词
 
 | 字段     | 内容                                  |
 | -------- | ------------------------------------- |
-| 位置     | `server/index.js:744-761`（5s 超时）  |
-| 作用     | 手动查词卡联想词                      |
-| 当前值   | `https://dict.youdao.com/suggest?...` |
+| 位置     | `server/index.js:956`（5s 超时）；手机端 `mobile/src/lookup.js` `SUGGEST_URL()` + `APK Bridge.fetchYoudao()` |
+| 作用     | 手动查词卡联想词（手机端同样经 Bridge 代发） |
+| 当前值   | `https://dict.youdao.com/suggest?num=5&ver=3.0&doctype=json&cache=false&le=en&q=...` |
 | 覆盖方式 | ❌ 硬编码                             |
 | 移植动作 | 放通网络                              |
-| 失败症状 | 502 +「联想词服务暂时不可用」         |
+| 失败症状 | 502 +「联想词服务暂时不可用」；手机端联想词失败时静默隐藏联想列表 |
 
 #### `NET-03` 有道发音
 
@@ -1103,16 +1158,16 @@
 | 移植动作 | 放通浏览器到该域名的 443；仅本地部署时同样需要外网访问该域名                         |
 | 失败症状 | 发音无声；自动播放可能被浏览器策略拦截；`play().catch()` 静默失败（无提示）          |
 
-#### `NET-04` Edge TTS
+#### `NET-04` Edge TTS（电脑端 + 手机端在线合成）
 
 | 字段     | 内容                                                   |
 | -------- | ------------------------------------------------------ |
-| 位置     | `server/tts_synth.py:20,38-40,65-70`（端点在库内固定） |
-| 作用     | 逐段朗读在线合成（微软 WebSocket）                     |
-| 当前值   | 三音色 Andrew / Emma / Ryan                            |
-| 覆盖方式 | ❌ 库内固定                                            |
-| 移植动作 | 放通 443 + WebSocket；装 `edge_tts`                    |
-| 失败症状 | 每段带 error，前端报「TTS 进程退出」                   |
+| 位置     | 电脑端 `server/tts_synth.py:20,38-40,65-70`（端点在库内固定）；手机端 `mobile/src/edgeTtsClient.js` `WSS_BASE` + `mobile/src/edgeTtsToken.js` `generateSecMsGecV2()` + `MainActivity.kt:408` `Bridge.synthEdgeTts()` |
+| 作用     | 逐段朗读在线合成（微软 WebSocket）；手机端按文章在线合成并缓存音频 |
+| 当前值   | `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1`，`Sec-MS-GEC` v2（CS64+改版 SHA256，无密钥）、`Sec-MS-GEC-Version=2-143.0.3650.75`；电脑端三音色 Andrew/Emma/Ryan，手机端仅 Andrew |
+| 覆盖方式 | ❌ 库内固定；手机端 token 算法与版本头在 `edgeTtsToken.js` 固定（微软改版时需同步升级） |
+| 移植动作 | 放通 443 + WebSocket；电脑端装 `edge_tts`；手机端须装含 `synthEdgeTts` Bridge 的新版 APK（见 `FE-08`） |
+| 失败症状 | 电脑端每段带 error、前端报「TTS 进程退出」；手机端「音频下载失败」= 未联网/端点不可达/微软改版导致 token 失效或 APK 未含 Bridge |
 
 #### `NET-05` AI 站点与 Git 远端
 
@@ -1124,6 +1179,17 @@
 | 覆盖方式 | ❌ 硬编码                                                           |
 | 移植动作 | AI 站点一般不动；Git 按新机网络选 SSH（22）/ HTTPS（443），见 §10.6 |
 | 失败症状 | iframe 空白；`git pull/push` 认证失败或超时                         |
+
+#### `NET-06` 手机局域网同步端点（LAN IP + llsync.zip）
+
+| 字段     | 内容                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 位置     | `server/index.js` `app.get('/api/mobile/lan-info')`（`:287`）、`app.get('/api/mobile/articles')`（`:313`）、`app.get('/api/mobile/sync')`（`:326`，`MOBILE_SYNC_VOICE = 'en-US-AndrewNeural'` 在 `:325`）、`app.post('/api/mobile/build-apk')`（`:392`）；`server/folderBundle.js` `buildExport()`（`:177`）/ `buildAudioSidecar()`（`:407`）；电脑端 `src/components/MobileSyncDialog.vue`（`scope` / `currentFolderId` / `currentFolderPath` / `currentFolderArticles` / `includeAudio` / `syncUrl`）、`src/views/MobilePreview.vue`（`loadPreview()`/:46）；手机壳 `MainActivity.kt`（`unpackAtomically()`/:288） |
+| 作用     | 电脑端探测本机 LAN IPv4 生成二维码 `http://<LAN_IP>:5173/api/mobile/sync`（全量）或带 `?folderId=<id>`（单文件夹）或 `?articleId=<id>`（单篇文章），勾选「同步音频」时再追加 `audio=1`；`/api/mobile/articles` 返回全部未删文章 id/title/folderId，弹窗按 `store.currentFolderId`（与面包屑一致）过滤出当前文件夹内文章供选篇，不挑文件夹；手机 APK 扫码经 Vite 5173 代理下载对应范围同步包（folder-bundle v2 + 勾选时才有的 Andrew 单音色 audio.json），`unpackAtomically()` 允许缺省 audio.json，手机 H5 按 `source.folderId` / `source.articleId` 决定整包覆盖、按文件夹或按单篇借 IndexedDB 基线合并，无音频包保留已缓存音频；桌面预览页按所选文件夹（默认 `2026-11-28`，可选全量）始终带 `audio=1` 解包渲染并调 `build-apk` 一键重编译 APK |
+| 当前值   | 后端仍监听 `127.0.0.1:3000`，手机经 `0.0.0.0:5173` 代理；二维码地址由 `location.port`（5173）+ `/api/mobile/lan-info` 返回 IP 拼出，当前文件夹（非根目录时）追加 `?folderId=<store.currentFolderId>`、当前文件夹内某篇追加 `?articleId=`，弹窗「同步音频」开关默认 `false`、勾选才追加 `audio=1`（`includeAudio` 决定 `buildExport(pool,folderId, includeAudio?[voice]:[], articleId)` 与是否打 `audio.json`；预览页始终带 `audio=1`），响应头 `X-Sync-Audio` / `X-Sync-Scope` / `X-Sync-Folder-Id` / `X-Sync-Article-Id` / `X-Sync-Counts`；`build-apk` 路径见 `ENV-10` |
+| 覆盖方式 | 无（端口随 `PORT-03`，APK/JDK 路径随 `ENV-10`）；改同步音色需改 `MOBILE_SYNC_VOICE` 与 `mobile/src/data.js` 的 `MOBILE_VOICE`                                                  |
+| 移植动作 | 放行 5173 入站（`netsh`，见 §1）；手机与电脑同一 WiFi；换机后设 `MOBILE_APK_DIR`/`ANDROID_JBR`（`ENV-10`）；LAN IP 变化重新扫码即可，无需改码                                     |
+| 失败症状 | 弹窗「未检测到局域网 IPv4」= 电脑未连网；手机「同步失败」= 不同 WiFi / 防火墙未放行 5173 / 电脑服务未启动；手机朗读无声 = 未勾选「同步音频」或该段未在电脑 `.tts-cache` 缓存过；「同步到 APK」报 ENOENT/超时见 `ENV-10` |
 
 #### `LOC-01` bat 代码页
 
@@ -1176,5 +1242,6 @@
 - [ ] **10. 首次启动验证**：`python scripts/start-all.py`（或双击 bat）→ 确认 4 个端口 UP + `/api/health` 200 → 浏览器自动打开（`PROC-01/07`）。
 - [ ] **11. 功能冒烟**：打开首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 正文无选区右键工具条点「已读」看该段右上角是否常态显示绿色「已读」、刷新后是否保持（已读段存 `read_paragraphs`，验证启动 IIFE 已补列）→ 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
 - [ ] **12. Win11/Server2022 特别检查**：`wmic` 是否可用；不可用则改写 `restart-pdf.py` 的 `parent_of()`（`PROC-04/06`）。
+- [ ] **13. 手机 APK（可选）**：复制 `D:\AndroidSdk\LanguageLearningAPK` 到新机并修 `local.properties` 的 `sdk.dir`；若路径不同在 `.env` 设 `MOBILE_APK_DIR` / `ANDROID_JBR`（`ENV-10`）；用 Android Studio 打开 Sync Gradle（`FILE-10`、`DEP-04`）；放行 5173 入站（`NET-06`）；手机同 WiFi 扫电脑端「📱 同步到手机」二维码：先默认（不带音频）全量同步验证正文/批注/IndexedDB 基线，再勾选「同步音频」（`audio=1`）验证朗读与音频落库，然后分别选单文件夹、单篇文章验证合并保留其他数据（`NET-06`、`FE-08`）；再在未含音频的文章里点右上角「下载音频」验证手机端联网在线合成并缓存、可离线朗读（`NET-04`、`FE-08`）。改手机 UI 可在桌面 `/mobile-preview` 预览并点「同步到 APK」一键重编。
 
 > 完成 1–11 后项目即可正常运行；第 12 步只影响「重启 PDF 服务」这一运维操作。本项目仅本地 / 局域网部署，不含公网入口。若希望「以后只改一个文件就能移植」，需按 §11.3 做架构改造（当前做不到零重建）。

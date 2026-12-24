@@ -175,6 +175,43 @@ function noWindowOpenInEditor() {
   }
 }
 
+// 开发服务器禁用所有响应缓存 + 入口版本号，避免 /mobile-preview 加载到旧 CSS/JS 导致手机页样式全丢。
+// 1) Vite 内置中间件会给预构建依赖写 max-age=31536000,immutable、给模块写 no-cache，
+//    故包装 res.setHeader 强制改写 Cache-Control，让任何中间件都无法写入长缓存。
+// 2) 但浏览器此前已缓存的 immutable/旧 URL 不会因响应头变化失效，仍会命中本地旧缓存；
+//    故每次 Vite 启动生成一次版本号，注入到入口 HTML 的本地 script/link URL，
+//    强制浏览器按新 URL 回源（配合清 node_modules/.vite 重建依赖缓存，免去手动强刷）。
+const DEV_CACHE_BUST = String(Date.now())
+function devNoCache() {
+  return {
+    name: 'dev-no-cache',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        return html.replace(/((?:src|href)=")(\/[^"?]+)(\?[^"]*)?(")/g, (m, pre, url, qs, post) => {
+          if (url.startsWith('/@')) return m // /@vite/client 等由 Vite 自身管理
+          return `${pre}${url}${qs ? qs + '&' : '?'}v=${DEV_CACHE_BUST}${post}`
+        })
+      },
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const setHeader = res.setHeader.bind(res)
+        res.setHeader = (name, value) => {
+          if (String(name).toLowerCase() === 'cache-control') {
+            return setHeader('Cache-Control', 'no-store, must-revalidate')
+          }
+          return setHeader(name, value)
+        }
+        setHeader('Cache-Control', 'no-store, must-revalidate')
+        setHeader('Pragma', 'no-cache')
+        setHeader('Expires', '0')
+        next()
+      })
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -189,10 +226,13 @@ export default defineConfig({
         launchEditor: editorExe || 'code',
       },
     }),
+    devNoCache(),
   ],
   resolve: {
     alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url))
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      '@shared': fileURLToPath(new URL('./src/utils', import.meta.url)),
+      '@server': fileURLToPath(new URL('./server', import.meta.url)),
     },
   },
   server: {

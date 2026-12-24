@@ -99,8 +99,8 @@ const loadingArticle = ref(true)
 // 正文渲染完成信号：文章数据 / 批注 / 滚动恢复都落地后递增，
 // 供 RedLineOverlay 重算覆盖层尺寸与段落锚点（书签跳转时正文会多次重渲染）。
 const contentReadyTick = ref(0)
-// 编辑保存信号：仅当正文【段落文本】真的变化时才置 1，通知 ArticleReader 重新预热朗读音频。
-// 缓存 key 含文本，未变段落直接命中缓存；只下载新文本 / 失败段，不重复下载已成功的段。
+// 编辑保存信号：仅当正文【段落文本】真的变化时才置 1，通知 ArticleReader 停止过期朗读、
+// 清空前端旧文本 blob 缓存并刷新状态面板（默认不自动下载，下次用户主动准备时按新文本补缺）。
 // 只改标题、或仅换行 / 空白差异不触发。进入编辑时归零——编辑期间阅读器被卸载，
 // 取消编辑后重新挂载时会读到最新值，归零可避免把上次保存的标记误用到本次。
 const audioForceTick = ref(0)
@@ -442,7 +442,7 @@ function onReaderScrollPersist(e) {
 async function saveEdit() {
   if (!article.value) return
   saving.value = true
-  // 保存前快照当前段落文本：保存后与新正文对比，仅段落文本真的变化才触发音频重下
+  // 保存前快照当前段落文本：保存后与新正文对比，仅段落文本真的变化才触发音频状态刷新
   const prevParagraphs = paragraphs.value.slice()
   // 保存编辑器的滚动位置（在切回阅读器前读取 DOM）
   const editorContent = document.querySelector('.reader .reader-content')
@@ -464,7 +464,7 @@ async function saveEdit() {
   saving.value = false
   if (ok) {
     isEditing.value = false
-    // 只有段落文本真的变了才重新预热：只改标题 / 仅换行空白差异都跳过，避免白跑三音色全文合成
+    // 只有段落文本真的变了才通知阅读器重建音频状态：只改标题 / 仅换行空白差异都跳过
     const nextParagraphs = paragraphs.value
     const contentChanged =
       nextParagraphs.length !== prevParagraphs.length ||

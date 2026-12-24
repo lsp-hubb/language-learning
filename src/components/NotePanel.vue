@@ -1018,6 +1018,10 @@ export default {
       }
       // 头部「句子 N」计数依赖收藏列表，三个视图都需要，故每次打开都加载
       this.loadFavorites()
+      // 打开时默认选中第一张含重点的笔记，右侧边栏直接显示；与 switchMarkedView('vocab') 保持一致
+      if (this.activeNoteIndex < 0 && this.markedItems.length) {
+        this.activeNoteIndex = this.markedItems[0].noteIndex
+      }
       this.hideAnnotTip()
     },
     // 关闭集中卡片（关闭按钮 / Esc）：只收起面板与悬浮注释框，保留当前视图以便下次恢复
