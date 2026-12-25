@@ -256,7 +256,7 @@
 | 产物                         | 证据                                            | 流程                                                                                                                                                                                            |
 | ---------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | PDF（`FILE-09`）             | `src/components/PdfExportButton.vue:102,150,153-172`、`server/pdf_service.py:247,310-318` | 顶部「导出 → 导出 PDF」→ `POST /api/export-pdf` 带 `save:true` → 后端排版合并后 `_write_export_file()` 写 `<文章标题>.pdf` 到 `D:\EdgeDownload\外刊内容导出`（同名覆盖）→ JSON `{ok,dir,file,includeNotes}`，前端只弹提示，**不经过 Edge 下载** |
-| 集中图片（`FILE-09`）        | `src/components/NotePanel.vue:13-14,1071,1083`、`server/pdf_service.py:109,160,400,428-434` | 顶部「收藏」右侧「下载图片」（复习页在集中视图头部）→ `POST /api/export-marked-images` 带 `save:true` → 后端逐页 PNG 写同一目录，先删上次的 `NN_*.png` 再写，返回 JSON `{ok,dir,files}` → 前端只弹提示，不下载 ZIP、不预览 |
+| 集中图片（`FILE-09`）        | `src/components/NotePanel.vue:13-15,269-271,1082,1142,1145`、`server/pdf_service.py:109,160,400,428-434` | 顶部「收藏」右侧「下载图片」（复习页在集中视图头部）→ `POST /api/export-marked-images` 带 `save:true` → 后端逐页 PNG 写同一目录，先删上次的 `NN_*.png` 再写，返回 JSON `{ok,dir,files}` → 前端只弹提示，不下载 ZIP、不预览 |
 | 视频 / 字幕（`FILE-09`、`FE-07`） | `src/views/VideoDemoPage.vue:254-277,347-348`、`src/utils/pdfService.js:7-20`、`server/pdf_service.py:337-357` | 「生成视频」打开样片页 → 生成完成后自动 `POST /api/save-export-file?name=…` 上传 MP4 原始字节；SRT / ASS / LRC / VTT 按钮同样上传 → 后端 `_safe_export_name()` 清洗文件名后写同一目录（同名覆盖）；前端保留 `<video>` 预览，不再 `<a download>` |
 | 文件夹包（`.llfolder.zip`） | `src/utils/folderBundle.js` `exportBundleZip()` | 唯一仍走浏览器的产物：主包 + 可选边车经 JSZip 打包 → `Blob` → `createObjectURL` → `a.download='…llfolder.zip'` + `a.click()` → 1s 后 revoke；包内仍为纯 JSON |
 
@@ -284,8 +284,8 @@
 | `lastFolderId`             | `src/stores/fileExplorer.js:145-146,153`                                                 | 最后浏览文件夹 ID                                     |
 | `fontSize`                 | `src/views/ArticlePage.vue:309,312`                                                      | 阅读字号 12–32（默认 16）                             |
 | `readerScroll:<articleId>` | `src/views/ArticlePage.vue:345,348,355`                                                  | 正文滚动位置（200ms 防抖）                            |
-| `noteMarkedView`           | `src/components/NotePanel.vue:416,420,428`                                               | 集中卡片当前视图 `annotations`/`vocab`/`favorites`    |
-| `noteScroll:<articleId>`   | `src/components/NotePanel.vue:552,809,829`                                               | 笔记面板滚动位置                                      |
+| `noteMarkedView`           | `src/components/NotePanel.vue:433,435,443,529,1063`                                      | 集中卡片当前视图 `annotations`/`vocab`/`favorites`    |
+| `noteScroll:<articleId>`   | `src/components/NotePanel.vue:573,868,888`                                               | 笔记面板滚动位置                                      |
 | `_manual_word_card_pos`    | `src/components/ManualWordCard.vue:73,77,83`                                             | 手动查词卡片位置 `{x,y}`                              |
 | `read-aloud-voice`         | `src/composables/useReadAloud.js:15,19,30`                                               | 当前朗读音色 ShortName                                |
 | `wordLookupSettings`       | `src/composables/useWordLookup.js:7,10,33`                                               | 查词开关 `{auto,manual}`（自动 / 手动查词）           |
@@ -343,7 +343,7 @@
 7. **`db/language_learning.sql`**：数据备份，Git 同步；新库需先 `/api/init` 或导入 SQL，再重启后端补列（`notes` / `marks` / `note_favorites` / `read_paragraphs` / `type` / `content` 由启动 IIFE 幂等补齐，其中 `read_paragraphs` 存正文已读段下标数组；若用文件夹包迁移，已读标记随 `read_paragraphs` 列一并带走）。
 9. **`netsh` 防火墙放行 5173**（LAN 访问需要，见 §1）。
 10. **导出文件目录**：`server/pdf_service.py:109` `EXPORT_IMAGE_DIR = D:\EdgeDownload\外刊内容导出`（PDF / 图片 / 视频 / 字幕共用）；新机若不存在该盘/目录，后端会自动创建，需保证运行 PDF 服务的账号对该路径有写权限（`FILE-09`）。
-11. **手机 APK 工程**：`D:\AndroidSdk\LanguageLearningAPK`（`FILE-10`），随项目外单独复制；`local.properties` 的 `sdk.dir` 指向新机 Android SDK；若工程或 JBR 路径不同，在 `.env` 设 `MOBILE_APK_DIR` / `ANDROID_JBR`（`ENV-10`）。同步包走局域网二维码（`NET-06`），电脑端可选全量、单文件夹（`?folderId=`）或单篇文章（`?articleId=`），另有「同步音频」开关默认关闭（勾选才追加 `audio=1` 导出 `audio.json`，不勾选仅文字数据、手机保留已缓存音频），手机端也可在阅读页点右上角「下载音频」按文章联网调 Edge TTS 在线合成并缓存（需放通 `speech.platform.bing.com:443` 且装含 `synthEdgeTts` Bridge 的 APK，见 `NET-04`）；换机后 LAN IP 变了重新扫码即可；手机 H5 用 IndexedDB 基线（`FE-08`）做单文件夹/单篇合并，APK 原生壳无需改动，首次使用建议先全量同步；桌面预览页「同步到 APK」可直接重编（需 `JAVA_HOME` 指向 JBR，`DEP-04`）。
+11. **手机 APK 工程**：`D:\AndroidSdk\LanguageLearningAPK`（`FILE-10`），随项目外单独复制；`local.properties` 的 `sdk.dir` 指向新机 Android SDK；若工程或 JBR 路径不同，在 `.env` 设 `MOBILE_APK_DIR` / `ANDROID_JBR`（`ENV-10`）。同步包走局域网二维码（`NET-06`），电脑端可选全量、单文件夹（`?folderId=`）或单篇文章（`?articleId=`），另有「同步音频」开关默认关闭（勾选才追加 `audio=1` 导出 `audio.json`，不勾选仅文字数据、手机保留已缓存音频），手机端也可在阅读页点右上角「下载音频」按文章联网调 Edge TTS 在线合成并缓存（需放通 `speech.platform.bing.com:443` 且装含 `synthEdgeTts` Bridge 的 APK，见 `NET-04`）；换机后 LAN IP 变了重新扫码即可；手机 H5 用 IndexedDB 基线（`FE-08`）做单文件夹/单篇合并，APK 原生壳无需改动，首次使用建议先全量同步；桌面预览页「同步到 APK」可直接重编并自动递增 `app/build.gradle.kts` 版本号（需 `JAVA_HOME` 指向 JBR，`DEP-04`）。
 
 > ⚠️ 本节只是「显式接口」清单。**整包迁移能否跑起来还取决于 §10 的隐式依赖**（venv / pip 包 / PID 字体 / MySQL ACL / SSH / WMIC 等），务必一起看。若想把这些接口收敛到单一配置文件，见 §11 可行性评估。
 
@@ -501,11 +501,11 @@
 | 改后端端口                         | `PORT-02` `ENV-02`                      | `.env` 的 `SERVER_PORT` + `vite.config.js:243` 代理 target                                                     |
 | 改前端端口                         | `PORT-03`                               | `vite.config.js:240`、`start-all.py:40,357`、`stop-all.py:60`                                                  |
 | 改 PDF 端口                        | `PORT-04` `FE-01`                       | `server/pdf_service.py:105`、`src/utils/pdfService.js:3`、`start-all.py:42`、`stop-all.py:62`、`restart-pdf.py:48` |
-| 换导出文件目录（PDF/图/视频/字幕） | `FILE-09` `PORT-04` `FE-01` `FE-07`    | `server/pdf_service.py:109` `EXPORT_IMAGE_DIR`；`NotePanel.vue:13,252`、`PdfExportButton.vue:170`、`VideoDemoPage.vue:105,190` 的目录文案同步改 |
+| 换导出文件目录（PDF/图/视频/字幕） | `FILE-09` `PORT-04` `FE-01` `FE-07`    | `server/pdf_service.py:109` `EXPORT_IMAGE_DIR`；`NotePanel.vue:13,269`、`PdfExportButton.vue:170`、`VideoDemoPage.vue:105,190` 的目录文案同步改 |
 | 换 MySQL 数据目录 / 服务名         | `FILE-01` `PROC-08` `PATH-11` `PATH-12` | `my.ini` 的 `datadir` + ACL 授权 + `start-all.py:66-86,214-222`                                                |
 | 换编辑器（VS Code→Cursor 等）      | `EXE-01` `EXE-02` `EXE-03`              | `vite.config.js:26-31`、`focus_editor.py:207`                                                                  |
 | 装依赖 / 补 pip 包                 | `DEP-01` `DEP-02` `DEP-03` `DEP-04`     | 新机 `python -m venv` + `pip install`、`npm install`；APK 编译设 `JAVA_HOME` 指向 Android Studio JBR         |
-| 手机扫码同步 / 预览 / 一键重编 APK | `NET-06` `FILE-10` `FE-08` `DEP-04` `ENV-10` | `server/index.js` `/api/mobile/*`、`MobileSyncDialog.vue`、`MobilePreview.vue`、`mobile/`、`D:\AndroidSdk\LanguageLearningAPK` |
+| 手机扫码同步 / 预览 / 一键重编 APK（自动升版本号） | `NET-06` `FILE-10` `FE-08` `DEP-04` `ENV-10` | `server/index.js` `/api/mobile/*`（含 `bumpApkVersion()`）、`MobileSyncDialog.vue`、`MobilePreview.vue`、`mobile/`、`D:\AndroidSdk\LanguageLearningAPK` |
 | 解决 PDF 中文方框 / PNG 音标方框  | `PATH-12` `FILE-06`                     | `pdf_export.py:56`/`notes_pdf_export.py:96` 字体 + 阅读器；`favorites_png_export.py:68-83` Arial/DejaVuSans   |
 | 解决中文日志乱码                   | `LOC-01` `LOC-02` `LOC-03`              | `chcp 65001`、`PYTHONUTF8`、`server/index.js:1200`                                                             |
 | 无外网时哪些功能失效               | `NET-01`~`NET-05`                       | 有道查词 / 联想词仍走服务端，单词发音浏览器直连 dictvoice；edge-tts / AI 站点 URL 通常不动，只需放通网络       |
@@ -857,19 +857,19 @@
 | 作用     | 所有导出产物统一落盘：PDF（`save:true`）、逐页 PNG（每次先清 `NN_*.png` 再写）、前端上传的视频 MP4 与 SRT / ASS / LRC / VTT 字幕（同名覆盖）；不再走 Edge 下载 |
 | 当前值   | `D:\EdgeDownload\外刊内容导出`（目录不存在时由后端自动创建）                                                                       |
 | 覆盖方式 | ❌ 需改代码常量 `EXPORT_IMAGE_DIR`（未走环境变量 / `.env`）                                                                             |
-| 移植动作 | 新机若无 D 盘或想换目录，改常量；确认启动 PDF 服务的账号对该目录有写权限；前端目录文案（`NotePanel.vue:13,252`、`PdfExportButton.vue:171-172`、`VideoDemoPage.vue:106,190`）同步改 |
+| 移植动作 | 新机若无 D 盘或想换目录，改常量；确认启动 PDF 服务的账号对该目录有写权限；前端目录文案（`NotePanel.vue:13,269`、`PdfExportButton.vue:171-172`、`VideoDemoPage.vue:106,190`）同步改 |
 | 失败症状 | 导出报「落盘失败 / 保存文件失败」（权限 / 路径不存在 / 盘符不对）；图片目录混入旧页 → 检查 `NN_` 前缀清理逻辑；文件名缺字符 → 检查 `_safe_export_name()` 非法字符集合 |
 
 #### `FILE-10` 手机 APK 工程与本地同步数据目录
 
 | 字段     | 内容                                                                                                                                       |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| 位置     | `D:\AndroidSdk\LanguageLearningAPK`（Android Studio 工程，不在项目 Git 内）；`local.properties` `sdk.dir=D:\AndroidSdk`；H5 产物 `mobile/dist/` → `app/src/main/assets/mobile/`；手机同步数据落 `filesDir/sync/`（`bundle.json` + 勾选「同步音频」时才有的 `audio.json`）；应用图标源 `D:\MyFiles\APPavatar.png`（1536×1536）→ 缩放生成 `res/mipmap-*/ic_launcher.png` / `ic_launcher_round.png`（mipmap-mdpi 48 / hdpi 72 / xhdpi 96 / xxhdpi 144 / xxxhdpi 192，圆形版做圆形裁切，已移除 `mipmap-anydpi-v26/ic_launcher*.xml` 的 adaptive-icon 覆盖） |
-| 作用     | 手机端独立离线阅读 APK：扫码下载同步包解压到 App 私有目录，WebView 加载内置 H5 同源读取                                                  |
-| 当前值   | `compileSdk 37` / `minSdk 24` / `targetSdk 37` / Java 11；`assembleDebug` 产物 `app/build/outputs/apk/debug/app-debug.apk`（约 8 MB，不含同步数据）；桌面图标 `android:icon=@mipmap/ic_launcher`、圆形 `android:roundIcon=@mipmap/ic_launcher_round`（Manifest `:14,16`） |
-| 覆盖方式 | 无（路径随 Android Studio 工程位置；SDK 路径在 `local.properties`）                                                                     |
-| 移植动作 | 换机后把 APK 工程目录一并复制，确认 `local.properties` 的 `sdk.dir` 指向新机 SDK；更新 H5 走 `npm run build:mobile` → 拷 `mobile/dist/` 到 `assets/mobile/` → 重编 APK |
-| 失败症状 | `gradlew` 找不到 SDK / `JAVA_HOME`；手机页「未找到本地 bundle.json」= 未扫码同步或 `filesDir/sync/` 解压失败；Android 9+ 明文 HTTP 失败 = Manifest 缺 `usesCleartextTraffic="true"` |
+| 位置     | `D:\AndroidSdk\LanguageLearningAPK`（Android Studio 工程，不在项目 Git 内）；`local.properties` `sdk.dir=D:\AndroidSdk`；H5 产物 `mobile/dist/` → `app/src/main/assets/mobile/`；`server/index.js:370,377,416` `APK_GRADLE_FILE` / `bumpApkVersion()` 读写 `app/build.gradle.kts`；手机同步数据落 `filesDir/sync/`（`bundle.json` + 勾选「同步音频」时才有的 `audio.json`）；应用图标源 `D:\MyFiles\APPavatar.png`（1536×1536）→ 缩放生成 `res/mipmap-*/ic_launcher.png` / `ic_launcher_round.png`（mipmap-mdpi 48 / hdpi 72 / xhdpi 96 / xxhdpi 144 / xxxhdpi 192，圆形版做圆形裁切，已移除 `mipmap-anydpi-v26/ic_launcher*.xml` 的 adaptive-icon 覆盖） |
+| 作用     | 手机端独立离线阅读 APK：扫码下载同步包解压到 App 私有目录，WebView 加载内置 H5 同源读取；桌面「同步到 APK」时自动递增版本号                                                  |
+| 当前值   | `compileSdk 37` / `minSdk 24` / `targetSdk 37` / Java 11；`versionCode = 17` / `versionName = "1.0.9"`（每次点「同步到 APK」自动 +1，三段 20 进制上限 `19.19.19`，对齐 `build_mobile_apk.py`）；`assembleDebug` 产物 `app/build/outputs/apk/debug/app-debug.apk`（约 8 MB，不含同步数据）；桌面图标 `android:icon=@mipmap/ic_launcher`、圆形 `android:roundIcon=@mipmap/ic_launcher_round`（Manifest `:14,16`） |
+| 覆盖方式 | 无（路径随 Android Studio 工程位置；SDK 路径在 `local.properties`；版本号由「同步到 APK」自动递增，也可手改 `app/build.gradle.kts`）                                                                     |
+| 移植动作 | 换机后把 APK 工程目录一并复制，确认 `local.properties` 的 `sdk.dir` 指向新机 SDK；更新 H5 走 `npm run build:mobile` → 拷 `mobile/dist/` 到 `assets/mobile/` → 重编 APK，确认 `app/build.gradle.kts` 存在且可写 |
+| 失败症状 | `gradlew` 找不到 SDK / `JAVA_HOME`；「同步到 APK」报「未找到 versionCode / versionName」或「版本号已到上限」= `app/build.gradle.kts` 缺失/格式不符/版本溢出；手机页「未找到本地 bundle.json」= 未扫码同步或 `filesDir/sync/` 解压失败；Android 9+ 明文 HTTP 失败 = Manifest 缺 `usesCleartextTraffic="true"` |
 
 ### 12.6 进程 / 命令类（PROC）
 
@@ -1002,7 +1002,7 @@
 
 | 字段     | 内容                                                                                                   |
 | -------- | ------------------------------------------------------------------------------------------------------ |
-| 位置     | `src/utils/pdfService.js:3` `export const PDF_SERVICE_URL = 'http://127.0.0.1:5057'`；消费 `PdfExportButton.vue:15,150,153-170`、`NotePanel.vue:404,1079` |
+| 位置     | `src/utils/pdfService.js:3` `export const PDF_SERVICE_URL = 'http://127.0.0.1:5057'`；消费 `PdfExportButton.vue:15,150,153-170`、`NotePanel.vue:420,1145` |
 | 作用     | 前端直连 PDF / 集中视图图片下载服务（不经 Vite 代理；PDF 返回二进制流，图片下载返回 JSON）           |
 | 当前值   | `http://127.0.0.1:5057`                                                                                |
 | 覆盖方式 | ❌ **硬编码 + 构建期产物**，改后必须 `npm run build`                                                   |
@@ -1242,6 +1242,6 @@
 - [ ] **10. 首次启动验证**：`python scripts/start-all.py`（或双击 bat）→ 确认 4 个端口 UP + `/api/health` 200 → 浏览器自动打开（`PROC-01/07`）。
 - [ ] **11. 功能冒烟**：打开首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 正文无选区右键工具条点「已读」看该段右上角是否常态显示绿色「已读」、刷新后是否保持（已读段存 `read_paragraphs`，验证启动 IIFE 已补列）→ 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`），按 §12 卡片「失败症状」反查问题。
 - [ ] **12. Win11/Server2022 特别检查**：`wmic` 是否可用；不可用则改写 `restart-pdf.py` 的 `parent_of()`（`PROC-04/06`）。
-- [ ] **13. 手机 APK（可选）**：复制 `D:\AndroidSdk\LanguageLearningAPK` 到新机并修 `local.properties` 的 `sdk.dir`；若路径不同在 `.env` 设 `MOBILE_APK_DIR` / `ANDROID_JBR`（`ENV-10`）；用 Android Studio 打开 Sync Gradle（`FILE-10`、`DEP-04`）；放行 5173 入站（`NET-06`）；手机同 WiFi 扫电脑端「📱 同步到手机」二维码：先默认（不带音频）全量同步验证正文/批注/IndexedDB 基线，再勾选「同步音频」（`audio=1`）验证朗读与音频落库，然后分别选单文件夹、单篇文章验证合并保留其他数据（`NET-06`、`FE-08`）；再在未含音频的文章里点右上角「下载音频」验证手机端联网在线合成并缓存、可离线朗读（`NET-04`、`FE-08`）。改手机 UI 可在桌面 `/mobile-preview` 预览并点「同步到 APK」一键重编。
+- [ ] **13. 手机 APK（可选）**：复制 `D:\AndroidSdk\LanguageLearningAPK` 到新机并修 `local.properties` 的 `sdk.dir`；若路径不同在 `.env` 设 `MOBILE_APK_DIR` / `ANDROID_JBR`（`ENV-10`）；用 Android Studio 打开 Sync Gradle（`FILE-10`、`DEP-04`）；放行 5173 入站（`NET-06`）；手机同 WiFi 扫电脑端「📱 同步到手机」二维码：先默认（不带音频）全量同步验证正文/批注/IndexedDB 基线，再勾选「同步音频」（`audio=1`）验证朗读与音频落库，然后分别选单文件夹、单篇文章验证合并保留其他数据（`NET-06`、`FE-08`）；再在未含音频的文章里点右上角「下载音频」验证手机端联网在线合成并缓存、可离线朗读（`NET-04`、`FE-08`）。改手机 UI 可在桌面 `/mobile-preview` 预览并点「同步到 APK」一键重编（会自动递增 APK 的 `versionCode`/`versionName`）。
 
 > 完成 1–11 后项目即可正常运行；第 12 步只影响「重启 PDF 服务」这一运维操作。本项目仅本地 / 局域网部署，不含公网入口。若希望「以后只改一个文件就能移植」，需按 §11.3 做架构改造（当前做不到零重建）。

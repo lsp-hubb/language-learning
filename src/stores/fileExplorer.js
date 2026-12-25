@@ -311,6 +311,14 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
     }
   }
 
+  // 笔记面板保存 / 清空笔记后同步文章有无笔记标记，首页卡片左侧色条即时生效
+  function syncArticleHasNotes(articleId, hasNotes) {
+    if (articles.value[articleId]) {
+      articles.value[articleId].hasNotes = !!hasNotes
+      touchArticle(articleId)
+    }
+  }
+
   return {
     folders,
     articles,
@@ -335,6 +343,7 @@ export const useFileExplorerStore = defineStore('fileExplorer', () => {
     createArticle,
     deleteArticle,
     updateArticle,
+    syncArticleHasNotes,
     showTrash,
     trashedFolders,
     trashedArticles,

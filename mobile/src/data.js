@@ -548,13 +548,26 @@ export function segmentParagraph(text, anns = [], reds = [], extra = {}) {
     const ordered = hitAnns.slice().sort((a, b) => (ANN_PRIORITY[b.type] || 0) - (ANN_PRIORITY[a.type] || 0))
     const hitNote = noteSpans.find((ns) => ns.start <= start && ns.end >= end)
     const hitFav = favoriteSpans.some((fs) => fs.start <= start && fs.end >= end)
+    const isReading = !!(reading && reading.start <= start && reading.end >= end)
+    // 与网页 buildParagraphSegments / englishSegments 一致：key 编码片段起点与覆盖批注 id，
+    // 叠加 / 删除批注改变覆盖集合时强制重建 DOM，避免索引 key 复用旧节点导致样式不刷新
+    const annKey = ordered.map((a) => a.id || `${a.type}:${a.startOffset}:${a.endOffset}`).join(',')
+    const key = [
+      ordered.length ? 'a' + start + '_' + annKey : 't' + start,
+      hitReds.length ? 'r' : '',
+      isReading ? 'g' : '',
+      hitNote ? 'n' + hitNote.noteIndex : '',
+      hitFav ? 'f' : '',
+    ].join('_')
     segs.push({
       text: text.slice(start, end),
+      start,
+      key,
       anns: ordered,
       types: [...new Set(ordered.map((a) => a.type))],
       red: hitReds.length > 0,
       note: ordered.find((a) => a.note && a.note.trim())?.note || '',
-      reading: !!(reading && reading.start <= start && reading.end >= end),
+      reading: isReading,
       noteIndex: hitNote ? hitNote.noteIndex : -1,
       favorite: hitFav,
     })
@@ -635,7 +648,7 @@ export function segmentEnglishLine(text, paragraphs = [], annIndex = null, redIn
     for (const a of annIndex?.get(anchor.paragraphIndex) || []) {
       const s = Math.max(0, (a.startOffset || 0) - base)
       const e = Math.min(text.length, (a.endOffset || 0) - base)
-      if (e > s) hits.push({ startOffset: s, endOffset: e, type: a.type, note: a.note })
+      if (e > s) hits.push({ id: a.id, startOffset: s, endOffset: e, type: a.type, note: a.note })
     }
     for (const r of redIndex?.get(anchor.paragraphIndex) || []) {
       const s = Math.max(0, (r.start || 0) - base)
@@ -644,11 +657,14 @@ export function segmentEnglishLine(text, paragraphs = [], annIndex = null, redIn
     }
   }
   if (!anchor && !hits.length) {
+    // 与网页 NotePanel.englishSegments 回退一致：normKey 等长归一后按整词边界取全部命中
+    const key = normKey(text)
     for (const list of annIndex?.values() || []) {
       for (const a of list) {
-        if (!a.text) continue
-        for (const [s, e] of findWholeWordMatches(text, a.text)) {
-          hits.push({ startOffset: s, endOffset: e, type: a.type, note: a.note })
+        const k = normKey(a.text)
+        if (!k) continue
+        for (const [s, e] of findWholeWordMatches(key, k)) {
+          hits.push({ id: a.id, startOffset: s, endOffset: e, type: a.type, note: a.note })
         }
       }
     }

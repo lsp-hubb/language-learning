@@ -63,7 +63,7 @@
 |---|------|------|------|
 | 1 | `POST /api/folders`、`POST /api/articles` 的 ID 由服务端 `crypto.randomUUID()` 生成 | 无法用现有端点保留原 ID，引用会断 | 新增专用批量导入端点，服务端做 `oldId → newId` **全量重生成**映射 |
 | 2 | `express.json({ limit: '2mb' })`（`server/index.js:99`）+ `src/api/index.js:4-8` 的 10 秒超时 | 整个文件夹（正文 + 笔记 + 笔迹 JSON）极易超限/超时 | 给导入与两条音频路由挂**前置**的 500 MB 解析器；导出用独立 `fetch` 取 JSON、前端 JSZip 打包，不设 10 秒超时 |
-| 3 | 读端点分散：`GET /api/articles/:folderId` 不返回 `notes/marks/type`，`GET /api/article/:id` 不返回 `marks` | 前端逐篇拉取要 N×3+ 次请求 | 后端聚合导出，复用 `collectDescendantIds` / `collectArticleIdsInFolders`（`server/folderDelete.js:7,20`）做 `IN (...)` 批量查询 |
+| 3 | 读端点分散：`GET /api/articles/:folderId` 不返回 `notes/marks/type`（仅返回 `hasNotes` 布尔供文章卡片色条，不含 notes 全文），`GET /api/article/:id` 不返回 `marks` | 前端逐篇拉取要 N×3+ 次请求 | 后端聚合导出，复用 `collectDescendantIds` / `collectArticleIdsInFolders`（`server/folderDelete.js:7,20`）做 `IN (...)` 批量查询 |
 | 4 | `canvas_strokes` **无外键**（`_ensureCanvasTable` 主动 DROP FK） | 删除文章会留孤儿行 | 导出显式按 `articleId IN (...)` 取；导入显式插入并校验 `strokes_data` 合法性 |
 | 5 | 软删语义不一致：`GET /api/folders` 过滤 `deleted_at`，文章类 GET 不过滤 | 回收站数据可能被带出并在导入后「复活」 | 导出统一加 `deleted_at IS NULL`；导入一律写 `deleted_at = NULL` |
 | 6 | 批注偏移三元组依赖 `articles.content` 逐字不变 | 清洗/格式化正文会让批注错位 | `content` 原样写入，**不做** `normalizeQuotes` / trim / 换行归一化 |

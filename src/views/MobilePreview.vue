@@ -81,7 +81,7 @@ async function buildApk() {
     const data = await resp.json()
     if (!resp.ok || data.status !== 'ok') throw new Error(data.message || '构建失败')
     buildOk.value = true
-    buildMsg.value = '✅ ' + (data.message || 'APK 已更新') + ' · ' + (data.apk || '')
+    buildMsg.value = '✅ ' + (data.message || 'APK 已更新') + (data.versionName ? ' · v' + data.versionName : '') + ' · ' + (data.apk || '')
   } catch (e) {
     buildMsg.value = '❌ ' + (e.message || '构建失败')
   } finally {

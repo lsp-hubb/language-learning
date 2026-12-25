@@ -716,10 +716,13 @@ const annotationColumns = computed(() => {
 function annotClasses(anns) {
   return [...new Set((anns || []).map((a) => a.type))]
 }
-function annotStyle(anns) {
+function annotStyle(anns, hasRed = false) {
   const h = (anns || []).find((a) => a.type === 'highlight')
-  // 黄色高亮用纯色 #fff593（取原荧光笔渐变 #fff9b0→#fff176 中段色，与网页 ArticleReader / NotePanel 一致）
-  return h ? { background: '#fff593' } : {}
+  // 黄色高亮用纯色 #fff593（取原荧光笔渐变 #fff9b0→#fff176 中段色，与网页 ArticleReader / NotePanel 一致）；
+  // 与红线叠加时先铺半透明红底、再保留黄底（对齐网页 NotePanel.annotStyle），避免 .red-line 背景盖掉高亮
+  return h
+    ? { background: hasRed ? 'linear-gradient(rgba(224,108,117,0.15), rgba(224,108,117,0.15)), #fff593' : '#fff593' }
+    : {}
 }
 
 // 正文句子 → 所属笔记卡片：把每张笔记英文行定位到正文段落的字符区间，
@@ -1198,7 +1201,7 @@ function requestSync() {
           :class="{ 'para-read': readParagraphs.has(pIdx), 'para-playing': playingPara === pIdx, 'para-numbered': paragraphIsNumbered[pIdx] }"
           :style="{ fontSize: fontSize + 'px' }"
         >
-          <template v-for="(seg, si) in segsOf(pIdx, p)" :key="si">
+          <template v-for="seg in segsOf(pIdx, p)" :key="seg.key">
             <span
               v-if="seg.anns.length || seg.red"
               class="annot-span"
@@ -1210,6 +1213,7 @@ function requestSync() {
                 'note-hit': noteMode && seg.noteIndex >= 0,
                 'favorite-bold': seg.favorite,
               }"
+              :style="annotStyle(seg.anns, seg.red)"
               @click="onSegClick(seg)"
             >{{ seg.text }}</span>
             <span
@@ -1335,7 +1339,7 @@ function requestSync() {
       <div v-if="activeMarkedNote" class="sheet-modal" @click.self="activeMarkedNoteIndex = -1">
         <div class="sheet-card">
           <div class="note-en">
-            <template v-for="(seg, si) in englishSegs(activeMarkedNote.english)" :key="si">
+            <template v-for="seg in englishSegs(activeMarkedNote.english)" :key="seg.key">
               <span
                 v-if="seg.anns.length || seg.red"
                 class="annot-span"
@@ -1344,6 +1348,7 @@ function requestSync() {
                   'annot-highlight': seg.types.includes('highlight'),
                   'annot-underline': seg.types.includes('underline'),
                 }"
+                :style="annotStyle(seg.anns, seg.red)"
                 @click="activeNote = seg.note || null"
               >{{ seg.text }}</span>
               <span v-else>{{ seg.text }}</span>
@@ -1361,8 +1366,8 @@ function requestSync() {
         </div>
       </div>
 
-      <!-- 选中查词底部卡片（可手动调整/查别的词；无发音，含释义/原型词/联想词） -->
-      <div v-if="showWordCard" class="sheet-modal" @click.self="closeWordCard">
+      <!-- 选中查词顶部卡片（从上方滑入，可手动调整/查别的词；无发音，含释义/原型词/联想词） -->
+      <div v-if="showWordCard" class="sheet-modal word-sheet-modal" @click.self="closeWordCard">
         <div class="sheet-card word-sheet">
           <div class="word-sheet-head">
             <input

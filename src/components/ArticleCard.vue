@@ -12,6 +12,11 @@ const emit = defineEmits(['view'])
 const router = useRouter()
 const store = useFileExplorerStore()
 
+// 有无笔记：列表接口返回 hasNotes 布尔，兼容单篇接口携带 notes 全文的情况
+const hasNotes = computed(() => !!(
+  props.article.hasNotes || (props.article.notes && String(props.article.notes).trim())
+))
+
 // 右键菜单与顶部通知都用「跨卡片共享」的状态：
 // 右键其它卡片、或发起新的删除确认时，上一次的弹层自动消失，不会叠加
 const { menu, openMenu, closeMenu, notice, openNotice, closeNotice, activeMenu } = useArticleContextMenu()
@@ -119,12 +124,6 @@ onUnmounted(() => {
   document.removeEventListener('click', closeMenuOnce)
 })
 
-const preview = computed(() => {
-  if (!props.article.content) return ''
-  const text = props.article.content.replace(/\r/g, '').split('\n').filter(Boolean)[0] || ''
-  return text.length > 120 ? text.slice(0, 120) + '…' : text
-})
-
 function onFavClick(e) {
   e.stopPropagation()
   store.toggleFavorite(props.article.id)
@@ -139,7 +138,7 @@ function onReviewClick(e) {
 <template>
   <!-- .prevent 阻止浏览器默认菜单；.stop 阻止冒泡到 ContentArea，
        避免同时弹出通用的 ContextMenu（新建文件夹/新建外刊那一套） -->
-  <div class="card" @click="emit('view', article.id)" @contextmenu.prevent.stop="onContextMenu">
+  <div class="card" :class="{ 'has-notes': hasNotes }" @click="emit('view', article.id)" @contextmenu.prevent.stop="onContextMenu">
     <div class="card-header">
       <input
         v-if="renaming"
@@ -187,7 +186,6 @@ function onReviewClick(e) {
         </span>
       </div>
     </div>
-    <p class="subtitle" v-if="preview">{{ preview }}</p>
   </div>
 
   <!-- 右键菜单 + 顶部通知确认（Teleport 到 body，避免被卡片容器裁剪） -->
@@ -235,12 +233,14 @@ function onReviewClick(e) {
 
 <style scoped>
 .card {
+  --note-bar-color: #c9c4ba; /* 无笔记：灰 */
   width: 100%;
   min-width: 0;
   background: #fffaf0;
   border: 2px solid #d4c4a8;
+  border-left: 4px solid var(--note-bar-color);
   border-radius: 12px;
-  padding: 16px 30px 30px;
+  padding: 14px 24px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
   cursor: default;
   transition:
@@ -248,8 +248,12 @@ function onReviewClick(e) {
     border-color 0.25s ease;
   box-sizing: border-box;
 }
+.card.has-notes {
+  --note-bar-color: #3cbf1b; /* 有笔记：绿（同 NotePanel 英文行左侧色条配色） */
+}
 .card:hover {
   border-color: #b36b5e;
+  border-left-color: var(--note-bar-color);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
 }
 
@@ -258,12 +262,12 @@ function onReviewClick(e) {
   justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
-  margin-bottom: 8px;
+  margin-bottom: 0;
 }
 
 .title {
   font-size: 20px;
-  font-weight: bold;
+  font-weight: normal;
   color: #2c2c2c;
   margin: 0;
   line-height: 1.35;
@@ -281,7 +285,7 @@ function onReviewClick(e) {
   flex: 1;
   min-width: 0;
   font-size: 20px;
-  font-weight: bold;
+  font-weight: normal;
   color: #2c2c2c;
   line-height: 1.35;
   font-family: inherit;
@@ -338,16 +342,6 @@ function onReviewClick(e) {
 .fav-bookmark.favorited {
   opacity: 1;
   color: #b36b5e;
-}
-
-.subtitle {
-  font-size: 15px;
-  color: #555;
-  line-height: 1.5;
-  margin: 0;
-  font-style: italic;
-  overflow: hidden;
-  max-width: 100%;
 }
 
 /* ===== 右键菜单 ===== */
@@ -491,13 +485,10 @@ function onReviewClick(e) {
 
 @media (max-width: 600px) {
   .card {
-    padding: 20px;
+    padding: 14px 16px;
   }
   .title {
     font-size: 18px;
-  }
-  .subtitle {
-    font-size: 14px;
   }
   .icons {
     font-size: 18px;

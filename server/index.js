@@ -5,7 +5,7 @@ import JSZip from 'jszip'
 import crypto from 'node:crypto'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, unlinkSync, statSync, cpSync, rmSync, mkdirSync } from 'node:fs'
+import { existsSync, readdirSync, unlinkSync, statSync, cpSync, rmSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pool from './db.js'
@@ -367,8 +367,32 @@ const PROJECT_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const APK_DIR = process.env.MOBILE_APK_DIR || 'D:\\AndroidSdk\\LanguageLearningAPK'
 const APK_ASSETS_MOBILE = path.join(APK_DIR, 'app', 'src', 'main', 'assets', 'mobile')
 const APK_OUT = path.join(APK_DIR, 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
+const APK_GRADLE_FILE = path.join(APK_DIR, 'app', 'build.gradle.kts')
 const ANDROID_JBR = process.env.ANDROID_JBR || 'D:\\Program Files\\Android\\Android Studio\\jbr'
+// 三段 20 进制版本号：每段 0~19，格式 1.0.0 ~ 19.19.19（对齐 build_mobile_apk.py）
+const APK_VERSION_RADIX = 20
+const APK_VERSION_MAX = 20 ** 3 - 1
 let mobileBuildRunning = false
+
+function bumpApkVersion() {
+  const text = readFileSync(APK_GRADLE_FILE, 'utf-8')
+  const mCode = text.match(/(versionCode\s*=\s*)(\d+)/)
+  const mName = text.match(/(versionName\s*=\s*")([^"]+)(")/)
+  if (!mCode || !mName) throw new Error('APK build.gradle.kts 中未找到 versionCode / versionName：' + APK_GRADLE_FILE)
+
+  const versionCode = Number(mCode[2]) + 1
+  const parts = mName[2].match(/^(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number)
+  const valid = parts && parts.every((x) => x < APK_VERSION_RADIX)
+  const value = (valid ? (parts[0] * APK_VERSION_RADIX + parts[1]) * APK_VERSION_RADIX + parts[2] : 0) + 1
+  if (value > APK_VERSION_MAX) throw new Error('三段 20 进制版本号已到上限 19.19.19')
+  const versionName = [Math.floor(value / 400), Math.floor(value / 20) % 20, value % 20].join('.')
+
+  let next = text.slice(0, mCode.index + mCode[1].length) + versionCode + text.slice(mCode.index + mCode[0].length)
+  const mNameNext = next.match(/(versionName\s*=\s*")([^"]+)(")/)
+  next = next.slice(0, mNameNext.index + mNameNext[1].length) + versionName + '"' + next.slice(mNameNext.index + mNameNext[0].length)
+  writeFileSync(APK_GRADLE_FILE, next, 'utf-8')
+  return { versionCode, versionName }
+}
 
 function runCmd(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
@@ -404,13 +428,15 @@ app.post('/api/mobile/build-apk', async (req, res) => {
     rmSync(APK_ASSETS_MOBILE, { recursive: true, force: true })
     mkdirSync(APK_ASSETS_MOBILE, { recursive: true })
     cpSync(dist, APK_ASSETS_MOBILE, { recursive: true })
-    // 3) 重编译 debug APK
+    // 3) 递增版本号（versionCode +1，versionName 三段 20 进制，对齐 build_mobile_apk.py）
+    const { versionCode, versionName } = bumpApkVersion()
+    // 4) 重编译 debug APK
     const env = { ...process.env, JAVA_HOME: ANDROID_JBR }
     await runCmd('cmd.exe', ['/c', 'gradlew.bat', 'assembleDebug', '--console=plain', '--no-daemon'], {
       cwd: APK_DIR, env, timeoutMs: 300000,
     })
     if (!existsSync(APK_OUT)) throw new Error('构建结束但未找到 APK 产物')
-    res.json({ status: 'ok', message: 'H5 与 APK 已同步更新', apk: APK_OUT })
+    res.json({ status: 'ok', message: 'H5 与 APK 已同步更新', versionCode, versionName, apk: APK_OUT })
   } catch (err) {
     res.status(500).json({ status: 'error', message: err.message })
   } finally {
@@ -594,7 +620,7 @@ app.get('/api/articles/search', async (req, res) => {
 app.get('/api/articles/:folderId', async (req, res) => {
   try {
     const [rows] = await pool.query(
-      'SELECT id, title, content, folder_id AS folderId, created_at AS createdAt FROM articles WHERE folder_id = ? ORDER BY title ASC',
+      'SELECT id, title, content, folder_id AS folderId, created_at AS createdAt, (notes IS NOT NULL AND CHAR_LENGTH(TRIM(notes)) > 0) AS hasNotes FROM articles WHERE folder_id = ? ORDER BY title ASC',
       [req.params.folderId]
     )
     res.json({ status: 'ok', data: rows })

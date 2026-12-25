@@ -156,7 +156,7 @@ Language-learning/
 │       ├── FileExplorer.vue            # 文件管理器主组件
 │       ├── FolderTree.vue              # 左侧文件夹树
 │       ├── ContentArea.vue             # 主内容区（文件夹+文章网格）
-│       ├── ArticleCard.vue             # 文章卡片（收藏 SVG 书签图标 + 复习 📜 按钮，卡片点击与复习按钮均当前标签打开）+ 右键重命名/移动到文件夹
+│       ├── ArticleCard.vue             # 文章卡片（收藏 SVG 书签图标 + 复习 📜 按钮，卡片点击与复习按钮均当前标签打开；左侧 4px 色条标示有无笔记：绿 #3cbf1b / 灰 #c9c4ba）+ 右键重命名/移动到文件夹
 │       ├── ArticleToolbar.vue          # 顶部工具栏（返回/编辑/计时器/链接/查词下拉/「导出」下拉：PDF 导出 + 生成视频新标签打开 /video-demo?article=<id>）
 │       ├── ArticleReader.vue           # 文章阅读区（段落/批注标记/收藏句加粗/画布/左侧工具侧边栏/音频准备查看器开关/无选区右键原文复制工具条 + 段落已读/未读标记）
 │       ├── AudioStatusPanel.vue        # 音频准备情况查看器（只读查询三音色缓存就绪状态 + 逐段明细 + 一键预热）
@@ -398,7 +398,7 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 | ---- | ---- | ---- |
 | GET | `/api/mobile/lan-info` | 探测本机局域网 IPv4 列表（供电脑端生成二维码） |
 | GET | `/api/mobile/sync` | 读 `?folderId=`（缺省 `root`）、`?articleId=`、`?audio=1`（可选，默认不含音频）：勾选音频时 `buildExport(pool,folderId,[Andrew],articleId)` + `buildAudioSidecar()` 打 `bundle.json` + Andrew 单音色 `audio.json`；默认传 `voices=[]` 只打 `bundle.json`（更小更快）。JSZip 打成 `llsync.zip` 流式返回，带 `X-Sync-Audio`/`X-Sync-Scope`/`X-Sync-Folder-Id`/`X-Sync-Article-Id`/`X-Sync-Counts` 头；后端仍只监听 `127.0.0.1:3000`，手机经 Vite 5173 的 `/api` 代理访问 |
-| POST | `/api/mobile/build-apk` | 桌面预览页「同步到 APK」：`npm run build:mobile` → 覆盖 `APK_DIR/app/src/main/assets/mobile/` → `gradlew assembleDebug`；路径可由 `MOBILE_APK_DIR`/`ANDROID_JBR` 覆盖，并发加锁、单步超时 300s |
+| POST | `/api/mobile/build-apk` | 桌面预览页「同步到 APK」：`npm run build:mobile` → 覆盖 `APK_DIR/app/src/main/assets/mobile/` → 递增 APK `app/build.gradle.kts` 版本号（`versionCode` +1、`versionName` 三段 20 进制，对齐 `build_mobile_apk.py`）→ `gradlew assembleDebug`；路径可由 `MOBILE_APK_DIR`/`ANDROID_JBR` 覆盖，并发加锁、单步超时 300s |
 
 同步链路：电脑端 `MobileSyncDialog.vue` 选范围并勾选「同步音频」（默认关闭）生成二维码（全量 `http://<LAN_IP>:5173/api/mobile/sync`，单文件夹带 `?folderId=<id>`，勾选音频追加 `audio=1`；桌面预览页始终带 `audio=1`）→ 手机 APK（`D:\AndroidSdk\LanguageLearningAPK`，扫码 + OkHttp 下载 + 原子解压到 `filesDir/sync/`，`audio.json` 可选）→ `WebViewAssetLoader` 同源加载 `assets/mobile/` 的 Vue H5（`mobile/` 工程）→ `mobile/src/data.js` 每次只读 `/data/bundle.json`（约 4 MB），用包签名（exportedAt|folderId|counts.articles|counts.audioFiles）判断有无新同步：签名未变直接读 IndexedDB 分层数据（`meta`/`bundle`/`audio`，不碰 194 MB 的 `audio.json`），签名变化才尝试读 `audio.json`——有音频包则按 key 拆进 IndexedDB 并按需 `mergeFolderSnapshot()` 合并，最后调 `NativeBridge.removeAudioFile()` 删磁盘 `audio.json` 不留双份；无音频包则跳过 `syncAudioStore()`、保留 IndexedDB 已缓存音频仅更新 `bundle`/`meta` → 离线只读查看。朗读 `getAudio(key)` 按段取音频，按 `readTtsKey(normalizeTtsText(段落文本), 'en-US-AndrewNeural', '+0%')` 匹配，与段落索引无关；阅读偏好存手机 localStorage，不随同步包走。**音频除同步包外还可手机端按文章在线并发合成**：阅读页右上角常驻音频按钮打开「音频准备情况」面板（`showAudioPanel` / `getArticleAudioStatus()` 逐段查就绪状态、进度条、逐段明细，下载中在途段经 `onActive` 以橙色 `#faad14` 标「准备中」，参考网页 `AudioStatusPanel.vue` 但仅 Andrew 单音色），面板内「下载音频」触发 `downloadCurrentAudio()` → `mobile/src/edgeTtsClient.js` 的 `downloadArticleAudio()`，以 6 路并发（`TTS_CONCURRENCY`）联网调 `NativeBridge.synthEdgeTts()`（APK `MainActivity.kt` OkHttp WebSocket 代发微软 Edge TTS 公开接口，无需密钥；鉴权 token 由 `mobile/src/edgeTtsToken.js` 的 `generateSecMsGecV2()` 生成 v2 `Sec-MS-GEC`，移植自 Python `edge_tts/drm.py` 并用测试向量校验；APK 解析二进制音频帧与 `audio.metadata` 的 WordBoundary 回调 `window.__ttsSynthCb`（前端兼容对象/JSON 字符串回调，非 JSON 文本作错误透传）），按同一 `readTtsKey` 经 `putAudio()` 写入 IndexedDB `audio` store，已缓存段跳过、单段失败不中断其余段并汇总失败数、下载中可按「停止下载」中止、离线可播；需装含 `synthEdgeTts` Bridge 的新版 APK 且手机联网可访问 `speech.platform.bing.com`。选中查词（`mobile/src/lookup.js`）例外需手机联网：长按选中正文英文、松手（手离开屏幕）且选区稳定后，在选区右端浮出「查词」按钮（`.lookup-tool` 放大镜按钮，`commitReaderSelection()` 按选区末行 `getClientRects()` 右端 + 6px、垂直居中算出相对 `.mobile-app` 的 `lookupToolPos` 并钳制在容器避开顶栏/底栏，不放选区上方以避开安卓原生选词工具栏），**不自动弹查词卡**，点查词按钮才弹卡，用户可从容拖动原生选择柄调整选区（`scheduleReaderSelection()` 有 `isTouching || isMouseDown` 守卫，手指仍按着 / 鼠标未松开时绝不排程，由 `touchend`/`touchcancel`/`mouseup` 触发、`selectionchange` 在已松手时兜底防原生选择柄吞掉事件；松手后选区需稳定 `SELECTION_SETTLE_MS`=900ms 才浮出查词条，拖柄期间 `selectionchange` 不断重置计时器并收起查词条，避免刚选中还没来得及拖就弹出；并用 1s 时间窗忽略触屏松手后浏览器合成的 `mousedown`/`mouseup` 避免打断待弹计时；触碰 / 选区变化 / 滚动 / 切标签 / 返回 / 点查词条时收起查词条）。取词复用网页同一套选区补全算法（`src/utils/selectionText.js:14` `expandedSelectionRange()` / `:83` `getExpandedSelectionText()`，经 `@shared` 引入：仅当边界落在单词内部才按空白或连字符/破折号 `- – —` 补全到词首/词尾，已在词首/词尾不扩展，再裁掉首尾标点取整段文本；只读不改选区保留原生选择柄；与网页 `useAnnotations.onMouseUp` 同源，区别仅在鼠标 `mouseup` 换成手松开屏幕）。APK 原生壳保持原生 `WebView` 与原生选词工具栏、选区高亮与拖动选择柄（不再禁用原生工具栏：覆写 `startActionMode` 返回 `null` 或清空菜单都会导致 WebView 判定 ActionMode 启动失败并立即清除选区，表现为「选中后马上取消」），H5 查词按钮贴在选区右端、垂直居中（不放选区上方）从交互上避开原生工具栏；点查词按钮 `onLookupToolClick()` 按当前选区重新取词（回退到记录的词）后弹底部卡片，经 `NativeBridge.fetchYoudao()` 由 APK OkHttp 代发 `dict.youdao.com` 请求绕 CORS，H5 复用 `server/youdaoParser.js` + `server/wordPrototypes.js` 展示英/美音标（仅展示不发音）/释义/原型词/联想词（可手动改词，联想词出现时收起下方释义）；查词无条件执行，与笔记互不干涉。底部「笔记」按钮改作正文点句开关（`noteMode`，存 `localStorage.mobileNoteMode`），开启后点正文句子（含红线/无批注片段，`noteAnchors` 定位）弹对应笔记卡片，关闭时点有批注文字仍弹批注详情，不再有独立笔记页。「收藏」页「批注」标签对齐网页收藏批注：改双栏（网页三栏）、只显示带高亮/下划线的被标注原文（`annotClasses`/`annotStyle` 同网页口径，黄色高亮 `#fff593`），中文注释点击复用正文批注详情弹层弹出。
 
@@ -409,7 +409,7 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 | 方法   | 路径                           | 说明                                                                                               |
 | ------ | ------------------------------ | -------------------------------------------------------------------------------------------------- |
 | GET    | `/article/:id`                 | 获取单篇文章（含 `notes / type`）                                                                  |
-| GET    | `/articles/:folderId`          | 获取文件夹下所有文章（前端再按标题页码 / 前导数值排序）                                            |
+| GET    | `/articles/:folderId`          | 获取文件夹下所有文章（前端再按标题页码 / 前导数值排序）；仅返回 `hasNotes` 布尔（`notes` 非空），不返回 `notes` 全文，供文章卡片左侧色条标示有无笔记 |
 | GET    | `/articles/search?q=xxx`       | 全库查找：标题 / 正文模糊匹配（`LIKE`，排除回收站），返回 `{id,title,folderId,matchInTitle,snippet,snippetHitStart,snippetHitEnd}`（标题命中优先，最多 100 篇；snippet 为首个命中段落的前后缩略，hitStart/End 为命中词在 snippet 中的下标供前端 `<mark>` 高亮）；须注册在 `/:folderId` 路由之前 |
 | POST   | `/articles`                    | 创建文章 `{ title, folderId, content?, type? }`；根目录被拒                                        |
 | PUT    | `/articles/:id`                | 更新文章（部分更新 `{ title?, content?, folderId?, type? }`）                                      |
@@ -939,9 +939,11 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
 ```
 粘贴结构化笔记 → textarea（Enter 解析保存 / Shift+Enter 换行；支持编号格式与无编号空行分隔英中对照）
    │
-   ├── 导入前逐句校验：本次输入每张卡片的英文行经 annotationBridge.findTextInParagraphs
+   ├── 导入前自动修复 + 逐句校验：英文行仅比正文多一个末尾英文句号「.」且删掉后即能命中时自动删除并回写 rawText（不误删原文句号）；
+   │     本次输入每张卡片的英文行经 annotationBridge.findTextInParagraphs
    │     在当前文章正文中定位（忽略大小写与弯 / 直引号差异，与逐句朗读同一规则）；
-   │     全部命中 → 准许导入并弹出成功消息；任一未命中 → 取消导入并弹出失败消息，不渲染、不写库
+   │     全部命中 → 准许导入并弹出成功消息（附带自动修复处数）；任一未命中 → 取消导入并弹出失败消息，
+   │     输入区下方以列表呈现不匹配句（第 N 句 + 英文预览），点击条目聚焦输入框并选中对应英文行直接改句，不渲染、不写库
    │
    ├── parseRaw() 前端解析：
    │     · 切块：text.split(/\n(?=\d+\.\s?)/)  —— 以「行首 N. 」为界

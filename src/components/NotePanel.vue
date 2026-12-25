@@ -29,6 +29,7 @@
             <span v-if="saving" class="save-hint">保存中…</span>
           </div>
           <textarea
+            ref="rawInput"
             v-model="rawText"
             class="raw-input"
             :class="{ 'raw-input-full': mode === 'edit' }"
@@ -54,7 +55,23 @@
             </button>
             <button class="btn btn-secondary" @click="hideInput">关闭</button>
           </div>
-          <p v-if="saveError" class="save-error">保存失败：{{ saveError }}</p>
+          <div v-if="mismatchItems.length" class="mismatch-list">
+            <div class="mismatch-title">与原文不匹配（{{ mismatchItems.length }} 句），点击条目定位到输入框改句</div>
+            <div class="mismatch-items">
+              <button
+                v-for="m in mismatchItems"
+                :key="m.index"
+                type="button"
+                class="mismatch-item"
+                @mousedown.prevent
+                @click="jumpToRawSentence(m.index)"
+              >
+                <span class="mismatch-idx">第 {{ m.index + 1 }} 句</span>
+                <span class="mismatch-text">{{ m.english || '（英文为空）' }}</span>
+                <span class="mismatch-go">修改 →</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- 笔记列表 -->
@@ -134,7 +151,6 @@
                 行（词汇1\词汇2）。保存前自动做格式检测，异常不会写入。Enter 保存，Shift+Enter
                 换行，Esc 取消。
               </p>
-              <p v-if="saveError" class="save-error">{{ saveError }}</p>
             </div>
 
             <!-- 只读态：与原有展示一致 -->
@@ -402,6 +418,7 @@ import AnnotToolbar from '@/components/AnnotToolbar.vue'
 import AnnotationCard from '@/components/AnnotationCard.vue'
 import { notify, notifySuccess, notifyError, notifyWarning, askConfirm } from '@/utils/feedback'
 import { PDF_SERVICE_URL } from '@/utils/pdfService'
+import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { fetchCanvasStrokes } from '@/api'
 
 // 笔记体积上限：服务端 express.json({ limit: '2mb' }) 先于数据库生效；
@@ -503,6 +520,7 @@ export default {
       mode: 'add', // 'add' = 只追加；'edit' = 修改全部
       saving: false,
       saveError: '',
+      mismatchItems: [], // 导入校验未命中的句子 [{ index, english }]，点击列表项定位到输入框改句
       marked: {}, // 重点标记状态（持久化在数据库 articles.marks），键为 `noteIndex__词汇文本`，值为 true
       matchIndices: [], // 匹配选中文本的卡片索引（用于高亮）
       currentMatch: -1, // 当前滚动定位到的匹配项位置（在 matchIndices 中的下标）
@@ -892,6 +910,7 @@ export default {
       this.inputVisible = true
       this.rawText = ''
       this.saveError = ''
+      this.mismatchItems = []
     },
     // 显示输入区（修改模式），载入数据库中的原始生文本（含 \ 分隔符）
     showEdit() {
@@ -899,12 +918,14 @@ export default {
       this.inputVisible = true
       this.rawText = this.savedRaw
       this.saveError = ''
+      this.mismatchItems = []
     },
     // 隐藏输入区
     hideInput() {
       this.inputVisible = false
       this.rawText = ''
       this.saveError = ''
+      this.mismatchItems = []
     },
     // 输入区「全部删除」：清空当前文章的全部笔记及其重点标记。
     // 收藏的句子是独立的内容拷贝，按既有设计保留；不可撤销，故先二次确认。
@@ -1632,11 +1653,69 @@ export default {
       if (this.mode === 'edit') return newRaw
       return this.savedRaw ? this.savedRaw + '\n\n' + newRaw : newRaw
     },
+    // 输入侧自动修复：英文行仅比原文多一个末尾英文句号「.」时自动删除该句号，
+    // 直接回写 rawText，保证后续校验、预览、落库与展示完全一致；只处理「删掉才命中」的情况，避免误删原文句号。
+    autoFixExtraPeriods() {
+      const b = this.bridge()
+      if (!b || typeof b.findTextInParagraphs !== 'function' || !this.rawText) return 0
+      const src = String(this.rawText)
+      const numbered = /\n\d+\.\s?/.test(src) // 与 splitRawBlocks 同口径
+      let blockHasEnglish = false
+      let fixed = 0
+      const out = src.split('\n').map((line) => {
+        const isNumbered = /^\d+\.\s?/.test(line)
+        if (numbered ? isNumbered : !line.trim()) { blockHasEnglish = false; return line }
+        if (!line.trim()) return line
+        if (blockHasEnglish) return line
+        blockHasEnglish = true
+        const m = line.match(/^(\s*(?:\d+\.\s*)?)(.*?)(\s*)$/)
+        if (!m) return line
+        const [, prefix, body, tail] = m
+        if (!body.endsWith('.')) return line
+        const trimmed = body.slice(0, -1)
+        if (!trimmed || b.findTextInParagraphs(body) || !b.findTextInParagraphs(trimmed)) return line
+        fixed++
+        return prefix + trimmed + tail
+      })
+      if (fixed) this.rawText = out.join('\n')
+      return fixed
+    },
+    // 点击不匹配列表项：按 splitRawBlocks 的块序精确定位该卡片英文行并选中，
+    // 由浏览器按真实软换行位置把选区滚入 textarea 可视区
+    jumpToRawSentence(index) {
+      const src = String(this.rawText || '')
+      const blocks = splitRawBlocksUtil(src)
+      if (index < 0 || index >= blocks.length) return
+      // 顺序查找第 index 块在 src 中的真实偏移（避免重复块文本误命中）
+      let from = 0
+      let pos = -1
+      for (let i = 0; i <= index; i++) {
+        pos = src.indexOf(blocks[i], from)
+        if (pos === -1) return
+        from = pos + blocks[i].length
+      }
+      const firstLine = blocks[index].split('\n').find((l) => l.trim())
+      if (!firstLine) return
+      const start = pos + blocks[index].indexOf(firstLine)
+      const end = start + firstLine.length
+      this.inputVisible = true
+      this.$nextTick(() => {
+        const ta = this.$refs.rawInput
+        if (!ta) return
+        ta.scrollIntoView({ block: 'center' })
+        ta.focus({ preventScroll: true })
+        ta.setSelectionRange(start, end)
+        // 触发浏览器把当前选区滚入 textarea 可视区（正确处理软换行，不用手算行高）
+        ta.blur()
+        ta.focus()
+      })
+    },
     // 导入前逐句校验：每张卡片的英文行必须能在当前文章正文中定位到。
     // 与逐句朗读共用 annotationBridge.findTextInParagraphs（忽略大小写与弯 / 直引号差异），
     // 只校验本次输入的句子（修改模式为整篇），历史笔记不重复校验。
+    // 返回 misses: [{ index, english }] 供输入区列表呈现并点击定位改句。
     checkImportAgainstArticle(parsed) {
-      const fail = (reason) => ({ ok: false, reason, message: `导入失败：${reason}` })
+      const fail = (reason, misses = []) => ({ ok: false, reason, message: `导入失败：${reason}`, misses })
       if (!parsed.length) {
         return fail('未解析出可导入的句子，请检查格式（「编号. 英文」/ 中文，或空行分隔的英文行 + 中文行）')
       }
@@ -1652,21 +1731,26 @@ export default {
       parsed.forEach((n, i) => {
         const english = String((n && n.english) || '').trim()
         if (!english || !b.findTextInParagraphs(english)) {
-          const brief = english.length > 28 ? english.slice(0, 28) + '…' : english
-          misses.push(`第 ${i + 1} 句${brief ? `「${brief}」` : '（英文为空）'}`)
+          misses.push({ index: i, english })
         }
       })
       if (!misses.length) return { ok: true }
-      const detail = misses.slice(0, 3).join('、') + (misses.length > 3 ? ` 等 ${misses.length} 处` : '')
-      return fail(`${detail}与原文不匹配，已取消导入`)
+      const detail = misses.slice(0, 3).map((m) => {
+        const brief = m.english.length > 28 ? m.english.slice(0, 28) + '…' : m.english
+        return `第 ${m.index + 1} 句${brief ? `「${brief}」` : '（英文为空）'}`
+      }).join('、') + (misses.length > 3 ? ` 等 ${misses.length} 处` : '')
+      return fail(`${detail}与原文不匹配，已取消导入`, misses)
     },
-    // 点击输入区「解析并渲染」/「保存修改」：先逐句校验原文 → 解析预览 → 保存生文本到数据库
+    // 点击输入区「解析并渲染」/「保存修改」：自动修复多余句号 → 逐句校验原文 → 解析预览 → 保存生文本到数据库
     async onParseClick() {
       this.saveError = ''
+      this.mismatchItems = []
+      const fixedPeriods = this.autoFixExtraPeriods()
       const pending = this.parseRaw((this.rawText || '').trim())
       const check = this.checkImportAgainstArticle(pending)
       if (!check.ok) {
         this.saveError = check.reason
+        this.mismatchItems = check.misses || []
         notifyError(check.message)
         return
       }
@@ -1688,7 +1772,7 @@ export default {
       if (this.mode === 'edit') {
         this.mode = 'add'
       }
-      notifySuccess(`导入成功：${pending.length} 句均与原文匹配，已保存`, { duration: 3000 })
+      notifySuccess(`导入成功：${pending.length} 句均与原文匹配，已保存${fixedPeriods ? `（已自动去除 ${fixedPeriods} 处多余英文句号）` : ''}`, { duration: 3000 })
     },
     // 保存生文本到数据库（不做任何文本处理，原样存储）；返回是否保存成功
     async saveNotes(text) {
@@ -1732,6 +1816,8 @@ export default {
           throw new Error(`HTTP ${res.status}${detail ? '：' + detail : ''}`)
         }
         this.savedRaw = cleaned
+        // 同步首页文章卡片的「有无笔记」左侧色条（保存与全部删除都走 saveNotes）
+        useFileExplorerStore().syncArticleHasNotes(this.articleId, cleaned.trim().length > 0)
         return true
       } catch (e) {
         this.saveError = e.message || '未知错误'
@@ -2599,10 +2685,93 @@ export default {
   font-size: 0.78rem;
   color: #409eff;
 }
-.save-error {
+.mismatch-list {
+  margin-top: 10px;
+  border: 1px solid #f0d5c8;
+  border-radius: 8px;
+  background: #fffaf6;
+  max-height: 240px;
+  overflow-y: auto;
+  box-shadow: 0 1px 4px rgba(179, 107, 94, 0.06);
+}
+.mismatch-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  padding: 7px 12px;
   font-size: 0.78rem;
-  color: #f56c6c;
-  margin: 8px 0 0;
+  font-weight: 600;
+  color: #b36b5e;
+  background: #fff3ec;
+  border-bottom: 1px solid #f0d5c8;
+}
+.mismatch-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+.mismatch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #f5e6de;
+  border-left: 3px solid #e8b4a0;
+  border-radius: 6px;
+  background: #fff;
+  color: #303133;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+.mismatch-item:hover {
+  border-color: #e8b4a0;
+  border-left-color: #c45656;
+  background: #fff6f2;
+  box-shadow: 0 2px 6px rgba(179, 107, 94, 0.1);
+}
+.mismatch-item:focus-visible {
+  outline: 2px solid #c45656;
+  outline-offset: 1px;
+}
+.mismatch-idx {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #fdece6;
+  color: #b36b5e;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mismatch-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #4a3f33;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.mismatch-go {
+  flex: none;
+  font-size: 0.74rem;
+  color: #b36b5e;
+  opacity: 0.8;
+  transition: transform 0.15s, opacity 0.15s, color 0.15s;
+}
+.mismatch-item:hover .mismatch-go {
+  opacity: 1;
+  color: #c45656;
+  transform: translateX(2px);
 }
 .size-hint {
   font-size: 0.76rem;
@@ -3128,6 +3297,7 @@ export default {
   z-index: 210;
   right: 16px;
   top: 56px;
+  bottom: 16px; /* 与修改模式同高：上下贴边，卡片顶满网页 */
   width: calc(46vw - 32px);
   background: #fff;
   border-radius: 10px;
@@ -3138,6 +3308,8 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-height: calc(100vh - 72px);
+  overflow-y: auto;
 }
 /* 修改模式：保持宽度不变（右上贴边 46vw 卡片），仅高度顶满网页 */
 .input-section.fullscreen {
@@ -3151,10 +3323,12 @@ export default {
   z-index: 210;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
   padding: 16px;
+  overflow-y: auto;
 }
 .raw-input {
   width: 100%;
-  min-height: 160px;
+  flex: 1 1 auto;
+  min-height: 0;
   border: 1px solid #dcdfe6;
   border-radius: 4px;
   padding: 10px 12px;
@@ -3163,11 +3337,11 @@ export default {
   line-height: 1.7;
   color: #303133;
   background: #fff;
-  resize: vertical;
+  resize: none;
   transition: border-color 0.2s;
   box-sizing: border-box;
 }
-/* 修改模式下编辑区撑满整张卡片的剩余高度（输入框顶满网页） */
+/* 修改模式沿用同一尺寸（输入框撑满卡片剩余高度） */
 .raw-input.raw-input-full {
   flex: 1 1 auto;
   min-height: 0;
