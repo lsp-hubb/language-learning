@@ -81,6 +81,7 @@ def listening_pids(port):
     """
     try:
         r = subprocess.run("netstat -ano", capture_output=True, text=True,
+                           encoding="utf-8", errors="replace",
                            timeout=15, shell=True)
         if r.returncode != 0:
             print(f"[restart-backend] netstat failed (rc={r.returncode})")
@@ -112,7 +113,8 @@ def pid_image_name(pid):
     """
     try:
         r = subprocess.run(f'tasklist /FI "PID eq {pid}" /FO CSV /NH',
-                           shell=True, capture_output=True, text=True, timeout=15)
+                           shell=True, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=15)
         if r.returncode != 0:
             return ""
         out = r.stdout.strip()
@@ -230,7 +232,8 @@ def kill_by_port(port, label=""):
     for pid in pids:
         try:
             r = subprocess.run(f"taskkill /PID {pid} /F", shell=True,
-                               capture_output=True, text=True, timeout=15)
+                               capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=15)
             if r.returncode == 0:
                 print(f"[restart-backend] {label} (port {port}) killed pid {pid}")
             else:

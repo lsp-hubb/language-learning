@@ -43,7 +43,15 @@
 .mobile-app .title-ellipsis { flex: 1; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
 .mobile-app .icon-btn { border: none; background: none; font-size: 16px; color: #2d3748; padding: 6px 8px; border-radius: 8px; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
 .mobile-app .icon-btn:active { background: #edf2f7; }
-.mobile-app .scan-btn svg { display: block; width: 20px; height: 20px; }
+.mobile-app .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.mobile-app .scan-btn svg,
+.mobile-app .upload-btn svg { display: block; width: 20px; height: 20px; }
+.mobile-app .icon-btn:disabled { opacity: 0.5; cursor: default; }
+.mobile-app .upload-scan-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  margin-bottom: 10px; background: #2b6cb0;
+}
+.mobile-app .upload-scan-btn svg { width: 16px; height: 16px; }
 .mobile-app .reading-btn svg,
 .mobile-app .settings-btn svg { display: block; width: 20px; height: 20px; }
 .mobile-app .settings-btn svg { fill: #707070; }
@@ -123,7 +131,13 @@
 /* 朗读段落不改变任何盒模型/排版（对齐网页：仅逐词 .reading-current 高亮，无整段底色/圆角/内边距），
    避免进入朗读时文字位移、样式与视觉割裂 */
 .mobile-app .para-playing { background: transparent; }
-.mobile-app .annot-span { cursor: pointer; }
+/* 内联批注跨行时各片段独立绘制背景/装饰，确保黄底高亮在折行后的每一行都完整显示；
+   下划线由 text-decoration 自动逐行续画，无「只画首行」问题。 */
+.mobile-app .annot-span {
+  cursor: pointer;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
 .mobile-app .annot-span.annot-highlight { background: #fff593; }
 .mobile-app .annot-span.annot-underline {
   text-decoration: underline;
@@ -235,6 +249,7 @@
   display: block; width: 100%; font-size: 13px; line-height: 1.75; padding: 6px 10px 6px 22px;
   position: relative; border-radius: 6px; background: #eef2f7; color: #4a5568;
   text-align: justify; white-space: pre-wrap; word-break: break-word;
+  touch-action: manipulation; /* 避免双击词汇条时缩放，双击留给重点标记 */
 }
 .mobile-app .vocab-item::before { content: '·'; position: absolute; left: 8px; color: #909399; font-weight: 700; }
 .mobile-app .vocab-item.marked { color: #ff1f1f; font-weight: 700; }
@@ -289,7 +304,7 @@
 
 /* 选中文字后浮出的查词按钮：贴选区右端、垂直居中（由 lookupToolPos 给 left/top），避开安卓原生选词工具栏；点它才打开查词卡片 */
 .mobile-app .lookup-tool {
-  position: absolute; z-index: 950;
+  position: absolute; z-index: 1100; /* 高于底部弹层 1000，笔记卡片内选中也能浮出查词条 */
   display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px;
   border: none; border-radius: 22px; background: #2d3748; color: #fff;
   font-size: 13px; line-height: 1; white-space: nowrap; cursor: pointer;
@@ -307,11 +322,30 @@
   width: 100%; max-height: 50%; overflow-y: auto; background: #fff;
   border-radius: 14px 14px 0 0; padding: 16px 14px calc(18px + env(safe-area-inset-bottom));
   box-shadow: 0 -4px 20px rgba(0,0,0,.15);
+  touch-action: pan-y; /* 纵向仍可滚动，横向留给笔记卡片左右滑动切换 */
+}
+.mobile-app .note-sheet-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: -4px 0 10px; padding-bottom: 8px; border-bottom: 1px solid #ebeef5;
+  font-size: 11px; color: #909399; -webkit-user-select: none; user-select: none;
+}
+.mobile-app .note-sheet-bar-right { display: flex; align-items: center; gap: 10px; }
+/* 收藏星标：对齐网页 NotePanel .fav-star 的金色 ★ */
+.mobile-app .note-fav-btn {
+  border: none; background: none; padding: 0 2px; font-size: 18px; line-height: 1;
+  color: #c9c4ba; cursor: pointer; -webkit-user-select: none; user-select: none;
+}
+.mobile-app .note-fav-btn.active { color: #f5b50a; text-shadow: 0 0 1px rgba(0, 0, 0, 0.25); }
+.mobile-app .sheet-card .note-en,
+.mobile-app .sheet-card .note-zh {
+  -webkit-user-select: text; user-select: text;
+  -webkit-touch-callout: none; /* 关闭 iOS 原生长按气泡，改用自定义长按菜单 */
 }
 .mobile-app .sheet-card .vocab-list { margin-top: 10px; }
 
-/* 选中查词顶部卡片（从上方滑入，复用 sheet-modal，无发音；最多占 2/3 屏高，底部至少留 1/3） */
-.mobile-app .word-sheet-modal { align-items: flex-start; animation: ll-fade-in 0.22s ease; }
+/* 选中查词顶部卡片（从上方滑入，复用 sheet-modal，点音标发音；最多占 2/3 屏高，底部至少留 1/3） */
+/* 查词卡叠在笔记卡片弹层之上：z-index 高于 .sheet-modal(1000)，底部笔记卡片保留可见 */
+.mobile-app .word-sheet-modal { align-items: flex-start; animation: ll-fade-in 0.22s ease; z-index: 1010; }
 .mobile-app .word-sheet {
   max-height: 66.66%;
   border-radius: 0 0 14px 14px;
@@ -350,8 +384,12 @@
   font-size: 12px; padding: 3px 10px; border-radius: 6px; cursor: pointer;
 }
 .mobile-app .word-entry-word { font-size: 1.15rem; font-weight: 700; color: #1e293b; margin-bottom: 6px; }
-/* 音标只展示文本、不发音，对齐网页 ManualWordCard 的 .card-phonetic 配色与行距 */
-.mobile-app .word-phonetic { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 0.8rem; color: #64748b; }
+/* 点音标发音，对齐网页 WordCard.vue 的 .card-phonetic / .phone / .phone-hit：
+   外层 .phone 作 flex item 撑行，内层 .phone-hit 为 inline，点击范围只聚焦音标文字本身 */
+.mobile-app .word-phonetic { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.mobile-app .word-phonetic .phone { font-size: 0.8rem; color: #64748b; font-family: 'Segoe UI', Arial, sans-serif; }
+.mobile-app .word-phonetic .phone-hit { cursor: pointer; transition: color 0.15s; }
+.mobile-app .word-phonetic .phone-hit:active { color: #1a73e8; }
 .mobile-app .word-defs { display: grid; grid-template-columns: max-content 1fr; column-gap: 0; row-gap: 0; }
 .mobile-app .word-def { display: contents; font-size: 0.85rem; line-height: 1.5; }
 .mobile-app .word-def-pos { color: #4b6cb7; font-weight: 600; font-size: 0.75rem; line-height: 1.7; }

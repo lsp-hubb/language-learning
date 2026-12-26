@@ -1,15 +1,17 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
-  loadBundle, getAudio, resetLocalCache, readTtsKey, normalizeTtsText,
+  loadBundle, getAudio, getArticleEdits, saveArticleEdits, getAllArticleEdits, applyUploadedEdits,
+  collectFolderArticleIds, resetLocalCache, readTtsKey, normalizeTtsText,
   splitParagraphs, indexAnnotations, indexStrokes, segmentParagraph,
-  parseNoteCards, findTextInParagraphs, normKey, normalizeQuery, compareArticlesByTitle, collectMarkedPanel,
+  parseNoteCards, findTextInParagraphs, normKey, normalizeQuery, normalizeQuotes, compareArticlesByTitle, collectMarkedPanel,
   segmentEnglishLine, locateTtsWords, searchSnippetParts,
 } from './data.js'
 import {
   lookupWord, fetchSuggestions, normalizeLookupText, isLongQuery, lookupErrorMessage,
 } from './lookup.js'
 import { getExpandedSelectionText } from '@shared/selectionText.js'
+import { createWordAudio, playWordAudio } from '@shared/wordTts.js'
 import { downloadArticleAudio, isArticleAudioReady, getArticleAudioStatus } from './edgeTtsClient.js'
 import appIcon from './assets/app-icon.png'
 
@@ -22,6 +24,8 @@ const loading = ref(true)
 const currentFolder = ref('root')
 const searchQuery = ref('')
 const readerArticle = ref(null)
+// 手机本机增量编辑（收藏 / 重点），与同步包基线叠加显示，供后续单篇 / 单文件夹回传电脑
+const articleEdits = ref({ favoriteAdd: [], favoriteDel: [], marks: {} })
 
 // 阅读偏好与阅读位置（本机 localStorage，不随同步包走；字号/字体用独立键，不与桌面网页共用）
 const LAST_ARTICLE_KEY = 'lastArticleId'
@@ -55,9 +59,10 @@ const showFolderDrawer = ref(false) // 点击标题打开的同文件夹目录�
 const drawerBodyEl = ref(null)
 const readerScrollEl = ref(null)
 const appEl = ref(null)
+const noteSheetEl = ref(null) // 笔记卡片弹层：其英文行同样支持长按选词查词
 let scrollTimer = null
 
-// ===== 选中查词（手机联网查有道，经 APK Bridge 代发；底部卡片，无发音）=====
+// ===== 选中查词（手机联网查有道，经 APK Bridge 代发；顶部卡片，点音标直连有道 dictvoice 发音）=====
 const showWordCard = ref(false)
 const lookupTool = ref('') // 选中文字后浮出的查词按钮（贴选区右端），存取到的词，点它才查词
 const lookupToolPos = ref({ left: 0, top: 0 }) // 相对 .mobile-app 的查词按钮坐标
@@ -75,9 +80,12 @@ const wordHasMainDef = computed(() =>
 const wordVisiblePrototypes = computed(() =>
   (wordResult.value.prototypes || []).filter((p) => (p.definitions?.length ?? 0) > 0 || !!p.translation))
 
-function openWordCard(text) {
-  activeMarkedNoteIndex.value = -1 // 查词无条件执行，先收起可能残留的笔记卡片
-  activeNote.value = null
+// keepNoteSheet = true 时保留底下的笔记卡片弹层，查词卡直接叠在本页显示（不跳走、不收起笔记卡片）
+function openWordCard(text, keepNoteSheet = false) {
+  if (!keepNoteSheet) {
+    activeMarkedNoteIndex.value = -1 // 查词无条件执行，先收起可能残留的笔记卡片
+    activeNote.value = null
+  }
   lookupTool.value = ''
   showWordCard.value = true
   wordQuery.value = text
@@ -125,10 +133,25 @@ function pickWordSuggestion(entry) {
   doWordLookup(entry)
 }
 
+// 查词发音：与网页 WordCard.vue 同源，直连有道 dictvoice（uk=1 / us=2），点英 / 美音标即播
+let wordAudioEl = null
+function stopWordPronunciation() {
+  if (!wordAudioEl) return
+  try { wordAudioEl.pause(); wordAudioEl.removeAttribute('src'); wordAudioEl.load() } catch (_) {}
+  wordAudioEl = null
+}
+function playWordPronunciation(word, accent) {
+  if (!word) return
+  stopWordPronunciation()
+  wordAudioEl = createWordAudio(word, accent)
+  playWordAudio(wordAudioEl)
+}
+
 function closeWordCard() {
   showWordCard.value = false
   wordSuggestions.value = []
   wordToken++
+  stopWordPronunciation()
   try { window.getSelection()?.removeAllRanges() } catch (_) { /* 清掉系统选中柄 */ }
 }
 
@@ -139,15 +162,46 @@ function closeWordCard() {
 // 区别只在网页是鼠标 mouseup 触发，手机是手松开屏幕（touchend / mouseup，selectionchange 在已松手时兜底防原生选择柄吞掉事件）。
 // 手指仍按着时绝不弹小工具，必须等松手离开屏幕（isTouching=false）且选区稳定 SELECTION_SETTLE_MS 后；
 // 拖柄期间 selectionchange 会不断重置计时器，避免刚选中还没来得及拖就弹出工具。
-// 另：触屏 touchend 后浏览器会合成 mousedown/mouseup，若当成新按压会清掉待弹计时
-// 且合成 mouseup 常被系统选词菜单吞掉，导致松手后再也不弹——故用时间窗忽略合成鼠标事件。
+// 另：触屏 touchend 后浏览器会合成 mousedown/mouseup，用 350ms 时间窗忽略紧随的合成鼠标事件；
+// 长按选词时部分 WebView 会在手指仍按着时提前派发 touchend（原生选词菜单接管 touch 序列），
+// 故以 holdSelectionPending 标记「长按已生成选区但尚未真正松手」，直到松手后的 mouseup /
+// 新 selectionchange 才允许排程，避免手按住不动 900ms 后查词条就自动冒出来。
+// 若 WebView 吞掉松手后的 mouseup，则用 HOLD_RELEASE_FALLBACK_MS 兜底（从提前 touchend 起算，
+// 给用户留出「按住选词→松手」的充足时间），避免长按后工具条永远不出现。
 const SELECTION_SETTLE_MS = 900
+const HOLD_SELECT_MS = 350
+const HOLD_RELEASE_FALLBACK_MS = 1600
 let selectionTimer = null
+let holdReleaseFallbackTimer = null
 let isTouching = false
 let isMouseDown = false
 let suppressSyntheticMouseUntil = 0
+let lastTouchStartAt = 0
+let lastTouchEndAt = 0
+let holdSelectionPending = false
+let holdReleaseAt = 0
+function clearHoldReleaseFallback() {
+  clearTimeout(holdReleaseFallbackTimer)
+  holdReleaseFallbackTimer = null
+}
+function armHoldReleaseFallback() {
+  clearHoldReleaseFallback()
+  holdReleaseFallbackTimer = setTimeout(() => {
+    if (holdSelectionPending && !isTouching && !isMouseDown) {
+      holdSelectionPending = false
+      holdReleaseAt = Date.now()
+      scheduleReaderSelection()
+    }
+  }, HOLD_RELEASE_FALLBACK_MS)
+}
+// 允许长按选词查词的两个区域：正文滚动区、笔记卡片弹层（重点词/正文点句弹出的英文行）
+function isLookupSelectionAllowed(el) {
+  if (view.value !== 'reader' || showWordCard.value || !el) return false
+  return !!(readerScrollEl.value?.contains(el) ||
+    (activeMarkedNoteIndex.value >= 0 && noteSheetEl.value?.contains(el)))
+}
 function scheduleReaderSelection() {
-  if (view.value !== 'reader' || activeTab.value !== 'body' || showWordCard.value) return
+  if (view.value !== 'reader' || showWordCard.value) return
   if (isTouching || isMouseDown) return // 手指仍按在屏幕上 / 鼠标未松开：不弹工具，等松手离开屏幕
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || !sel.toString().trim()) return
@@ -155,13 +209,13 @@ function scheduleReaderSelection() {
   selectionTimer = setTimeout(commitReaderSelection, SELECTION_SETTLE_MS)
 }
 function commitReaderSelection() {
-  if (view.value !== 'reader' || activeTab.value !== 'body' || showWordCard.value) return
+  if (view.value !== 'reader' || showWordCard.value) { lookupTool.value = ''; return }
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) { lookupTool.value = ''; return }
-  // 只响应正文区内的选中，避免输入框/卡片内的选区误触发
+  // 仅响应正文区或笔记卡片弹层内的选中，避免输入框/其他卡片内的选区误触发
   const node = sel.getRangeAt(0).commonAncestorContainer
   const el = node.nodeType === 1 ? node : node.parentElement
-  if (!readerScrollEl.value?.contains(el)) { lookupTool.value = ''; return }
+  if (!isLookupSelectionAllowed(el)) { lookupTool.value = ''; return }
   // 按网页算法取词（只读，不改选区），保留原生选择柄供用户继续拖动调整
   const text = getExpandedSelectionText()
   if (!text) { lookupTool.value = ''; return }
@@ -179,12 +233,26 @@ function commitReaderSelection() {
   lookupToolPos.value = { left, top }
   lookupTool.value = text
 }
+// 选区是否落在笔记卡片弹层内（用于查词时保留该弹层，不关闭当前页面）
+function selectionInsideNoteSheet() {
+  try {
+    const sel = window.getSelection()
+    if (!sel || sel.rangeCount === 0) return false
+    const node = sel.getRangeAt(0).commonAncestorContainer
+    const el = node.nodeType === 1 ? node : node.parentElement
+    return !!(noteSheetEl.value && el && noteSheetEl.value.contains(el))
+  } catch (_) {
+    return false
+  }
+}
 // 点「查词」条 → 打开查词卡片；优先按当前选区重新取词（用户可能刚拖过柄），回退到记录的词
 function onLookupToolClick() {
+  const inNoteSheet = selectionInsideNoteSheet()
   const text = getExpandedSelectionText() || lookupTool.value
   hideLookupTool()
   if (!text) return
-  openWordCard(text)
+  // 从笔记卡片里查词：保留该卡片，查词卡直接叠在本页显示
+  openWordCard(text, inNoteSheet)
   try { window.getSelection()?.removeAllRanges() } catch (_) { /* 关闭系统选词菜单，避免遮挡卡片 */ }
 }
 function hideLookupTool() {
@@ -225,19 +293,34 @@ let swipeBlocked = false // 选词 / 选区变化期间禁用滑动，避免与�
 // 选区变化：只标记「本次触碰在选词」禁用滑动切页并排程查词；
 // 拖动过程中不改写选区（与网页一致：只在 mouseup / 手松开后补全一次），避免选区反复跳变。
 function onReaderSelection() {
-  if (view.value !== 'reader' || activeTab.value !== 'body' || showWordCard.value) return
+  if (view.value !== 'reader' || showWordCard.value) return
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || !sel.toString().trim()) { hideLookupTool(); return }
   // 选区发生变化（含原生选择柄拖动，安卓常不派发 touchstart）先收起小工具，稳定后重新定位
   hideLookupTool()
-  if (isTouching) swipeBlocked = true
-  // 手指仍按着（含拖动原生选择柄）时 scheduleReaderSelection 直接返回，不排程；
-  // 拖柄产生的 selectionchange 会持续刷新 swipeBlocked，但不会弹卡
+  if (isTouching) {
+    swipeBlocked = true
+    // 长按（>=350ms）期间选区已生成：标记须等真正松手后再弹
+    if (Date.now() - lastTouchStartAt >= HOLD_SELECT_MS) holdSelectionPending = true
+    return
+  }
+  // 长按触发选词、系统先发 touchend 再派发 selectionchange 时手指仍按着，不排程；
+  // 已确认松手（holdReleaseAt > 0）后拖柄产生的选区变化不受此限制
+  if (!holdReleaseAt && Date.now() - lastTouchStartAt >= HOLD_SELECT_MS && Date.now() - lastTouchEndAt < 400) {
+    holdSelectionPending = true
+    return
+  }
+  // 松手后拖动原生选择柄产生的新选区变化：解除长按等待，稳定后弹工具
+  holdSelectionPending = false
   scheduleReaderSelection()
 }
 function onReaderTouchStart(e) {
   isTouching = true
-  suppressSyntheticMouseUntil = Date.now() + 1000
+  lastTouchStartAt = Date.now()
+  holdSelectionPending = false
+  holdReleaseAt = 0
+  clearHoldReleaseFallback()
+  suppressSyntheticMouseUntil = Date.now() + 350
   hideLookupTool() // 再次触碰（点空白 / 拖柄 / 点小工具前）先收起小工具，松手稳定后再重新浮现
   swipeBlocked = false
   const t = e.touches?.length === 1 ? e.touches[0] : null
@@ -252,7 +335,8 @@ function onReaderTouchStart(e) {
 }
 function onReaderTouchEnd(e) {
   isTouching = false
-  suppressSyntheticMouseUntil = Date.now() + 1000
+  lastTouchEndAt = Date.now()
+  suppressSyntheticMouseUntil = Date.now() + 350
   if (swipeCandidate && !swipeBlocked && !anyOverlayOpen()) {
     const t = e.changedTouches?.[0]
     const sel = window.getSelection()
@@ -266,16 +350,32 @@ function onReaderTouchEnd(e) {
   }
   swipeCandidate = false
   swipeBlocked = false
-  scheduleReaderSelection()
+  // 长按选词期间系统提前派发的 touchend 不算真正松手；短按松手才直接排程
+  if (Date.now() - lastTouchStartAt >= HOLD_SELECT_MS) {
+    holdSelectionPending = true
+    armHoldReleaseFallback()
+  } else {
+    holdSelectionPending = false
+    scheduleReaderSelection()
+  }
 }
 function onReaderMouseDown() {
   if (Date.now() < suppressSyntheticMouseUntil) return
   isMouseDown = true
+  clearHoldReleaseFallback()
   hideLookupTool()
 }
 function onReaderMouseUp() {
-  if (Date.now() < suppressSyntheticMouseUntil) return
+  // 长按时提前 touchend 后的 mouseup 是确认「手指真正松开」的关键信号，不能被 350ms 合成窗吞掉；
+  // 短按的合成 mouseup 仍按时间窗忽略
+  const holdRelease = holdSelectionPending && Date.now() - lastTouchStartAt >= HOLD_SELECT_MS
+  if (!holdRelease && Date.now() < suppressSyntheticMouseUntil) return
   isMouseDown = false
+  clearHoldReleaseFallback()
+  if (holdSelectionPending) {
+    holdSelectionPending = false
+    holdReleaseAt = Date.now()
+  }
   scheduleReaderSelection()
 }
 
@@ -286,9 +386,128 @@ watch(noteMode, (v) => {
   localStorage.setItem(NOTE_MODE_KEY, v ? '1' : '0')
   if (!v) activeMarkedNoteIndex.value = -1 // 关闭开关时收起已弹出的笔记卡片
 })
+// 退出阅读页（返回键 / 首页按钮）立即停播、取消在途下载并释放本篇预热音频，列表页不再占内存
+watch(view, (v) => {
+  if (v !== 'reader') { stopReading(); ttsCancel.value = true; clearAudioPrefetch() }
+})
 
 // ===== 朗读状态（单音色 Andrew，本地 audio.json + 手机在线合成）=====
-const audio = new Audio()
+// 对齐网页 useReadAloud.play()：每次播放新建 Audio(blobUrl)，避免安卓 WebView 复用同一元素
+// 反复改 src / revokeObjectURL 后媒体播放器卡在旧状态导致「没声音」
+const PREFETCH_LIMIT_BYTES = 30 * 1024 * 1024 // 超过 30 MB 自动降级为当前段前后各 1 段滚动窗口
+let audio = null
+let playToken = 0          // 每次起播 / 停止递增，作废旧的 play 超时回调
+let playWatchdog = 0       // audio.play() 挂起兜底计时器
+let audioPrefetch = null   // 当前文章内存预热：{ articleId, rolling, items: Map<idx, {key, blobUrl, words}|null> }
+let prefetchSeq = 0        // 换文章时作废旧预热任务
+function clearPlayWatchdog() {
+  if (playWatchdog) { clearTimeout(playWatchdog); playWatchdog = 0 }
+}
+function clearAudioPrefetch() {
+  prefetchSeq++
+  const old = audioPrefetch
+  audioPrefetch = null
+  if (!old) return
+  for (const item of old.items.values()) {
+    if (item?.blobUrl) { try { URL.revokeObjectURL(item.blobUrl) } catch (_) {} }
+  }
+}
+function getCachedAudio(idx) {
+  if (!audioPrefetch || audioPrefetch.articleId !== readerArticle.value?.id) return undefined
+  return audioPrefetch.items.get(idx)
+}
+function setCachedAudio(idx, item) {
+  if (!audioPrefetch || audioPrefetch.articleId !== readerArticle.value?.id) {
+    audioPrefetch = { articleId: readerArticle.value?.id, rolling: false, items: new Map() }
+  }
+  audioPrefetch.items.set(idx, item)
+}
+// 打开文章即预热段落音频为 blob URL 常驻内存，换段随用即读；
+// 只留 words 与 blobUrl、不留 base64 原串以省内存；首段优先、每 4 段让出主线程保持界面流畅。
+// 估算总量超过 30 MB 时降级为「当前段前后各 1 段」滚动窗口，避免大文章撑爆手机内存。
+async function prefetchArticleAudio() {
+  const articleId = readerArticle.value?.id
+  const paragraphs = paraList.value
+  if (!articleId || !paragraphs.length) return
+  const seq = ++prefetchSeq
+  const cache = { articleId, rolling: false, items: new Map() }
+  audioPrefetch = cache
+  // 第一遍只估算总字节，不驻留 base64 字符串
+  let totalBytes = 0
+  for (let i = 0; i < paragraphs.length; i++) {
+    if (seq !== prefetchSeq || audioPrefetch !== cache) return
+    const key = await readTtsKey(normalizeTtsText(paragraphs[i]))
+    const payload = await getAudio(key)
+    if (payload?.audio) totalBytes += Math.round((payload.audio.length * 3) / 4)
+  }
+  if (seq !== prefetchSeq || audioPrefetch !== cache) return
+  cache.rolling = totalBytes > PREFETCH_LIMIT_BYTES
+  const center = Math.max(0, playingPara.value)
+  const order = cache.rolling
+    ? [center - 1, center, center + 1].filter((i) => i >= 0 && i < paragraphs.length)
+    : [0, ...Array.from({ length: paragraphs.length - 1 }, (_, i) => i + 1)]
+  for (let i = 0; i < order.length; i++) {
+    if (seq !== prefetchSeq || audioPrefetch !== cache) return
+    const idx = order[i]
+    const key = await readTtsKey(normalizeTtsText(paragraphs[idx]))
+    const payload = await getAudio(key)
+    if (seq !== prefetchSeq || audioPrefetch !== cache) return
+    cache.items.set(idx, payload?.audio
+      ? { key, blobUrl: URL.createObjectURL(base64ToBlob(payload.audio, 'audio/mpeg')), words: payload.words || [] }
+      : null)
+    if (!cache.rolling && i > 0 && i % 4 === 0) await new Promise((r) => setTimeout(r, 0))
+  }
+}
+// 滚动窗口模式换段时：释放窗口外 blob URL，补齐窗口内缺失段
+async function syncPrefetchWindow(centerIdx) {
+  const cache = audioPrefetch
+  if (!cache?.rolling || cache.articleId !== readerArticle.value?.id) return
+  const seq = prefetchSeq
+  const keep = new Set([centerIdx - 1, centerIdx, centerIdx + 1])
+  for (const [idx, item] of cache.items) {
+    if (keep.has(idx)) continue
+    cache.items.delete(idx)
+    if (item?.blobUrl) { try { URL.revokeObjectURL(item.blobUrl) } catch (_) {} }
+  }
+  const paragraphs = paraList.value
+  for (const idx of keep) {
+    if (idx < 0 || idx >= paragraphs.length || cache.items.has(idx)) continue
+    const key = await readTtsKey(normalizeTtsText(paragraphs[idx]))
+    if (seq !== prefetchSeq || audioPrefetch !== cache) return
+    const payload = await getAudio(key)
+    if (seq !== prefetchSeq || audioPrefetch !== cache) return
+    cache.items.set(idx, payload?.audio
+      ? { key, blobUrl: URL.createObjectURL(base64ToBlob(payload.audio, 'audio/mpeg')), words: payload.words || [] }
+      : null)
+  }
+}
+// 系统内存紧张（原生 onTrimMemory / onLowMemory 回调）：立即停播并释放预热音频
+window.__onMobileLowMemory = () => {
+  if (!audioPrefetch) return
+  stopReading()
+  clearAudioPrefetch()
+  showToast('系统内存紧张，已释放音频缓存')
+}
+function newAudioPlayer(url) {
+  const a = new Audio(url)
+  a.onended = handleAudioEnded
+  a.onerror = () => {
+    if (audio !== a) return
+    showToast('音频播放失败，请重试或重新下载音频')
+    stopReading()
+  }
+  return a
+}
+function releaseAudioPlayer() {
+  clearPlayWatchdog()
+  if (!audio) return
+  audio.pause()
+  audio.onended = null
+  audio.onerror = null
+  audio.onloadedmetadata = null
+  // blobUrl 统一由 audioPrefetch 持有，换段不能 revoke，否则预热缓存会被破坏
+  audio = null
+}
 const isPlaying = ref(false)
 const playingPara = ref(-1)
 const currentWord = ref('')
@@ -362,13 +581,20 @@ function formatAudioSize(bytes) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   return `${(n / 1024 / 1024).toFixed(2)} MB`
 }
-let wordRafId = 0
+let wordTimerId = 0
+// 息屏时 WebView 会暂停 requestAnimationFrame，故逐词高亮 / 单句到点停止改用 setInterval
+// （配合原生 PARTIAL_WAKE_LOCK 保活，息屏仍能持续更新并触发段落续播）
+function setNativeReadingActive(active) {
+  try { window.NativeBridge?.setReadingActive?.(!!active) } catch (_) { /* 桌面预览无 Bridge */ }
+}
 let lastWordIdx = -1 // 上次已高亮的词下标，与网页 useReadAloud.current.lastIdx 同源
 let currentLocatedWords = [] // 当前段词时间戳（逐词高亮 + 逐句 seek 共用）
 let currentSentences = []    // 当前段句子起始时间（逐句跳转）
 
 onMounted(async () => {
   window.__onMobileBack = goBack // 供 APK 原生 onBackPressed 调用，返回是否消费本次返回
+  window.__onMobilePlaybackTick = onNativePlaybackTick // 供 APK 息屏续播看门狗调用
+  window.__mobileUploadReady = handleMobileUploadReady // 供 APK 扫码回传后触发
   try {
     bundle.value = await loadBundle()
     // 对齐网页：打开软件 / 刷新页面直接回到上次阅读的文章与滚动位置
@@ -384,6 +610,7 @@ onMounted(async () => {
   }
   await nextTick()
   applyReaderScroll()
+  applyFolderScroll()
   refreshRedOverlay()
   bindRedResizeObserver()
   document.addEventListener('selectionchange', onReaderSelection)
@@ -396,10 +623,17 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopReading()
+  clearAudioPrefetch()
+  stopWordPronunciation()
   ttsCancel.value = true
   stopAudioStatusTimer()
+  clearTimeout(folderScrollTimer)
   if (redResizeObserver) redResizeObserver.disconnect()
   delete window.__onMobileBack
+  delete window.__onMobilePlaybackTick
+  delete window.__onMobileLowMemory
+  delete window.__mobileUploadReady
+  delete window.__mobileUploadCb
   document.removeEventListener('selectionchange', onReaderSelection)
   document.removeEventListener('touchstart', onReaderTouchStart)
   document.removeEventListener('mousedown', onReaderMouseDown)
@@ -407,7 +641,9 @@ onUnmounted(() => {
   document.removeEventListener('touchcancel', onReaderTouchEnd)
   document.removeEventListener('mouseup', onReaderMouseUp)
   clearTimeout(selectionTimer)
+  clearHoldReleaseFallback()
   clearTimeout(wordSuggestTimer)
+  clearTimeout(noteAnnotClickTimer)
 })
 
 // ===== 文件夹 / 文章列表 =====
@@ -469,7 +705,31 @@ function englishSegs(text) {
   return segmentEnglishLine(text, paragraphs.value, annIndex.value, redIndex.value)
 }
 
+// 文件夹页滚动位置按 folderId 记住（退出文件夹 / 从阅读页返回时直接跳回上次位置）
+const folderScrollKey = (id) => `folderScroll:${id || 'root'}`
+const homeListEl = ref(null)
+let folderScrollTimer = null
+function saveFolderScroll() {
+  const el = homeListEl.value
+  if (!el) return
+  localStorage.setItem(folderScrollKey(currentFolder.value), String(Math.round(el.scrollTop || 0)))
+}
+function onHomeListScroll() {
+  clearTimeout(folderScrollTimer)
+  folderScrollTimer = setTimeout(saveFolderScroll, 150)
+}
+function applyFolderScroll() {
+  const el = homeListEl.value
+  if (!el) return
+  el.scrollTop = Number(localStorage.getItem(folderScrollKey(currentFolder.value)) || 0) || 0
+}
+watch([view, currentFolder, cleanQuery], ([v, , q]) => {
+  if (v !== 'home' || q) return
+  nextTick(applyFolderScroll)
+})
+
 function openFolder(id) {
+  saveFolderScroll() // 立即落地当前文件夹位置，避免防抖窗口内切走丢失
   currentFolder.value = id
   searchQuery.value = ''
   localStorage.removeItem(LAST_ARTICLE_KEY)
@@ -502,7 +762,13 @@ function openFolderDrawer() {
 
 function openArticle(a) {
   readerArticle.value = a
+  articleEdits.value = { favoriteAdd: [], favoriteDel: [], marks: {} }
+  getArticleEdits(a.id).then((edits) => {
+    if (readerArticle.value?.id === a.id) articleEdits.value = edits
+  }).catch(() => { /* 本机编辑读取失败时按同步包基线显示 */ })
   paraList.value = splitParagraphs(a.content)
+  ttsCancel.value = true // 取消上一篇文章在途的在线合成，避免写回旧文章缓存
+  clearAudioPrefetch()
   view.value = 'reader'
   activeTab.value = 'body'
   activeNote.value = null
@@ -511,6 +777,7 @@ function openArticle(a) {
   localStorage.setItem(LAST_ARTICLE_KEY, a.id)
   stopReading()
   refreshAudioReady()
+  prefetchArticleAudio()
   nextTick(applyReaderScroll)
 }
 
@@ -527,9 +794,9 @@ function goBack() {
   if (showSettings.value) { showSettings.value = false; return true }
   if (showFolderDrawer.value) { showFolderDrawer.value = false; return true }
   if (lookupTool.value) { hideLookupTool(); return true }
+  if (showWordCard.value) { closeWordCard(); return true } // 查词卡叠在笔记卡片之上时，先关查词卡再回到底下的页面
   if (activeNote.value) { activeNote.value = null; return true }
   if (activeMarkedNoteIndex.value >= 0) { activeMarkedNoteIndex.value = -1; return true }
-  if (showWordCard.value) { closeWordCard(); return true }
   if (view.value === 'reader') {
     if (activeTab.value === 'marked') { switchReaderTab('body'); return true }
     backHome()
@@ -587,12 +854,12 @@ const redOverlayHeight = ref(0)
 const redRenderTick = ref(0)
 let redResizeObserver = null
 
-function redTextLineGeom(t) {
+function redTextLineGeoms(t) {
   const c = redOverlayEl.value
-  if (!t || !c || t.start == null || t.end == null) return null
+  if (!t || !c || t.start == null || t.end == null) return []
   const container = c.parentElement
   const block = container?.querySelectorAll('.para')[t.pIdx - 1]
-  if (!block) return null
+  if (!block) return []
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false)
   let node, nodeStart = 0, startNode, startOff, endNode, endOff
   while ((node = walker.nextNode())) {
@@ -609,25 +876,39 @@ function redTextLineGeom(t) {
     }
     nodeStart += len
   }
-  if (!startNode || !endNode) return null
+  if (!startNode || !endNode) return []
   const r = document.createRange()
   try {
     r.setStart(startNode, startOff)
     r.setEnd(endNode, endOff)
   } catch {
-    return null
+    return []
   }
   const rects = Array.from(r.getClientRects()).filter((x) => x.width >= 0.5 && x.height >= 0.5)
-  if (!rects.length) return null
-  // 批注 / 高亮把同一视觉行切成多个 span，按行 top 归合并取首行，合并碎片避免红线被切断
-  const firstTop = rects[0].top
-  const lineRects = rects.filter((x) => Math.abs(x.top - firstTop) <= 3)
-  const x1 = Math.min(...lineRects.map((x) => x.left))
-  const x2 = Math.max(...lineRects.map((x) => x.right))
-  const bottom = Math.max(...lineRects.map((x) => x.bottom))
-  const lineH = Math.max(...lineRects.map((x) => x.height))
+  if (!rects.length) return []
+  // 批注 / 高亮把同一视觉行切成多个 span，按行 top 归组合并碎片避免红线被切断；
+  // 桌面导入的红线区间在手机窄屏会折成多个视觉行，必须逐行返回，不能只取首行，
+  // 否则跨行后的红线直接丢失（高亮 / 下划线是内联 span，浏览器自动逐行续画，无此问题）。
+  const groups = []
+  for (const rect of rects) {
+    const g = groups.find((x) => Math.abs(x.top - rect.top) <= 3)
+    if (g) {
+      g.left = Math.min(g.left, rect.left)
+      g.right = Math.max(g.right, rect.right)
+      g.bottom = Math.max(g.bottom, rect.bottom)
+      g.height = Math.max(g.height, rect.height)
+    } else {
+      groups.push({ top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom, height: rect.height })
+    }
+  }
+  groups.sort((a, b) => a.top - b.top)
   const cr = c.getBoundingClientRect()
-  return { x1: x1 - cr.left, x2: x2 - cr.left, y: bottom - cr.top + RED_LINE_GAP, h: lineH }
+  return groups.map((g) => ({
+    x1: g.left - cr.left,
+    x2: g.right - cr.left,
+    y: g.bottom - cr.top + RED_LINE_GAP,
+    h: g.height,
+  }))
 }
 
 const renderedRedLines = computed(() => {
@@ -637,26 +918,28 @@ const renderedRedLines = computed(() => {
   for (const rec of articleStrokes.value) {
     for (let i = 0; i < (rec.strokes || []).length; i++) {
       const s = rec.strokes[i]
-      const g = s.t ? redTextLineGeom(s.t) : null
-      if (!g) continue
-      const xFrom = Math.min(g.x1, g.x2)
-      const xTo = Math.max(g.x1, g.x2)
-      if (xTo - xFrom < 1) continue
-      let d = ''
-      for (let x = xFrom; x <= xTo; x++) {
-        const y = g.y + RED_WAVY_AMP * Math.cos((2 * Math.PI * (x - xFrom)) / RED_WAVY_WAVELEN)
-        d += (d ? ' L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1)
+      const geoms = s.t ? redTextLineGeoms(s.t) : []
+      for (let li = 0; li < geoms.length; li++) {
+        const g = geoms[li]
+        const xFrom = Math.min(g.x1, g.x2)
+        const xTo = Math.max(g.x1, g.x2)
+        if (xTo - xFrom < 1) continue
+        let d = ''
+        for (let x = xFrom; x <= xTo; x++) {
+          const y = g.y + RED_WAVY_AMP * Math.cos((2 * Math.PI * (x - xFrom)) / RED_WAVY_WAVELEN)
+          d += (d ? ' L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1)
+        }
+        const lineH = g.h || 24
+        const bottom = g.y - RED_LINE_GAP
+        items.push({
+          key: `${rec.articleId}-${i}-${s.t.pIdx}-${s.t.start}-l${li}`,
+          d,
+          bgX: xFrom - 2,
+          bgY: bottom - lineH,
+          bgW: xTo - xFrom + 4,
+          bgH: lineH,
+        })
       }
-      const lineH = g.h || 24
-      const bottom = g.y - RED_LINE_GAP
-      items.push({
-        key: `${rec.articleId}-${i}-${s.t.pIdx}-${s.t.start}`,
-        d,
-        bgX: xFrom - 2,
-        bgY: bottom - lineH,
-        bgW: xTo - xFrom + 4,
-        bgH: lineH,
-      })
     }
   }
   return items
@@ -686,21 +969,41 @@ function bindRedResizeObserver() {
   for (const el of container.querySelectorAll('.para')) redResizeObserver.observe(el)
 }
 
-// 文章 / 字号 / 字体 / 标签切换后重算覆盖层尺寸与行矩形；数据变化也触发重绘
-watch([readerArticle, fontSize, fontKey, activeTab, view, articleStrokes], async () => {
+// 与网页 NotePanel.noteSignature 同源：收藏是 {english, chinese, vocabItems} 内容拷贝
+function noteSignature(n) {
+  return JSON.stringify({ e: n?.english, c: n?.chinese, v: n?.vocabItems || [] })
+}
+// 同步包基线 + 手机本机增量编辑叠加后的收藏 / 重点
+const effectiveFavorites = computed(() => {
+  const del = new Set(articleEdits.value.favoriteDel || [])
+  const base = (readerArticle.value?.noteFavorites || []).filter((f) => !del.has(noteSignature(f)))
+  return [...base, ...(articleEdits.value.favoriteAdd || [])]
+})
+// 文章 / 字号 / 字体 / 标签 / 批注 / 收藏加粗切换后重算覆盖层尺寸与逐行矩形；
+// 批注与收藏加粗会改变折行位置，故同样纳入监听，避免红线跨行后与新行错位
+watch([readerArticle, fontSize, fontKey, activeTab, view, articleStrokes, articleAnnotations, effectiveFavorites], async () => {
   await nextTick()
   refreshRedOverlay()
   bindRedResizeObserver()
 })
-const marks = computed(() => readerArticle.value?.marks || {})
+const effectiveMarks = computed(() => ({
+  ...(readerArticle.value?.marks || {}),
+  ...(articleEdits.value.marks || {}),
+}))
+const marks = computed(() => effectiveMarks.value)
 const readParagraphs = computed(() => new Set(readerArticle.value?.readParagraphs || []))
 const paragraphs = computed(() => readerArticle.value ? splitParagraphs(readerArticle.value.content) : [])
 // 段号判定与网页 ArticleReader.paragraphIsNumbered 一致：仅段尾（去尾部空白后）为英文句号 . 的行
 // 计入「第N段」并显示段号，无句号的标题行不编号、不占计数；仅显示层，不改 paragraphs 下标口径
 const paragraphIsNumbered = computed(() => paragraphs.value.map((p) => p.trimEnd().endsWith('.')))
-// 网页「收藏」面板里的三类只读数据（重点词汇 / 收藏句子 / 批注），数据全来自同步包
+// 网页「收藏」面板里的三类数据（重点词汇 / 收藏句子 / 批注），收藏与重点叠加手机本机编辑
 const markedPanel = computed(() =>
-  readerArticle.value ? collectMarkedPanel(readerArticle.value, articleAnnotations.value)
+  readerArticle.value
+    ? collectMarkedPanel({
+      ...readerArticle.value,
+      noteFavorites: effectiveFavorites.value,
+      marks: effectiveMarks.value,
+    }, articleAnnotations.value)
     : { markedItems: [], favoriteList: [], annotationItems: [] }
 )
 // 「批注」标签：对齐网页收藏批注（双栏、每格只放被标注原文、注释藏在悬停卡片里）；
@@ -775,13 +1078,162 @@ function isMarked(noteIdx, vocab) {
 }
 
 // 点击「重点」里的词汇 → 底部弹出它所属笔记卡片（最多半屏、可滚动）
+const markedNoteCards = computed(() => noteCardsWithVocab())
 const activeMarkedNoteIndex = ref(-1)
 const activeMarkedNote = computed(() =>
-  activeMarkedNoteIndex.value >= 0 ? noteCardsWithVocab()[activeMarkedNoteIndex.value] || null : null
+  activeMarkedNoteIndex.value >= 0 ? markedNoteCards.value[activeMarkedNoteIndex.value] || null : null
 )
 function openMarkedCard(noteIndex) {
   activeNote.value = null
   activeMarkedNoteIndex.value = noteIndex
+}
+
+async function persistArticleEdits() {
+  try { await saveArticleEdits(readerArticle.value?.id, articleEdits.value) }
+  catch (err) {
+    console.error('[mobile] 保存本机收藏/重点失败', err)
+    showToast('本机保存失败：' + (err?.name || err?.message || '请重试'))
+  }
+}
+// 收藏按钮：对齐网页 NotePanel 的 ★ 星标与 {english, chinese, vocabItems} 内容拷贝口径
+function isNoteFavorited(noteIdx) {
+  const n = markedNoteCards.value[noteIdx]
+  if (!n) return false
+  const sig = noteSignature(n)
+  return effectiveFavorites.value.some((f) => noteSignature(f) === sig)
+}
+function toggleNoteFavorite() {
+  const noteIdx = activeMarkedNoteIndex.value
+  const n = markedNoteCards.value[noteIdx]
+  if (!n) return
+  const sig = noteSignature(n)
+  const edits = articleEdits.value
+  const add = (edits.favoriteAdd || []).filter((f) => noteSignature(f) !== sig)
+  const del = (edits.favoriteDel || []).filter((s) => s !== sig)
+  const inBase = (readerArticle.value?.noteFavorites || []).some((f) => noteSignature(f) === sig)
+  if (isNoteFavorited(noteIdx)) {
+    // 原本属于同步包基线的收藏记一条删除；仅本机新增的直接从增量里移除
+    if (inBase) del.push(sig)
+  } else if (!inBase) {
+    // 基线已有只需撤销删除标记，不再重复 push 造成双份
+    add.push({ english: n.english, chinese: n.chinese, vocabItems: (n.vocabItems || []).slice() })
+  }
+  articleEdits.value = { ...edits, favoriteAdd: add, favoriteDel: del }
+  persistArticleEdits()
+}
+function toggleVocabMark(noteIdx, vocab) {
+  const key = `${noteIdx}__${vocab}`
+  articleEdits.value = {
+    ...articleEdits.value,
+    marks: { ...(articleEdits.value.marks || {}), [key]: !effectiveMarks.value[key] },
+  }
+  persistArticleEdits()
+}
+// 双击词汇条切换重点标记（单击 / 长按留给选词查词，避免误触）
+let lastVocabTap = { key: '', at: 0 }
+function onVocabItemTap(noteIdx, vocab) {
+  const key = `${noteIdx}__${vocab}`
+  const now = Date.now()
+  if (lastVocabTap.key === key && now - lastVocabTap.at <= 320) {
+    lastVocabTap = { key: '', at: 0 }
+    hideLookupTool()
+    try { window.getSelection()?.removeAllRanges() } catch (_) {}
+    toggleVocabMark(noteIdx, vocab)
+    return
+  }
+  lastVocabTap = { key, at: now }
+}
+// 笔记卡片弹层左右滑动切换上一篇 / 下一篇（沿用 SWIPE_MIN_DX 阈值，到头停住）
+let noteSheetStartX = 0
+let noteSheetStartY = 0
+let noteSheetTracking = false
+let noteSheetSwipedUntil = 0
+function switchMarkedNote(delta) {
+  const total = markedNoteCards.value.length
+  if (total <= 1) return
+  const next = Math.max(0, Math.min(total - 1, activeMarkedNoteIndex.value + delta))
+  if (next !== activeMarkedNoteIndex.value) activeMarkedNoteIndex.value = next
+}
+function onNoteSheetTouchStart(e) {
+  const t = e.touches?.length === 1 ? e.touches[0] : null
+  noteSheetTracking = !!t
+  if (t) {
+    noteSheetStartX = t.clientX
+    noteSheetStartY = t.clientY
+  }
+}
+function onNoteSheetTouchEnd(e) {
+  if (!noteSheetTracking) return
+  noteSheetTracking = false
+  if (swipeBlocked) return // 长按选词 / 拖选择柄期间不切卡片
+  const t = e.changedTouches?.[0]
+  if (!t) return
+  const dx = t.clientX - noteSheetStartX
+  const dy = t.clientY - noteSheetStartY
+  if (Math.abs(dx) >= SWIPE_MIN_DX && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    noteSheetSwipedUntil = Date.now() + 400 // 吞掉滑动尾随的合成 click，避免误开批注详情
+    switchMarkedNote(dx < 0 ? 1 : -1)
+  }
+}
+function onNoteSheetTouchCancel() {
+  noteSheetTracking = false
+}
+const NOTE_EN_DOUBLE_TAP_MS = 320
+let noteAnnotClickTimer = 0
+function onNoteSheetAnnotClick(note) {
+  if (Date.now() < noteSheetSwipedUntil || Date.now() < noteEnDoubleTapUntil) return
+  try {
+    const sel = window.getSelection()
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return // 正在选中查词，不弹批注详情
+  } catch (_) { /* 忽略选区读取异常 */ }
+  // 延后到双击窗口之后，让双击带批注的英文行也能直接复制整行
+  clearTimeout(noteAnnotClickTimer)
+  const target = note || null
+  noteAnnotClickTimer = setTimeout(() => { activeNote.value = target }, NOTE_EN_DOUBLE_TAP_MS)
+}
+watch(activeMarkedNoteIndex, () => { hideLookupTool(); clearTimeout(noteAnnotClickTimer) }) // 关闭或切换笔记卡片时收起查词条
+
+// 笔记卡片英文行双击直接复制整行英文；长按/拖动选词只走查词条，不再弹长按菜单
+let lastNoteEnTapAt = 0
+let noteEnDoubleTapUntil = 0
+function onNoteEnClick() {
+  // 正在选中查词时不算双击
+  try {
+    const sel = window.getSelection()
+    if (sel && !sel.isCollapsed && sel.toString().trim()) { lastNoteEnTapAt = 0; return }
+  } catch (_) { /* 忽略选区读取异常 */ }
+  const now = Date.now()
+  if (now - lastNoteEnTapAt <= NOTE_EN_DOUBLE_TAP_MS) {
+    lastNoteEnTapAt = 0
+    noteEnDoubleTapUntil = now + 500 // 吞掉双击尾随的单次点击，避免误开批注详情
+    clearTimeout(noteAnnotClickTimer)
+    copyMarkedNoteEnglish()
+    return
+  }
+  lastNoteEnTapAt = now
+}
+async function copyMarkedNoteEnglish() {
+  const text = activeMarkedNote.value?.english || ''
+  hideLookupTool()
+  if (!text) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      ta.remove()
+    }
+    showToast('已复制英文行')
+  } catch (_) {
+    showToast('复制失败，请长按选中后手动复制')
+  }
+  try { window.getSelection()?.removeAllRanges() } catch (_) { /* 清掉系统选中柄 */ }
 }
 
 // 笔记卡片红线波浪相位对齐：同一红线段被批注切成多个 span 时，
@@ -825,13 +1277,14 @@ function onSegClick(seg) {
 
 // ===== 朗读：按段取本地音频逐段播放，word boundary 驱动逐词高亮 =====
 function clearWordTimer() {
-  if (wordRafId) { cancelAnimationFrame(wordRafId); wordRafId = 0 }
+  if (wordTimerId) { clearInterval(wordTimerId); wordTimerId = 0 }
 }
 
 function stopReading() {
-  audio.pause()
-  audio.src = ''
+  playToken++
+  releaseAudioPlayer()
   isPlaying.value = false
+  setNativeReadingActive(false)
   playingPara.value = -1
   currentWord.value = ''
   readingRange.value = null
@@ -880,6 +1333,7 @@ function scrollReadingWord() {
 // 与网页 useReadAloud.tick 同源：Edge WordBoundary offset 单调不减，
 // 找最后一个已开始的词（+40ms 提前点亮，观感更跟音频），高亮持续到下一词，词间不闪断。
 function updateWordHighlight() {
+  if (!audio) return
   const t = audio.currentTime * 1000
   const words = currentLocatedWords
   let idx = -1
@@ -907,66 +1361,120 @@ function updateWordHighlight() {
     : { english: '', chinese: '' }
 }
 
-function wordTick() {
-  updateWordHighlight()
-  if (!audio.paused && !audio.ended) wordRafId = requestAnimationFrame(wordTick)
+// audio.play() 在 Android WebView 首次播放时偶发 Promise 永久挂起（无 error 回调、界面卡在播放条），
+// 这里统一起播：成功后才开原生保活与逐词高亮；超过 4s 未 settle 则重建 Audio 重试一次。
+function startAudioPlayback(player, token, fallbackIdx, retryOnStall = true) {
+  clearPlayWatchdog()
+  // 起播同步栈内即申请原生保活 + 启动续播看门狗，不等待 play() Promise
+  // （息屏时 Promise 可能未 resolve，但音频仍在播）
+  setNativeReadingActive(true)
+  let settled = false
+  const onPlaying = () => {
+    if (token !== playToken || audio !== player) return
+    settled = true
+    clearPlayWatchdog()
+    isPlaying.value = true
+    clearWordTimer()
+    lastWordIdx = -1
+    wordTimerId = setInterval(updateWordHighlight, 50)
+  }
+  const onFail = (e) => {
+    if (token !== playToken || audio !== player) return
+    clearPlayWatchdog()
+    showToast('朗读失败：' + (e?.message || '音频无法播放'))
+    stopReading()
+  }
+  let p
+  try { p = player.play() } catch (e) { onFail(e); return }
+  if (p && typeof p.then === 'function') p.then(onPlaying).catch(onFail)
+  else onPlaying()
+  playWatchdog = setTimeout(() => {
+    if (token !== playToken || audio !== player || settled || isPlaying.value) return
+    if (retryOnStall) playParagraph(fallbackIdx, 0, false)
+    else { showToast('音频启动超时，请重试或重新下载音频'); stopReading() }
+  }, 4000)
 }
 
-async function playParagraph(pIdx) {
-  if (pIdx < 0 || pIdx >= paraList.value.length) { stopReading(); return }
-  const key = await readTtsKey(normalizeTtsText(paraList.value[pIdx]))
-  const payload = await getAudio(key)
-  if (!payload?.audio) {
-    // 该段无预缓存音频，跳到下一段
-    return playParagraph(pIdx + 1)
+// 按文章循环朗读：到末段后从第一段重新开始；缺音频段自动跳过，整篇都没有则停下提示下载
+async function playParagraph(pIdx, missTries = 0, retryOnStall = true) {
+  const len = paraList.value.length
+  if (!len) { stopReading(); return }
+  const idx = ((pIdx % len) + len) % len
+  const cached = getCachedAudio(idx)
+  let blobUrl = cached?.blobUrl || ''
+  let words = cached?.words || []
+  if (!blobUrl) {
+    if (cached === null) {
+      if (missTries + 1 >= len) {
+        stopReading()
+        showToast('本文音频未下载，点右上角音频按钮查看并下载')
+        return
+      }
+      return playParagraph(idx + 1, missTries + 1, retryOnStall)
+    }
+    const key = await readTtsKey(normalizeTtsText(paraList.value[idx]))
+    const payload = await getAudio(key)
+    if (!payload?.audio) {
+      setCachedAudio(idx, null)
+      if (missTries + 1 >= len) {
+        stopReading()
+        showToast('本文音频未下载，点右上角音频按钮查看并下载')
+        return
+      }
+      return playParagraph(idx + 1, missTries + 1, retryOnStall)
+    }
+    blobUrl = URL.createObjectURL(base64ToBlob(payload.audio, 'audio/mpeg'))
+    words = payload.words || []
+    setCachedAudio(idx, { key, blobUrl, words })
   }
-  playingPara.value = pIdx
-  const blob = base64ToBlob(payload.audio, 'audio/mpeg')
-  if (audio.src) URL.revokeObjectURL(audio.src)
-  audio.src = URL.createObjectURL(blob)
+  playingPara.value = idx
+  syncPrefetchWindow(idx) // 滚动窗口模式随播放进度释放窗口外内存、补齐后续段落
+  releaseAudioPlayer()
+  const token = ++playToken
+  audio = newAudioPlayer(blobUrl)
 
   // 双语字幕由 updateWordHighlight() 逐词按笔记句区间更新（与网页 syncReadSubtitle 一致），换段先清空
   subtitleText.value = { english: '', chinese: '' }
 
   // 逐词高亮：与网页同源的 WordBoundary 时间戳 → 正文字符区间
-  currentLocatedWords = locateTtsWords(payload.words || [], paraList.value[pIdx])
-  currentSentences = sentenceTimes(paraList.value[pIdx], currentLocatedWords)
+  currentLocatedWords = locateTtsWords(words, paraList.value[idx])
+  currentSentences = sentenceTimes(paraList.value[idx], currentLocatedWords)
   clearWordTimer()
   lastWordIdx = -1
   readingRange.value = null // 换段先清掉上一段的逐词高亮
 
-  try {
-    await audio.play()
-    isPlaying.value = true
-    wordRafId = requestAnimationFrame(wordTick)
-  } catch (_) {
-    stopReading()
-  }
+  startAudioPlayback(audio, token, idx, retryOnStall)
 }
 
-audio.onended = () => {
-  if (isPlaying.value) playParagraph(playingPara.value + 1)
+function handleAudioEnded() {
+  // releaseAudioPlayer()/stopReading() 已把 onended 置空，能触发即代表当前 audio 仍在播；
+  // 不依赖 isPlaying（息屏时 play() Promise 可能未 resolve 导致它为 false）
+  if (audio && playingPara.value >= 0) playParagraph(playingPara.value + 1)
+}
+
+// APK 原生看门狗定时调用：息屏后 WebView 的 onended / 定时器可能被冻结，
+// 由原生 Handler 唤醒本函数补切下一段；playParagraph 取模保证末段后回第一段循环。
+function onNativePlaybackTick() {
+  const a = audio
+  if (!a || playingPara.value < 0) return false
+  if (a.ended || (a.duration > 0 && a.currentTime >= a.duration - 0.25)) {
+    playParagraph(playingPara.value + 1)
+  }
+  return true
 }
 
 function toggleReading() {
-  if (isPlaying.value) {
+  if (isPlaying.value && audio) {
     audio.pause()
     isPlaying.value = false
+    setNativeReadingActive(false)
     clearWordTimer()
-  } else if (playingPara.value >= 0) {
-    audio.play().then(() => {
-      isPlaying.value = true
-      clearWordTimer()
-      lastWordIdx = -1
-      wordRafId = requestAnimationFrame(wordTick)
-    })
+  } else if (playingPara.value >= 0 && audio) {
+    startAudioPlayback(audio, ++playToken, playingPara.value)
   } else {
-    // 未下载音频时提示按文章在线下载，不静默跳过
-    isArticleAudioReady(paraList.value).then((ready) => {
-      audioReady.value = ready
-      if (!ready) { showToast('本文音频未下载，点右上角音频按钮查看并下载'); return }
-      playParagraph(0)
-    })
+    // 先在点击同步栈内让 APK 申请音频焦点，再同步起播（命中首段预取时无 IndexedDB 等待）
+    try { window.NativeBridge?.prepareAudioFocus?.() } catch (_) { /* 桌面预览无 Bridge */ }
+    playParagraph(0)
   }
 }
 
@@ -975,24 +1483,34 @@ async function downloadCurrentAudio() {
   if (ttsDownloading.value) return
   if (!paraList.value.length) return
   if (audioReady.value) { showToast('本文音频已缓存，可直接朗读'); return }
+  const articleId = readerArticle.value?.id
+  const paragraphs = paraList.value
+  const stillCurrent = () => readerArticle.value?.id === articleId && view.value === 'reader'
   ttsDownloading.value = true
   ttsCancel.value = false
   activeAudioIndices.value = []
-  ttsProgress.value = { done: 0, total: paraList.value.length }
-  showToast('开始并发下载音频 0/' + paraList.value.length)
+  ttsProgress.value = { done: 0, total: paragraphs.length }
+  showToast('开始并发下载音频 0/' + paragraphs.length)
   startAudioStatusTimer()
   const res = await downloadArticleAudio(
-    paraList.value,
-    (done, total) => { ttsProgress.value = { done, total }; showToast(`下载音频 ${done}/${total}`, 1200) },
-    () => ttsCancel.value,
+    paragraphs,
+    (done, total) => {
+      if (!stillCurrent()) return
+      ttsProgress.value = { done, total }; showToast(`下载音频 ${done}/${total}`, 1200)
+    },
+    () => ttsCancel.value || !stillCurrent(),
     undefined,
-    (indices) => { activeAudioIndices.value = indices },
+    (indices) => { if (stillCurrent()) activeAudioIndices.value = indices },
   )
   ttsDownloading.value = false
   ttsCancel.value = false
   activeAudioIndices.value = []
   stopAudioStatusTimer()
+  if (!stillCurrent()) return // 已切文章 / 退出阅读页：不再刷新面板或重建旧文章预热
   await refreshAudioStatus()
+  // 补齐音频后重建内存预热，清掉此前「无音频」占位并纳入新下载段
+  clearAudioPrefetch()
+  prefetchArticleAudio()
   if (res.error) showToast('音频下载失败：' + res.error, 3500)
   else if (res.cancelled) showToast('已停止音频下载')
   else showToast('音频下载完成，可离线朗读')
@@ -1005,13 +1523,13 @@ function stopCurrentAudioDownload() {
 }
 
 // 逐段跳转（控制条最外层两个按钮）
-function prevParagraph() { playParagraph(Math.max(0, playingPara.value - 1)) }
+function prevParagraph() { playParagraph(playingPara.value - 1) }
 function nextParagraph() { playParagraph(playingPara.value + 1) }
 
 // 逐句跳转（控制条靠近暂停键的两个按钮）：在本段句子时间点之间 seek，越界则切段
 function seekSentence(delta) {
   const pIdx = playingPara.value
-  if (pIdx < 0) return
+  if (pIdx < 0 || !audio) return
   const ms = audio.currentTime * 1000
   const times = currentSentences
   if (delta > 0) {
@@ -1060,10 +1578,95 @@ function base64ToBlob(b64, type) {
 function requestSync() {
   if (window.NativeBridge?.requestSync) window.NativeBridge.requestSync()
 }
+
+// ===== 手机 → 电脑回传：扫码拿到电脑端范围地址，上报本机 IndexedDB edits =====
+const uploadBusy = ref(false)
+let uploadCallbackSeq = 0
+function requestUploadScan() {
+  if (window.NativeBridge?.requestUploadScan) window.NativeBridge.requestUploadScan()
+  else showToast('请在手机 APK 中使用回传功能')
+}
+async function handleMobileUploadReady(url) {
+  if (uploadBusy.value) { showToast('正在回传，请稍候'); return }
+  let uploadTimer = 0
+  let u
+  try { u = new URL(url) } catch (_) { showToast('回传地址无效'); return }
+  const scope = u.searchParams.get('scope')
+  const articleId = u.searchParams.get('articleId')
+  const folderId = u.searchParams.get('folderId')
+  if (scope !== 'article' && scope !== 'folder') {
+    showToast('回传范围无效，仅支持单篇或单文件夹')
+    return
+  }
+  try {
+    const all = await getAllArticleEdits()
+    const b = bundle.value || (await loadBundle())
+    const allowed = scope === 'article'
+      ? new Set(articleId ? [articleId] : [])
+      : (folderId ? collectFolderArticleIds(b, folderId) : new Set())
+    const edits = all.filter((e) => allowed.has(e.articleId))
+    if (!edits.length) {
+      showToast('所选范围内没有待回传的收藏 / 重点修改')
+      return
+    }
+    if (!window.NativeBridge?.postJson) {
+      showToast('当前 APK 不支持回传，请更新版本')
+      return
+    }
+    const payload = {
+      scope,
+      articleId: scope === 'article' ? articleId : undefined,
+      folderId: scope === 'folder' ? folderId : undefined,
+      edits,
+    }
+    const callbackId = 'u' + (++uploadCallbackSeq)
+    uploadBusy.value = true
+    showToast('正在回传…')
+    // H5 侧 15s 兜底（与原生 postJson 的 15s 总超时一致），防止桥接回调丢失时按钮一直转圈
+    uploadTimer = setTimeout(() => {
+      delete window.__mobileUploadCb
+      uploadBusy.value = false
+      showToast('回传超时（15s），请检查同一 WiFi 与 5173 端口')
+    }, 15000)
+    window.__mobileUploadCb = (id, res) => {
+      if (String(id) !== callbackId) return
+      clearTimeout(uploadTimer)
+      delete window.__mobileUploadCb
+      uploadBusy.value = false
+      if (res && res.ok) {
+        applyUploadedEdits(edits).then((next) => {
+          bundle.value = next
+          articleEdits.value = { favoriteAdd: [], favoriteDel: [], marks: {} }
+          if (readerArticle.value) {
+            readerArticle.value = (next.articles || []).find((a) => a.id === readerArticle.value.id) || readerArticle.value
+          }
+          showToast(`已回传 ${res.data?.count || edits.length} 篇的收藏与重点`)
+        }).catch(() => showToast('回传成功，但刷新本机状态失败'))
+      } else {
+        showToast('回传失败：' + (res?.message || res?.error || '请检查同一 WiFi 与 5173 端口'))
+      }
+    }
+    window.NativeBridge.postJson(url, JSON.stringify(payload), callbackId)
+  } catch (e) {
+    clearTimeout(uploadTimer)
+    uploadBusy.value = false
+    delete window.__mobileUploadCb
+    showToast('回传失败：' + (e.message || '未知错误'))
+  }
+}
 </script>
 
 <template>
   <div ref="appEl" class="app mobile-app" :class="fontKey">
+    <!-- 共用扫码方框：四角取景框不变，内部箭头区分「下载到手机 ↓」与「回传电脑 ↑」 -->
+    <svg class="svg-sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="mobile-scan-frame" viewBox="0 0 1024 1024">
+        <path d="M832.032253 928.016126 639.892491 928.016126c-17.717453 0-31.994625-14.277171-31.994625-31.994625s14.277171-31.994625 31.994625-31.994625l191.967747 0c17.717453 0 31.994625-14.277171 31.994625-31.994625l0-159.973123c0-17.717453 14.277171-31.994625 31.994625-31.994625s31.994625 14.277171 31.994625 31.994625l0 159.973123C928.016126 884.840585 884.840585 928.016126 832.032253 928.016126z" fill="#575B66" p-id="1730"></path>
+        <path d="M351.94087 928.016126l-159.973123 0c-52.980346 0-95.983874-43.003528-95.983874-95.983874l0-159.973123c0-17.717453 14.277171-31.994625 31.994625-31.994625S159.973123 654.341676 159.973123 672.05913l0 159.973123c0 17.717453 14.449185 31.994625 31.994625 31.994625l159.973123 0c17.717453 0 31.994625 14.277171 31.994625 31.994625C383.935495 913.738955 369.658324 928.016126 351.94087 928.016126z" fill="#575B66" p-id="1731"></path>
+        <path d="M127.978498 383.935495c-17.717453 0-31.994625-14.277171-31.994625-31.994625l0-159.973123c0-52.980346 43.003528-95.983874 95.983874-95.983874l159.973123 0c17.717453 0 31.994625 14.277171 31.994625 31.994625S369.658324 159.973123 351.94087 159.973123l-159.973123 0c-17.545439 0-31.994625 14.449185-31.994625 31.994625l0 159.973123C159.973123 369.658324 145.695952 383.935495 127.978498 383.935495z" fill="#575B66" p-id="1732"></path>
+        <path d="M896.021502 383.935495c-17.717453 0-31.994625-14.277171-31.994625-31.994625l0-159.973123c0-17.545439-14.277171-31.994625-31.994625-31.994625L639.892491 159.973123c-17.717453 0-31.994625-14.277171-31.994625-31.994625s14.277171-31.994625 31.994625-31.994625l191.967747 0c52.980346 0 95.983874 43.003528 95.983874 95.983874l0 159.973123C928.016126 369.658324 913.738955 383.935495 896.021502 383.935495z" fill="#575B66" p-id="1733"></path>
+      </symbol>
+    </svg>
     <!-- ===== 加载 / 未导入引导页 ===== -->
     <div v-if="loading" class="center-state">正在读取本地数据…</div>
     <div v-else-if="error" class="center-state welcome-state">
@@ -1084,8 +1687,9 @@ function requestSync() {
       <header class="topbar">
         <span class="brand">📚 语言学习</span>
         <button class="icon-btn scan-btn" title="扫码同步" @click="requestSync">
-          <svg t="1798032504261" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="1728" width="200" height="200"><path d="M928.016126 543.908618 95.983874 543.908618c-17.717453 0-31.994625-14.277171-31.994625-31.994625S78.26642 479.919368 95.983874 479.919368l832.032253 0c17.717453 0 31.994625 14.277171 31.994625 31.994625S945.73358 543.908618 928.016126 543.908618z" fill="#575B66" p-id="1729"></path><path d="M832.032253 928.016126 639.892491 928.016126c-17.717453 0-31.994625-14.277171-31.994625-31.994625s14.277171-31.994625 31.994625-31.994625l191.967747 0c17.717453 0 31.994625-14.277171 31.994625-31.994625l0-159.973123c0-17.717453 14.277171-31.994625 31.994625-31.994625s31.994625 14.277171 31.994625 31.994625l0 159.973123C928.016126 884.840585 884.840585 928.016126 832.032253 928.016126z" fill="#575B66" p-id="1730"></path><path d="M351.94087 928.016126l-159.973123 0c-52.980346 0-95.983874-43.003528-95.983874-95.983874l0-159.973123c0-17.717453 14.277171-31.994625 31.994625-31.994625S159.973123 654.341676 159.973123 672.05913l0 159.973123c0 17.717453 14.449185 31.994625 31.994625 31.994625l159.973123 0c17.717453 0 31.994625 14.277171 31.994625 31.994625C383.935495 913.738955 369.658324 928.016126 351.94087 928.016126z" fill="#575B66" p-id="1731"></path><path d="M127.978498 383.935495c-17.717453 0-31.994625-14.277171-31.994625-31.994625l0-159.973123c0-52.980346 43.003528-95.983874 95.983874-95.983874l159.973123 0c17.717453 0 31.994625 14.277171 31.994625 31.994625S369.658324 159.973123 351.94087 159.973123l-159.973123 0c-17.545439 0-31.994625 14.449185-31.994625 31.994625l0 159.973123C159.973123 369.658324 145.695952 383.935495 127.978498 383.935495z" fill="#575B66" p-id="1732"></path><path d="M896.021502 383.935495c-17.717453 0-31.994625-14.277171-31.994625-31.994625l0-159.973123c0-17.545439-14.277171-31.994625-31.994625-31.994625L639.892491 159.973123c-17.717453 0-31.994625-14.277171-31.994625-31.994625s14.277171-31.994625 31.994625-31.994625l191.967747 0c52.980346 0 95.983874 43.003528 95.983874 95.983874l0 159.973123C928.016126 369.658324 913.738955 383.935495 896.021502 383.935495z" fill="#575B66" p-id="1733"></path></svg>
+          <svg class="icon" viewBox="0 0 1024 1024"><use href="#mobile-scan-frame" /><path d="M512 320v384M352 560l160 160 160-160" fill="none" stroke="#575B66" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
+        <button class="icon-btn upload-btn" title="扫码回传收藏与重点到电脑" :disabled="uploadBusy" @click="requestUploadScan"><svg class="icon" viewBox="0 0 1024 1024"><use href="#mobile-scan-frame" /><path d="M512 704V320M352 464l160-160 160 160" fill="none" stroke="#575B66" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </header>
 
       <div class="search-wrap">
@@ -1110,7 +1714,7 @@ function requestSync() {
         </div>
       </div>
 
-      <div v-else class="list">
+      <div v-else ref="homeListEl" class="list" @scroll="onHomeListScroll">
         <div class="breadcrumb">
           <span @click="openFolder('root')">根目录</span>
           <template v-for="(b, i) in breadcrumbs" :key="b.id">
@@ -1127,7 +1731,7 @@ function requestSync() {
         </div>
 
         <div v-for="a in articles" :key="a.id" class="article-item" @click="openArticle(a)">
-          <div class="article-title">{{ a.title }}</div>
+          <div class="article-title">{{ normalizeQuotes(a.title) }}</div>
           <div class="article-sub">
             {{ articleWordCount(a.content) }} 词
             <span v-if="favoriteIds.has(a.id)" class="fav-tag">⭐ 已收藏</span>
@@ -1297,8 +1901,8 @@ function requestSync() {
         <button class="play-btn" title="停止" @click="stopReading">✕</button>
       </div>
 
-      <!-- 双语字幕 -->
-      <div v-if="playingPara >= 0 && subtitleEnabled" class="subtitle">
+      <!-- 双语字幕：仅在有英/中内容时显示黑底，避免无笔记句区间或加载间隙露出空黑幕 -->
+      <div v-if="playingPara >= 0 && subtitleEnabled && (subtitleText.english || subtitleText.chinese)" class="subtitle">
         <div class="sub-en">{{ subtitleText.english }}</div>
         <div v-if="subtitleText.chinese" class="sub-zh">{{ subtitleText.chinese }}</div>
       </div>
@@ -1335,10 +1939,31 @@ function requestSync() {
         </div>
       </div>
 
-      <!-- 重点词汇 → 所属笔记卡片（底部弹层，最多占下半屏，超出可滚动） -->
+      <!-- 重点词汇 → 所属笔记卡片（底部弹层，最多占下半屏，超出可滚动；左右滑动切换上下张） -->
       <div v-if="activeMarkedNote" class="sheet-modal" @click.self="activeMarkedNoteIndex = -1">
-        <div class="sheet-card">
-          <div class="note-en">
+        <div
+          ref="noteSheetEl"
+          class="sheet-card"
+          @touchstart.passive="onNoteSheetTouchStart"
+          @touchend.passive="onNoteSheetTouchEnd"
+          @touchcancel.passive="onNoteSheetTouchCancel"
+        >
+          <div class="note-sheet-bar">
+            <span>左右滑动切换笔记卡片</span>
+            <div class="note-sheet-bar-right">
+              <button
+                type="button"
+                class="note-fav-btn"
+                :class="{ active: isNoteFavorited(activeMarkedNoteIndex) }"
+                :title="isNoteFavorited(activeMarkedNoteIndex) ? '取消收藏' : '收藏该句'"
+                @touchstart.stop
+                @touchend.stop
+                @click.stop="toggleNoteFavorite"
+              >{{ isNoteFavorited(activeMarkedNoteIndex) ? '★' : '☆' }}</button>
+              <span>{{ activeMarkedNoteIndex + 1 }} / {{ markedNoteCards.length }}</span>
+            </div>
+          </div>
+          <div class="note-en" @click.capture="onNoteEnClick" @contextmenu.prevent>
             <template v-for="seg in englishSegs(activeMarkedNote.english)" :key="seg.key">
               <span
                 v-if="seg.anns.length || seg.red"
@@ -1349,7 +1974,7 @@ function requestSync() {
                   'annot-underline': seg.types.includes('underline'),
                 }"
                 :style="annotStyle(seg.anns, seg.red)"
-                @click="activeNote = seg.note || null"
+                @click="onNoteSheetAnnotClick(seg.note)"
               >{{ seg.text }}</span>
               <span v-else>{{ seg.text }}</span>
             </template>
@@ -1361,12 +1986,14 @@ function requestSync() {
               :key="vi"
               class="vocab-item"
               :class="{ marked: isMarked(activeMarkedNoteIndex, v) }"
+              title="双击标记 / 取消重点"
+              @click="onVocabItemTap(activeMarkedNoteIndex, v)"
             >{{ v }}</span>
           </div>
         </div>
       </div>
 
-      <!-- 选中查词顶部卡片（从上方滑入，可手动调整/查别的词；无发音，含释义/原型词/联想词） -->
+      <!-- 选中查词顶部卡片（从上方滑入，可手动调整/查别的词；点音标发音，含释义/原型词/联想词） -->
       <div v-if="showWordCard" class="sheet-modal word-sheet-modal" @click.self="closeWordCard">
         <div class="sheet-card word-sheet">
           <div class="word-sheet-head">
@@ -1409,8 +2036,8 @@ function requestSync() {
               <div v-if="!isLongQuery(wordQuery) && wordHasMainDef" class="word-entry">
                 <div class="word-entry-word">{{ wordResult.word }}</div>
                 <div v-if="wordResult.phonetic_uk || wordResult.phonetic_us" class="word-phonetic">
-                  <span v-if="wordResult.phonetic_uk">英 {{ wordResult.phonetic_uk }}</span>
-                  <span v-if="wordResult.phonetic_us">美 {{ wordResult.phonetic_us }}</span>
+                  <span class="phone"><span v-if="wordResult.phonetic_uk" class="phone-hit" @click.stop="playWordPronunciation(wordResult.word, 'uk')">英 {{ wordResult.phonetic_uk }}</span></span>
+                  <span class="phone"><span v-if="wordResult.phonetic_us" class="phone-hit" @click.stop="playWordPronunciation(wordResult.word, 'us')">美 {{ wordResult.phonetic_us }}</span></span>
                 </div>
                 <div v-if="wordResult.definitions?.length" class="word-defs">
                   <div v-for="(d, di) in wordResult.definitions" :key="di" class="word-def">
@@ -1427,8 +2054,8 @@ function requestSync() {
                 <div v-for="(p, pi) in wordVisiblePrototypes" :key="pi" class="word-proto-item">
                   <div class="word-proto-word">{{ p.word }}</div>
                   <div v-if="p.phonetic_uk || p.phonetic_us" class="word-phonetic">
-                    <span v-if="p.phonetic_uk">英 {{ p.phonetic_uk }}</span>
-                    <span v-if="p.phonetic_us">美 {{ p.phonetic_us }}</span>
+                    <span class="phone"><span v-if="p.phonetic_uk" class="phone-hit" @click.stop="playWordPronunciation(p.word, 'uk')">英 {{ p.phonetic_uk }}</span></span>
+                    <span class="phone"><span v-if="p.phonetic_us" class="phone-hit" @click.stop="playWordPronunciation(p.word, 'us')">美 {{ p.phonetic_us }}</span></span>
                   </div>
                   <div v-if="p.definitions?.length" class="word-defs">
                     <div v-for="(d, di) in p.definitions" :key="di" class="word-def">
@@ -1535,6 +2162,9 @@ function requestSync() {
             </button>
           </div>
           <p class="setting-tip">这些偏好仅保存在本机，不随同步包覆盖。</p>
+          <button class="primary-btn upload-scan-btn" :disabled="uploadBusy" @click="showSettings = false; requestUploadScan()">
+            <svg class="icon" viewBox="0 0 1024 1024"><use href="#mobile-scan-frame" /><path d="M512 704V320M352 464l160-160 160 160" fill="none" stroke="#575B66" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/></svg> 回传收藏与重点到电脑
+          </button>
           <button class="primary-btn" @click="showSettings = false">完成</button>
         </div>
       </div>

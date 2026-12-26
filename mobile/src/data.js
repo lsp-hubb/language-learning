@@ -10,16 +10,23 @@ export const MOBILE_RATE = '+0%'
 //   meta   — 记录上次消费的同步包签名（exportedAt|folderId|counts），用于判断是否有新包
 //   bundle — 合并后的完整文章/标注基线（约 4 MB，每次启动全量读入，供单文件夹合并与界面展示）
 //   audio  — 按 key 单条存音频 {key, audio, words}，朗读时用哪段取哪段，不再 194 MB 常驻内存
+//   edits  — 手机本机增量编辑（按 articleId 存 {favoriteAdd, favoriteDel, marks}），
+//            与同步包基线叠加显示，不被新包覆盖，供后续单篇 / 单文件夹回传电脑使用
 // APK 每次同步都会覆盖磁盘 bundle.json；勾选「同步音频」时才有 audio.json。H5 仅在处理完新包后通过
 // NativeBridge.removeAudioFile() 删除磁盘 audio.json，避免与 IndexedDB 存双份；无音频包时保留已缓存音频。
 const IDB_NAME = 'llsync-baseline'
-const IDB_VERSION = 2
+const IDB_VERSION = 3
 const STORE_META = 'meta'
 const STORE_BUNDLE = 'bundle'
 const STORE_AUDIO = 'audio'
+const STORE_EDITS = 'edits'
 const DATA_KEY = 'current'
 
 let snapshotPromise = null
+// IndexedDB 连接复用：Android WebView 每次 indexedDB.open()+close() 都有明显开销，
+// 逐段音频检查（全段循环 getAudio）时并发开关连接会拖慢首次朗读甚至让事务排队。
+let cachedDb = null
+let cachedDbPromise = null
 // 桌面预览页注入的数据源（手机 APK 不走这里，仍从 /data/ 读同步包）
 let previewSource = null
 
@@ -48,7 +55,9 @@ function bundleSignature(b) {
 }
 
 function openBaselineDb() {
-  return new Promise((resolve, reject) => {
+  if (cachedDb) return Promise.resolve(cachedDb)
+  if (cachedDbPromise) return cachedDbPromise
+  cachedDbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB 不可用'))
     const req = indexedDB.open(IDB_NAME, IDB_VERSION)
     req.onupgradeneeded = () => {
@@ -59,19 +68,27 @@ function openBaselineDb() {
         if (!db.objectStoreNames.contains(s)) db.createObjectStore(s)
       }
       if (!db.objectStoreNames.contains(STORE_AUDIO)) db.createObjectStore(STORE_AUDIO, { keyPath: 'key' })
+      if (!db.objectStoreNames.contains(STORE_EDITS)) db.createObjectStore(STORE_EDITS, { keyPath: 'articleId' })
     }
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error || new Error('打开 IndexedDB 失败'))
-    req.onblocked = () => reject(new Error('IndexedDB 被阻塞'))
+    req.onsuccess = () => {
+      const db = req.result
+      db.onversionchange = () => { db.close(); cachedDb = null; cachedDbPromise = null }
+      cachedDb = db
+      cachedDbPromise = null
+      resolve(db)
+    }
+    req.onerror = () => { cachedDbPromise = null; reject(req.error || new Error('打开 IndexedDB 失败')) }
+    req.onblocked = () => { cachedDbPromise = null; reject(new Error('IndexedDB 被阻塞')) }
   })
+  return cachedDbPromise
 }
 
 function idbGet(store, key) {
   return openBaselineDb().then((db) => new Promise((resolve, reject) => {
     const tx = db.transaction(store, 'readonly')
     const req = tx.objectStore(store).get(key)
-    req.onsuccess = () => { resolve(req.result || null); db.close() }
-    req.onerror = () => { reject(req.error); db.close() }
+    req.onsuccess = () => resolve(req.result || null)
+    req.onerror = () => reject(req.error)
   }))
 }
 
@@ -79,9 +96,9 @@ function idbPut(store, value, key) {
   return openBaselineDb().then((db) => new Promise((resolve, reject) => {
     const tx = db.transaction(store, 'readwrite')
     const req = key == null ? tx.objectStore(store).put(value) : tx.objectStore(store).put(value, key)
-    tx.oncomplete = () => { resolve(); db.close() }
-    tx.onerror = () => { reject(tx.error); db.close() }
-    tx.onabort = () => { reject(tx.error); db.close() }
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
   }))
 }
 
@@ -98,29 +115,141 @@ async function putAudio(item) {
   return idbPut(STORE_AUDIO, item)
 }
 
+// 手机本机增量编辑（收藏句子 / 词汇重点标记），与同步包基线叠加，便于后续单篇 / 单文件夹回传电脑：
+//   favoriteAdd — 本机新增的收藏拷贝 {english, chinese, vocabItems}
+//   favoriteDel — 本机取消的基线条目 noteSignature
+//   marks       — 覆盖基底的 marks 映射（key `noteIndex__vocab`，true 标记 / false 取消）
+function emptyArticleEdits(articleId) {
+  return { articleId, favoriteAdd: [], favoriteDel: [], marks: {} }
+}
+export async function getArticleEdits(articleId) {
+  if (!articleId) return emptyArticleEdits('')
+  if (previewSource) return previewSource.edits?.get(articleId) || emptyArticleEdits(articleId)
+  const saved = await idbGet(STORE_EDITS, articleId)
+  return saved ? { ...emptyArticleEdits(articleId), ...saved } : emptyArticleEdits(articleId)
+}
+export async function saveArticleEdits(articleId, edits) {
+  if (!articleId) return
+  const val = {
+    ...emptyArticleEdits(articleId),
+    favoriteAdd: (edits && edits.favoriteAdd) || [],
+    favoriteDel: (edits && edits.favoriteDel) || [],
+    marks: (edits && edits.marks) || {},
+  }
+  // articleEdits 来自 Vue ref，嵌套数组/对象是 Proxy；IndexedDB structured clone 无法克隆 Proxy，
+  // 必须先经 JSON 往返转成纯数据对象，否则 put() 抛 DataCloneError。
+  const plain = JSON.parse(JSON.stringify(val))
+  if (previewSource) {
+    if (!previewSource.edits) previewSource.edits = new Map()
+    previewSource.edits.set(articleId, plain)
+    return
+  }
+  // STORE_EDITS 使用 keyPath: 'articleId'（内联键），不能同时传显式 key，否则抛 DataError
+  return idbPut(STORE_EDITS, plain)
+}
+
+function idbDelete(store, key) {
+  return openBaselineDb().then((db) => new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite')
+    tx.objectStore(store).delete(key)
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+  }))
+}
+
+// 读取本机全部待回传增量（仅含编辑过的文章，按 articleId）
+export async function getAllArticleEdits() {
+  if (previewSource) return [...(previewSource.edits?.values() || [])]
+  const db = await openBaselineDb()
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(STORE_EDITS, 'readonly').objectStore(STORE_EDITS).getAll()
+    req.onsuccess = () => resolve(req.result || [])
+    req.onerror = () => reject(req.error)
+  })
+}
+
+// 与服务端一致的内容签名：{english, chinese, vocabItems} 拷贝
+export function noteFavSignature(n) {
+  return JSON.stringify({ e: n?.english, c: n?.chinese, v: n?.vocabItems || [] })
+}
+
+// 取某文件夹及其所有子文件夹下的文章 ID（供「单文件夹回传」筛选本机 edits）
+export function collectFolderArticleIds(b, folderId) {
+  const children = new Map()
+  for (const f of b?.folders || []) {
+    const p = f.parentId || null
+    if (!children.has(p)) children.set(p, [])
+    children.get(p).push(f.id)
+  }
+  const folderSet = new Set()
+  const stack = [folderId]
+  while (stack.length) {
+    const id = stack.pop()
+    if (folderSet.has(id)) continue
+    folderSet.add(id)
+    stack.push(...(children.get(id) || []))
+  }
+  return new Set((b?.articles || []).filter((a) => folderSet.has(a.folderId || 'root')).map((a) => a.id))
+}
+
+// 回传成功后：把已回传增量并入手机基线并清空对应 edits，
+// 使手机显示与电脑一致，后续再次编辑能基于新基线算出正确增量。
+export async function applyUploadedEdits(items) {
+  const current = await loadBundle()
+  const byId = new Map((items || []).map((it) => [it.articleId, it]))
+  const articles = (current?.articles || []).map((a) => {
+    const e = byId.get(a.id)
+    if (!e) return a
+    const del = new Set((e.favoriteDel || []).map(String))
+    let favorites = (a.noteFavorites || []).filter((f) => !del.has(noteFavSignature(f)))
+    const sigs = new Set(favorites.map(noteFavSignature))
+    for (const f of e.favoriteAdd || []) {
+      if (!f || typeof f.english !== 'string') continue
+      const copy = { english: f.english, chinese: f.chinese || '', vocabItems: Array.isArray(f.vocabItems) ? f.vocabItems.slice() : [] }
+      const sig = noteFavSignature(copy)
+      if (sigs.has(sig)) continue
+      sigs.add(sig)
+      favorites.push(copy)
+    }
+    const marks = { ...(a.marks || {}) }
+    for (const [k, v] of Object.entries(e.marks || {})) {
+      if (v) marks[k] = true
+      else delete marks[k]
+    }
+    return { ...a, noteFavorites: favorites, marks }
+  })
+  const nextBundle = { ...current, articles }
+  if (previewSource) {
+    previewSource.bundle = nextBundle
+    if (previewSource.edits) for (const it of items || []) previewSource.edits.delete(it.articleId)
+  } else {
+    await idbPut(STORE_BUNDLE, nextBundle, DATA_KEY)
+    for (const it of items || []) await idbDelete(STORE_EDITS, it.articleId)
+  }
+  snapshotPromise = Promise.resolve(nextBundle)
+  return nextBundle
+}
+
 // 把本次包的音频按 key 写入 audio store，并删掉不在新清单白名单里的旧 key。
 async function syncAudioStore(audioItems, manifestFiles) {
   const db = await openBaselineDb()
-  try {
-    const allow = new Set((manifestFiles || []).map((f) => f.key))
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_AUDIO, 'readwrite')
-      const store = tx.objectStore(STORE_AUDIO)
-      for (const it of audioItems || []) store.put(it)
-      const cursor = store.openCursor()
-      cursor.onsuccess = () => {
-        const c = cursor.result
-        if (!c) return
-        if (!allow.has(c.key)) c.delete()
-        c.continue()
-      }
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
-      tx.onabort = () => reject(tx.error)
-    })
-  } finally {
-    db.close()
-  }
+  const allow = new Set((manifestFiles || []).map((f) => f.key))
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_AUDIO, 'readwrite')
+    const store = tx.objectStore(STORE_AUDIO)
+    for (const it of audioItems || []) store.put(it)
+    const cursor = store.openCursor()
+    cursor.onsuccess = () => {
+      const c = cursor.result
+      if (!c) return
+      if (!allow.has(c.key)) c.delete()
+      c.continue()
+    }
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+  })
 }
 
 // 单文件夹合并：以 IndexedDB 基线为底，剔除 incoming.source.folderId 子树后并入新包，
@@ -377,21 +506,20 @@ export async function loadAudioMap() {
 
 async function getAllAudio() {
   const db = await openBaselineDb()
-  try {
-    return await new Promise((resolve, reject) => {
-      const req = db.transaction(STORE_AUDIO, 'readonly').objectStore(STORE_AUDIO).getAll()
-      req.onsuccess = () => resolve(req.result || [])
-      req.onerror = () => reject(req.error)
-    })
-  } finally {
-    db.close()
-  }
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(STORE_AUDIO, 'readonly').objectStore(STORE_AUDIO).getAll()
+    req.onsuccess = () => resolve(req.result || [])
+    req.onerror = () => reject(req.error)
+  })
 }
 
 export { getAudio, putAudio }
 
 export function resetLocalCache() {
   snapshotPromise = null
+  cachedDb?.close()
+  cachedDb = null
+  cachedDbPromise = null
 }
 
 // 与 server/ttsCache.js 的 normalizeTtsText / readTtsKey 保持一致

@@ -78,10 +78,11 @@ function synthOnce(text) {
     if (!bridge?.synthEdgeTts) return reject(new Error('当前 APP 不支持在线合成，请升级 APK 后再试'))
     const { url, config, ssmlMsg } = buildMessages(text)
     const callbackId = 'tts' + (++cbSeq)
+    // 与原生 MainActivity.TTS_TIMEOUT_MS 对齐：20s 主动超时并关闭挂起的 WebSocket
     const timer = setTimeout(() => {
       pending.delete(callbackId)
-      reject(new Error('在线合成超时，请检查网络'))
-    }, 30000)
+      reject(new Error('在线合成超时（20s），请检查网络'))
+    }, 20000)
     pending.set(callbackId, (res) => {
       clearTimeout(timer)
       resolve(res)

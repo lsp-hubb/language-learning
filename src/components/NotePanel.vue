@@ -1653,32 +1653,39 @@ export default {
       if (this.mode === 'edit') return newRaw
       return this.savedRaw ? this.savedRaw + '\n\n' + newRaw : newRaw
     },
-    // 输入侧自动修复：英文行仅比原文多一个末尾英文句号「.」时自动删除该句号，
+    // 输入侧自动修复：英文行仅比原文多一个末尾句号（. / 。）时自动删除该句号，
     // 直接回写 rawText，保证后续校验、预览、落库与展示完全一致；只处理「删掉才命中」的情况，避免误删原文句号。
+    // 与 parseRaw / checkImportAgainstArticle 共用 splitRawBlocks 口径，编号格式（「1. 英文」）也能正确处理。
     autoFixExtraPeriods() {
       const b = this.bridge()
       if (!b || typeof b.findTextInParagraphs !== 'function' || !this.rawText) return 0
       const src = String(this.rawText)
-      const numbered = /\n\d+\.\s?/.test(src) // 与 splitRawBlocks 同口径
-      let blockHasEnglish = false
-      let fixed = 0
-      const out = src.split('\n').map((line) => {
-        const isNumbered = /^\d+\.\s?/.test(line)
-        if (numbered ? isNumbered : !line.trim()) { blockHasEnglish = false; return line }
-        if (!line.trim()) return line
-        if (blockHasEnglish) return line
-        blockHasEnglish = true
-        const m = line.match(/^(\s*(?:\d+\.\s*)?)(.*?)(\s*)$/)
-        if (!m) return line
-        const [, prefix, body, tail] = m
-        if (!body.endsWith('.')) return line
+      const blocks = splitRawBlocksUtil(src)
+      const replacements = []
+      let from = 0
+      for (const block of blocks) {
+        const pos = src.indexOf(block, from)
+        if (pos === -1) continue
+        from = pos + block.length
+        const firstLine = block.split('\n').find((l) => l.trim())
+        if (!firstLine) continue
+        const m = firstLine.match(/^(\s*(?:\d+\.\s*)?)(.*?)(\s*)$/)
+        if (!m) continue
+        const [, prefix, body] = m
+        if (!/[.。]$/.test(body)) continue
         const trimmed = body.slice(0, -1)
-        if (!trimmed || b.findTextInParagraphs(body) || !b.findTextInParagraphs(trimmed)) return line
-        fixed++
-        return prefix + trimmed + tail
-      })
-      if (fixed) this.rawText = out.join('\n')
-      return fixed
+        if (!trimmed || b.findTextInParagraphs(body) || !b.findTextInParagraphs(trimmed)) continue
+        const bodyStart = pos + block.indexOf(firstLine) + prefix.length
+        replacements.push({ start: bodyStart, end: bodyStart + body.length, text: trimmed })
+      }
+      if (!replacements.length) return 0
+      let next = src
+      for (let i = replacements.length - 1; i >= 0; i--) {
+        const r = replacements[i]
+        next = next.slice(0, r.start) + r.text + next.slice(r.end)
+      }
+      this.rawText = next
+      return replacements.length
     },
     // 点击不匹配列表项：按 splitRawBlocks 的块序精确定位该卡片英文行并选中，
     // 由浏览器按真实软换行位置把选区滚入 textarea 可视区
@@ -1772,7 +1779,7 @@ export default {
       if (this.mode === 'edit') {
         this.mode = 'add'
       }
-      notifySuccess(`导入成功：${pending.length} 句均与原文匹配，已保存${fixedPeriods ? `（已自动去除 ${fixedPeriods} 处多余英文句号）` : ''}`, { duration: 3000 })
+      notifySuccess(`导入成功：${pending.length} 句均与原文匹配，已保存${fixedPeriods ? `（已自动去除 ${fixedPeriods} 处多余末尾句号）` : ''}`, { duration: 3000 })
     },
     // 保存生文本到数据库（不做任何文本处理，原样存储）；返回是否保存成功
     async saveNotes(text) {

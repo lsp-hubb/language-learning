@@ -40,9 +40,23 @@ import {
 const app = express()
 const PORT = process.env.SERVER_PORT || 3000
 
-// CORS 仅服务本机 Vite 5173 直连 3000 的开发场景；本项目仅本地/局域网部署，
-// 生产构建走同源 /api 反代，无需额外 allow-origin 配置。
-app.use(cors())
+// 手机同步访问控制：仅允许本机与私网来源（阻止恶意网页跨域读取全库数据），
+// 二维码携带进程级随机 token（后端重启自动失效），电脑端先从 /api/mobile/lan-info 获取。
+const MOBILE_SYNC_TOKEN = crypto.randomBytes(24).toString('hex')
+function isAllowedOrigin(origin) {
+  if (!origin) return true
+  return /^http:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/.test(origin)
+}
+app.use(cors({ origin: (origin, cb) => cb(null, isAllowedOrigin(origin)) }))
+function requireMobileToken(req, res, next) {
+  if (!isAllowedOrigin(req.headers.origin)) {
+    return res.status(403).json({ status: 'error', message: '禁止跨站访问手机同步接口' })
+  }
+  if (req.query.token !== MOBILE_SYNC_TOKEN) {
+    return res.status(403).json({ status: 'error', message: '同步二维码已失效，请在电脑端重新生成' })
+  }
+  next()
+}
 // 文件夹数据包导入：自带 500MB 解析器，必须注册在全局 2mb 解析之前
 app.use('/api/folders/import', createImportRouter(pool))
 
@@ -285,6 +299,9 @@ app.get('/api/folders/:id/export', async (req, res) => {
 // 前端拿到后与自身 location.port 拼出 http://<LAN_IP>:5173/api/mobile/sync；
 // 后端仍只监听 127.0.0.1，手机经 Vite 5173 的 /api 代理访问。
 app.get('/api/mobile/lan-info', (req, res) => {
+  if (!isAllowedOrigin(req.headers.origin)) {
+    return res.status(403).json({ status: 'error', message: '禁止跨站获取手机同步令牌' })
+  }
   try {
     const ifaces = os.networkInterfaces()
     const ips = []
@@ -296,7 +313,7 @@ app.get('/api/mobile/lan-info', (req, res) => {
     // 优先常见私网段，去重
     const preferred = (ip) => /^192\.168\.|^10\.|^172\.(1[6-9]|2\d|3[01])\./.test(ip)
     const unique = [...new Set(ips)].sort((a, b) => Number(preferred(b)) - Number(preferred(a)))
-    res.json({ status: 'ok', data: { ips: unique } })
+    res.json({ status: 'ok', data: { ips: unique, token: MOBILE_SYNC_TOKEN } })
   } catch (err) {
     res.status(500).json({ status: 'error', message: err.message })
   }
@@ -323,7 +340,7 @@ app.get('/api/mobile/articles', async (req, res) => {
 })
 
 const MOBILE_SYNC_VOICE = 'en-US-AndrewNeural'
-app.get('/api/mobile/sync', async (req, res) => {
+app.get('/api/mobile/sync', requireMobileToken, async (req, res) => {
   try {
     const folderId = typeof req.query.folderId === 'string' && req.query.folderId.trim()
       ? req.query.folderId.trim()
@@ -359,6 +376,129 @@ app.get('/api/mobile/sync', async (req, res) => {
   } catch (err) {
     res.status(err.status || 500).json({ status: 'error', message: err.message })
   }
+})
+
+// ===== 手机 → 电脑回传：仅支持「单篇」或「单文件夹」增量回传收藏与重点 =====
+// body: { scope: 'article' | 'folder', articleId?, folderId?, edits: [{ articleId, favoriteAdd, favoriteDel, marks }] }
+// favoriteAdd 为收藏内容拷贝 {english, chinese, vocabItems}；favoriteDel 为内容签名数组；
+// marks 为 `noteIndex__vocab -> true/false` 覆盖映射。按内容签名增量叠加到数据库现有值，
+// 不整体覆盖电脑端其它编辑；范围外文章一律拒绝。
+const MOBILE_UPLOAD_MAX_ITEMS = 500
+let lastMobileUpload = null // 最近一次手机回传成功结果，供电脑端弹窗轮询展示成功提示
+function noteFavSignature(n) {
+  return JSON.stringify({ e: n?.english, c: n?.chinese, v: n?.vocabItems || [] })
+}
+function parseJsonField(text, fallback) {
+  try {
+    const v = JSON.parse(text)
+    return v ?? fallback
+  } catch (_) {
+    return fallback
+  }
+}
+app.post('/api/mobile/upload-edits', requireMobileToken, async (req, res) => {
+  try {
+    const { scope, articleId, folderId, edits } = req.body || {}
+    if (scope !== 'article' && scope !== 'folder') {
+      return res.status(400).json({ status: 'error', message: '回传范围必须是单篇（article）或单文件夹（folder）' })
+    }
+    if (!Array.isArray(edits) || !edits.length || edits.length > MOBILE_UPLOAD_MAX_ITEMS) {
+      return res.status(400).json({ status: 'error', message: '回传内容为空或超出篇数上限' })
+    }
+    let allowedIds
+    if (scope === 'article') {
+      if (typeof articleId !== 'string' || !articleId.trim()) {
+        return res.status(400).json({ status: 'error', message: '缺少文章 ID' })
+      }
+      const [rows] = await pool.query('SELECT id FROM articles WHERE id = ? AND deleted_at IS NULL', [articleId.trim()])
+      if (!rows.length) return res.status(404).json({ status: 'error', message: '文章不存在或已删除' })
+      allowedIds = new Set([rows[0].id])
+    } else {
+      if (typeof folderId !== 'string' || !folderId.trim() || folderId.trim() === 'root') {
+        return res.status(400).json({ status: 'error', message: '单文件夹回传必须指定具体文件夹，不支持全量回传' })
+      }
+      const [fRows] = await pool.query('SELECT id FROM folders WHERE id = ? AND deleted_at IS NULL', [folderId.trim()])
+      if (!fRows.length) return res.status(404).json({ status: 'error', message: '文件夹不存在或已删除' })
+      const [allFolders] = await pool.query('SELECT id, parent_id AS parentId FROM folders WHERE deleted_at IS NULL')
+      const children = new Map()
+      for (const f of allFolders) {
+        if (!children.has(f.parentId)) children.set(f.parentId, [])
+        children.get(f.parentId).push(f.id)
+      }
+      const folderSet = new Set()
+      const stack = [folderId.trim()]
+      while (stack.length) {
+        const id = stack.pop()
+        if (folderSet.has(id)) continue
+        folderSet.add(id)
+        stack.push(...(children.get(id) || []))
+      }
+      const [aRows] = await pool.query('SELECT id, folder_id AS folderId FROM articles WHERE deleted_at IS NULL')
+      allowedIds = new Set(aRows.filter((a) => folderSet.has(a.folderId)).map((a) => a.id))
+    }
+    for (const e of edits) {
+      if (!e || !allowedIds.has(e.articleId)) {
+        return res.status(400).json({ status: 'error', message: '回传内容超出所选范围' })
+      }
+    }
+    const conn = await pool.getConnection()
+    const updated = []
+    try {
+      await conn.beginTransaction()
+      for (const e of edits) {
+        const [rows] = await conn.query(
+          'SELECT note_favorites, marks FROM articles WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+          [e.articleId]
+        )
+        if (!rows.length) throw Object.assign(new Error('文章不存在：' + e.articleId), { status: 404 })
+        let favorites = parseJsonField(rows[0].note_favorites, [])
+        if (!Array.isArray(favorites)) favorites = []
+        let marks = parseJsonField(rows[0].marks, {})
+        if (!marks || typeof marks !== 'object' || Array.isArray(marks)) marks = {}
+
+        const del = new Set((Array.isArray(e.favoriteDel) ? e.favoriteDel : []).map(String))
+        favorites = favorites.filter((f) => !del.has(noteFavSignature(f)))
+        const existingSigs = new Set(favorites.map(noteFavSignature))
+        for (const f of Array.isArray(e.favoriteAdd) ? e.favoriteAdd : []) {
+          if (!f || typeof f.english !== 'string') continue
+          const copy = {
+            english: f.english,
+            chinese: typeof f.chinese === 'string' ? f.chinese : '',
+            vocabItems: Array.isArray(f.vocabItems) ? f.vocabItems.filter((v) => typeof v === 'string') : [],
+          }
+          const sig = noteFavSignature(copy)
+          if (existingSigs.has(sig)) continue
+          existingSigs.add(sig)
+          favorites.push(copy)
+        }
+        const eMarks = e.marks && typeof e.marks === 'object' && !Array.isArray(e.marks) ? e.marks : {}
+        for (const [k, v] of Object.entries(eMarks)) {
+          if (v) marks[k] = true
+          else delete marks[k]
+        }
+        await conn.query(
+          'UPDATE articles SET note_favorites = ?, marks = ? WHERE id = ?',
+          [JSON.stringify(favorites), JSON.stringify(marks), e.articleId]
+        )
+        updated.push(e.articleId)
+      }
+      await conn.commit()
+      lastMobileUpload = { updated, scope, count: updated.length, at: Date.now() }
+      res.json({ status: 'ok', data: lastMobileUpload })
+    } catch (err) {
+      await conn.rollback()
+      throw err
+    } finally {
+      conn.release()
+    }
+  } catch (err) {
+    res.status(err.status || 500).json({ status: 'error', message: err.message })
+  }
+})
+
+// 电脑端「手机回传」弹窗轮询：查询最近一次成功回传，用于在电脑上显示回传成功提示
+app.get('/api/mobile/upload-status', requireMobileToken, (req, res) => {
+  res.json({ status: 'ok', data: lastMobileUpload })
 })
 
 // ===== 桌面预览页「同步到 APK」：构建手机 H5 → 拷进 APK assets → 重编译 APK =====
@@ -623,7 +763,7 @@ app.get('/api/articles/:folderId', async (req, res) => {
       'SELECT id, title, content, folder_id AS folderId, created_at AS createdAt, (notes IS NOT NULL AND CHAR_LENGTH(TRIM(notes)) > 0) AS hasNotes FROM articles WHERE folder_id = ? ORDER BY title ASC',
       [req.params.folderId]
     )
-    res.json({ status: 'ok', data: rows })
+    res.json({ status: 'ok', data: rows.map((r) => ({ ...r, hasNotes: !!r.hasNotes })) })
   } catch (err) {
     res.status(500).json({ status: 'error', message: err.message })
   }

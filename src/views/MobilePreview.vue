@@ -47,10 +47,15 @@ async function loadPreview() {
   loading.value = true
   error.value = ''
   try {
-    // 预览页显式带 audio=1，保证与网页朗读一致（同步弹窗默认不含音频）
-    const url = selectedFolderId.value && selectedFolderId.value !== 'root'
+    // 预览页显式带 audio=1，保证与网页朗读一致（同步弹窗默认不含音频）；
+    // 同步接口要求二维码令牌，先从 lan-info 获取
+    const infoResp = await fetch('/api/mobile/lan-info')
+    if (!infoResp.ok) throw new Error('HTTP ' + infoResp.status)
+    const info = await infoResp.json()
+    const token = encodeURIComponent(info.data?.token || '')
+    const url = (selectedFolderId.value && selectedFolderId.value !== 'root'
       ? '/api/mobile/sync?folderId=' + encodeURIComponent(selectedFolderId.value) + '&audio=1'
-      : '/api/mobile/sync?audio=1'
+      : '/api/mobile/sync?audio=1') + '&token=' + token
     const resp = await fetch(url)
     if (!resp.ok) throw new Error('HTTP ' + resp.status)
     const zip = await JSZip.loadAsync(await resp.arrayBuffer())
