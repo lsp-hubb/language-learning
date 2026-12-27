@@ -148,39 +148,19 @@
 }
 /* 正文红线由 .redline-overlay SVG 覆盖层绘制（对齐网页 RedLineOverlay），此处不画浏览器 wavy，
    避免与 SVG 叠加；朗读词落在红线上仍由 .reading-current 显示黄底。 */
-/* 笔记卡片红线镜像：红底 + 平铺 cos 波浪（对齐网页 NotePanel .annotated.note-redline），
-   不用 text-decoration：浏览器 wavy 两端生硬且选中时随 currentColor 变黑。
-   红底仅为无高亮时的兜底；与黄色高亮叠加时由 annotStyle(anns, hasRed) 内联铺双层底色，
-   避免本规则更高优先级盖掉 .annot-highlight 的黄底。 */
+/* 笔记卡片红线镜像：红底 + 与正文 RedLineOverlay 同款 cos 采样波
+   波浪作为平铺背景配合 box-decoration-break: clone 逐视觉行片段绘制，跨行每行各自从起点
+   起笔，不依赖 JS 量取折行；padding-bottom 预留波形空间，红底限制在 content-box 内。 */
 .mobile-app .note-en .annot-span.red-line {
-  position: relative;
-  background: rgba(224, 108, 117, 0.15);
-}
-.mobile-app .note-en .annot-span.red-line::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -9px;
-  height: 8px;
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-    repeat-x center / 12px 8px;
-  background-position-x: calc(-1 * var(--wave-shift, 0px));
-  pointer-events: none;
-}
-/* 跨行红线（对齐网页 NotePanel.note-redline-wrapped）：单个 ::after 只覆盖一个行片段，
-   其余行波浪丢失；折行 span 隐藏 ::after，改用浏览器原生 wavy 按每个行片段绘制。
-   显式指定颜色防选中变黑；叠有 annot-underline 时不覆盖其下划线样式。 */
-.mobile-app .note-en .annot-span.red-line.red-line-wrapped::after {
-  display: none;
-}
-.mobile-app .note-en .annot-span.red-line.red-line-wrapped:not(.annot-underline) {
-  text-decoration-line: underline;
-  text-decoration-style: wavy;
-  text-decoration-color: #e06c75;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 5px;
-  text-decoration-skip-ink: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding-bottom: 8px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(rgba(224, 108, 117, 0.15), rgba(224, 108, 117, 0.15));
+  background-repeat: repeat-x, no-repeat;
+  background-size: 12px 8px, 100% 100%;
+  background-position: left bottom, left top;
+  background-clip: border-box, content-box;
 }
 /* 收藏的笔记句子在正文中加粗（对齐网页 ArticleReader .favorite-bold，字重 700，可与批注/下划线/朗读高亮叠加） */
 .mobile-app .favorite-bold { font-weight: 700; }

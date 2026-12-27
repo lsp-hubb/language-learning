@@ -426,6 +426,11 @@ import { fetchCanvasStrokes } from '@/api'
 const BODY_LIMIT_BYTES = 2 * 1024 * 1024
 const NOTES_LIMIT_BYTES = 16 * 1024 * 1024 - 1
 const formatKB = (n) => (n / 1024).toFixed(1) + ' KB'
+// 与正文 RedLineOverlay 的 cos 采样同款波浪（振幅 2 / 波长 12，x=0 取下方 y=6 先向上），
+// 与<style>中 .annotated.note-redline 的波形保持一致：高亮 + 红线叠加时由 annotStyle 内联铺同款层。
+const RED_WAVE_SVG =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")"
+const RED_WAVE_LAYER = `${RED_WAVE_SVG} left bottom / 12px 8px repeat-x border-box`
 
 // 集中卡片视图记忆：顶部「收藏」打开时恢复到上次退出前的视图（批注 / 重点 / 句子），
 // 不再每次强制跳到「句子」。首次使用无记录时默认三栏批注集中。
@@ -686,12 +691,6 @@ export default {
       this.noteAnnotToolbarVisible = false
     }
     document.addEventListener('mousedown', this._noteAnnotOutsideHandler)
-    // 窗口缩放会改变英文行折行与 span 起点，重算红线波浪相位
-    this._waveResizeHandler = () => {
-      if (this._waveRaf) cancelAnimationFrame(this._waveRaf)
-      this._waveRaf = requestAnimationFrame(() => this.alignRedWavePhase())
-    }
-    window.addEventListener('resize', this._waveResizeHandler)
     // 笔记面板滚动位置记忆：滚动停止 200ms 后写入（节流，避免频繁写 localStorage）
     this._noteScrollHandler = () => {
       clearTimeout(this._noteScrollTimer)
@@ -787,18 +786,12 @@ export default {
         true,
       )
     }
-    document.addEventListener('keydown', this._noteAnnotKeyHandler)
-  },
-  updated() {
-    // 红线波浪相位：同段红线被批注切成多个 span 时，各 ::after 的 repeat-x
-    // 都从自身 left:0 起画，边界处相位重置被看成割断。这里按整行把每个红线
-    // span 的起点像素偏移写入 --wave-shift，让波形连续。用 rAF 合并抖动。
-    if (this._waveRaf) cancelAnimationFrame(this._waveRaf)
-    this._waveRaf = requestAnimationFrame(() => this.alignRedWavePhase())
+    // 捕获阶段注册：ArticlePage 的 q 仲裁在冒泡阶段执行且先于本组件挂载，
+    // 若让批注先删会再让 NotePanel 删红线，一次 q 删掉两个；捕获阶段先判笔记红线
+    // 并 stopImmediatePropagation，保证 q 键严格「红线 → 高亮 → 下划线」逐个删除。
+    document.addEventListener('keydown', this._noteAnnotKeyHandler, true)
   },
   beforeUnmount() {
-    if (this._waveRaf) cancelAnimationFrame(this._waveRaf)
-    if (this._waveResizeHandler) window.removeEventListener('resize', this._waveResizeHandler)
     window.removeEventListener('keydown', this._enterNavHandler)
     window.removeEventListener('keydown', this._escCloseHandler)
     if (this._backspaceHandler) {
@@ -811,7 +804,7 @@ export default {
       document.removeEventListener('mousedown', this._noteAnnotOutsideHandler)
     }
     if (this._noteAnnotKeyHandler) {
-      document.removeEventListener('keydown', this._noteAnnotKeyHandler)
+      document.removeEventListener('keydown', this._noteAnnotKeyHandler, true)
     }
     if (this._noteScrollHandler && this.$refs.scrollArea) {
       this.$refs.scrollArea.removeEventListener('scroll', this._noteScrollHandler)
@@ -828,26 +821,6 @@ export default {
     }
   },
   methods: {
-    // 红线波浪相位对齐：每个红线 span 的 ::after 的 repeat-x 都从自身左边缘起画，
-    // 同一红线段被批注切成多段时边界处波形断开。按行取各 span 相对 .english-text
-    // 的像素左偏移，写入 --wave-shift 让 background-position-x 回到整行统一相位。
-    alignRedWavePhase() {
-      const rows = this.$el && this.$el.querySelectorAll ? this.$el.querySelectorAll('.english-text') : []
-      rows.forEach((row) => {
-        const spans = row.querySelectorAll('.note-redline')
-        if (!spans.length) return
-        const base = row.getBoundingClientRect().left
-        spans.forEach((span) => {
-          // 跨视觉行的 inline span 只有一个绝对定位 ::after，无法给每个行片段都画波浪；
-          // 折行时改由浏览器原生 wavy 按行片段绘制，单行仍用复刻 cos 波形。
-          const wrapped = span.getClientRects().length > 1
-          span.classList.toggle('note-redline-wrapped', wrapped)
-          if (wrapped) return
-          const shift = Math.max(0, Math.round(span.getBoundingClientRect().left - base))
-          span.style.setProperty('--wave-shift', shift + 'px')
-        })
-      })
-    },
     // 把当前笔记的全部英文行同步给正文逐句朗读（定位交给 ArticleReader）。
     // 同时带上 noteIndex：空英文行会被过滤，数组下标不再等于笔记卡片下标；
     // ArticleReader 按正文落点重排句子后仍能用它通知笔记面板跳回原卡片。
@@ -2384,7 +2357,7 @@ export default {
       return h
         ? {
             background: hasRed
-              ? 'linear-gradient(rgba(224,108,117,0.15), rgba(224,108,117,0.15)), #fff593'
+              ? `${RED_WAVE_LAYER}, linear-gradient(rgba(224,108,117,0.15), rgba(224,108,117,0.15)) content-box, linear-gradient(#fff593, #fff593) content-box`
               : '#fff593',
           }
         : {}
@@ -3498,49 +3471,22 @@ export default {
 .annotated.underline:hover {
   text-decoration-color: #c0392b;
 }
-/* 红线镜像：红底 + 直接复刻正文 SVG 的 cos 采样波（振幅 2 / 波长 12 / 圆头圆角）。
-   不用 text-decoration：浏览器 wavy 两端生硬，且选中时会跟着 currentColor 变黑。 */
-/* 不用 text-decoration 画波浪（浏览器 wavy 两端生硬、选中时随 currentColor 变黑）。
-   注意不能写 text-decoration: none —— 本规则定义在 .annotated.underline 之后，
-   会盖掉叠加时的下划线；这里不声明，让 underline 批注照常显示。 */
+/* 红线镜像：红底 + 与正文 RedLineOverlay 同款 cos 采样波（振幅 2 / 波长 12，
+   x=0 取下方 y=6 先向上，路径两端各多画一周期消除平铺接缝毛刺）。
+   波浪作为 inline span 的平铺背景、配合 box-decoration-break: clone 逐视觉行片段绘制：
+   每个片段从自身左端起笔，与正文每条视觉行 stroke 一致；跨行、叠加下划线或隐藏态显示
+   都不会丢波浪，也不再依赖 JS 量取折行时机。padding-bottom 仅为波形留空间（垂直 padding
+   不影响行高），红底限制在 content-box 内不随之拉高。
+   不声明 text-decoration，让 underline 批注照常显示。 */
 .annotated.note-redline {
-  position: relative;
-  background: rgba(224, 108, 117, 0.15);
-}
-.annotated.note-redline::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  /* 框高 8px、bottom -9px：框底落在文字下方 1px，波纹中心（viewBox y=4）距框底 4px，
-     合计仍在文字下方 5px，与正文 LINE_GAP 一致。viewBox 比旧版高 2px，给 stroke-width=2
-     的上下边缘留余量，波谷不再被框底裁成断续点划线。 */
-  bottom: -9px;
-  height: 8px;
-  /* --wave-shift 为该 span 起点在整行中的像素偏移：同一红线段被批注切成多个 span 时，
-     各段波形按整行绝对位置对齐，边界处不再相位重置而被割断（见 updated 钩子）。
-     波形逐像素复刻正文 RedLineOverlay 的 cos 采样（振幅 2 / 波长 12）：x=0 时
-     cos(0)=1 取 y=6（下方），先向上到 x=6 的 y=2，起点方向与正文一致。
-     路径向两侧各多画一个周期（-12..24），viewBox 0..12 内无可见端点，repeat-x
-     的 12px 接缝处不再有 round linecap 叠出的小圆点毛刺。 */
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-    repeat-x center / 12px 8px;
-  background-position-x: calc(-1 * var(--wave-shift, 0px));
-  pointer-events: none;
-}
-/* 跨行红线：单个 ::after 只覆盖一个行片段，其余行的波浪会丢失；
-   折行 span 隐藏 ::after，改用浏览器原生 wavy 按每个行片段分别绘制
-   （显式指定颜色，选中时不会跟着 currentColor 变黑）。
-   叠加 underline 批注时不覆盖其下划线样式。 */
-.annotated.note-redline.note-redline-wrapped::after {
-  display: none;
-}
-.annotated.note-redline.note-redline-wrapped:not(.underline) {
-  text-decoration-line: underline;
-  text-decoration-style: wavy;
-  text-decoration-color: #e06c75;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 5px;
-  text-decoration-skip-ink: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding-bottom: 8px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(rgba(224, 108, 117, 0.15), rgba(224, 108, 117, 0.15));
+  background-repeat: repeat-x, no-repeat;
+  background-size: 12px 8px, 100% 100%;
+  background-position: left bottom, left top;
+  background-clip: border-box, content-box;
 }
 </style>

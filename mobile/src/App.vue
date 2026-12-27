@@ -15,6 +15,10 @@ import { createWordAudio, playWordAudio } from '@shared/wordTts.js'
 import { downloadArticleAudio, isArticleAudioReady, getArticleAudioStatus } from './edgeTtsClient.js'
 import appIcon from './assets/app-icon.png'
 
+// 与 style.css 中 .note-en .annot-span.red-line 的波形同款（振幅 2 / 波长 12，x=0 下方起笔先向上）
+const RED_WAVE_LAYER =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") left bottom / 12px 8px repeat-x border-box"
+
 const view = ref('home') // 'home' | 'reader'
 const bundle = ref(null)
 const error = ref('')
@@ -1024,7 +1028,11 @@ function annotStyle(anns, hasRed = false) {
   // 黄色高亮用纯色 #fff593（取原荧光笔渐变 #fff9b0→#fff176 中段色，与网页 ArticleReader / NotePanel 一致）；
   // 与红线叠加时先铺半透明红底、再保留黄底（对齐网页 NotePanel.annotStyle），避免 .red-line 背景盖掉高亮
   return h
-    ? { background: hasRed ? 'linear-gradient(rgba(224,108,117,0.15), rgba(224,108,117,0.15)), #fff593' : '#fff593' }
+    ? {
+      background: hasRed
+        ? `${RED_WAVE_LAYER}, linear-gradient(rgba(224,108,117,0.15), rgba(224,108,117,0.15)) content-box, linear-gradient(#fff593, #fff593) content-box`
+        : '#fff593',
+    }
     : {}
 }
 
@@ -1235,30 +1243,6 @@ async function copyMarkedNoteEnglish() {
   }
   try { window.getSelection()?.removeAllRanges() } catch (_) { /* 清掉系统选中柄 */ }
 }
-
-// 笔记卡片红线波浪相位对齐：同一红线段被批注切成多个 span 时，
-// 各 ::after 从自身 left:0 起画会在边界处相位重置，按整行像素偏移写 --wave-shift
-function alignNoteRedWavePhase() {
-  const rows = document.querySelectorAll('.note-modal-card .note-en, .sheet-card .note-en')
-  rows.forEach((row) => {
-    const spans = row.querySelectorAll('.annot-span.red-line')
-    if (!spans.length) return
-    const base = row.getBoundingClientRect().left
-    spans.forEach((span) => {
-      // 与网页 NotePanel 对齐：跨视觉行的 inline span 只有一个绝对定位 ::after，
-      // 无法给每个行片段都画波浪；折行时改由浏览器原生 wavy 按行片段绘制。
-      const wrapped = span.getClientRects().length > 1
-      span.classList.toggle('red-line-wrapped', wrapped)
-      if (wrapped) return
-      const shift = Math.max(0, Math.round(span.getBoundingClientRect().left - base))
-      span.style.setProperty('--wave-shift', shift + 'px')
-    })
-  })
-}
-watch(activeMarkedNote, async () => {
-  await nextTick()
-  alignNoteRedWavePhase()
-})
 
 // 正文片段点击：查词由 selectionchange（长按选中）无条件触发，与这里分开；
 // 笔记模式开且该句定位到某张笔记卡片（含红线/无批注片段）→ 弹对应笔记卡片；

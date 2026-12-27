@@ -64,6 +64,15 @@ describe('extractYoudaoDefs', () => {
       { part_of_speech: 'n.', translation: '创造，创新' },
     ])
   })
+  it('过滤「（英）人名：Xxx，音译」格式（保留同一词条下的正常释义）', () => {
+    const html = `
+      <li class="word-exp"><span class="pos">v.</span><span class="trans">逃避，推卸，回避（责任、义务等）</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">（英）人名：Shirk，舍克</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">（英）姓氏：Shirk，舍克</span></li>`
+    expect(extractYoudaoDefs(html)).toEqual([
+      { part_of_speech: 'v.', translation: '逃避，推卸，回避（责任、义务等）' },
+    ])
+  })
   it('不误删 surname="姓氏" 这类正常释义（仅「姓氏」二字不含音译强特征）', () => {
     const html = `<li class="word-exp"><span class="pos">n.</span><span class="trans">姓，姓氏</span></li>`
     expect(extractYoudaoDefs(html)).toEqual([

@@ -421,7 +421,7 @@ Language-learning/
 
 其他集成：
 
-- **有道词典** — 服务端 HTML 解析，LRU 缓存 2000 条，请求去重，8 秒超时；释义自动过滤人名条目（词性含【名】、译文含（人名）、或音译名强特征「X语姓氏 / 用作男女人名 / 通常写作 Xxx，首字母大写」满足任一即剔除，不误删 surname="姓，姓氏" 这类正常释义）
+- **有道词典** — 服务端 HTML 解析，LRU 缓存 2000 条，请求去重，8 秒超时；释义自动过滤人名条目（词性含【名】、译文含（人名）、或音译名强特征「X语姓氏 / 用作男女人名 / 通常写作 Xxx，首字母大写 / 人名：或姓氏：标签（如（英）人名：Shirk，舍克）」满足任一即剔除，不误删 surname="姓，姓氏" 这类正常释义）
 - **TTS 发音** — 单词发音浏览器直连有道 dictvoice；逐段朗读仍由服务端 Edge TTS 合成并三级缓存
 - **Python 3.11** — 虚拟环境为项目父目录下的 `.venv`（当前机器 `D:\PythonFiles\.venv`），后端用 `child_process.spawn` 调用 `pythonw.exe` 无窗口运行脚本
 - **PyMuPDF + reportlab** — PDF 导出：reportlab 两端对齐排版，PyMuPDF 写 Highlight / Underline 注释

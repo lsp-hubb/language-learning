@@ -127,13 +127,14 @@
 
 - 词性含「【名】」；
 - 译文含「（人名）」；
-- 音译名强特征：`X语姓氏`（如「英语姓氏」）、`用作男/女/人名`（如「也用作男子名」）、`通常写作 Xxx，首字母大写`。
+- 音译名强特征：`X语姓氏`（如「英语姓氏」）、`用作男/女/人名`（如「也用作男子名」）、`通常写作 Xxx，首字母大写`；
+- 带冒号的人名 / 姓氏标签：`人名：` 或 `姓氏：`（如 `n. （英）人名：Shirk，舍克`）。
 
-刻意**不单独匹配「姓氏」二字**，避免误删 `surname = "姓，姓氏"` 这类正常释义。过滤后若目标词只剩音标，前端按「仅人名意思」规则隐藏词条。
+刻意**不单独匹配「姓氏」二字**，也不匹配无冒号的「姓氏」标签，避免误删 `surname = "姓，姓氏"` 这类正常释义。过滤后若目标词只剩音标，前端按「仅人名意思」规则隐藏词条。
 
 ## 六、测试与验证
 
-- 单测：`npx vitest run server/wordPrototypes.test.js`（18 项）、`server/youdaoParser.test.js`（12 项，含人名过滤）。
+- 单测：`npx vitest run server/wordPrototypes.test.js`（18 项）、`server/youdaoParser.test.js`（13 项，含人名过滤）。
 - 语法：`node --check server/wordPrototypes.js`、`node --check server/index.js`。
 - 构建：`npm run build`。
 - 手动自测（需重启后端）：查 `industries` 确认 `industry` 排在 `industrie` 前；查 `traversing` 确认原型词区无 `travers`；查 `travers` 确认目标词条目隐藏但原型词区保留；右键复制 / 悬停音标发音 / E/W 选择面板。
