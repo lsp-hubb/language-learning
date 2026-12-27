@@ -290,4 +290,5 @@ python scripts/start-all.py
 - 项目仓库在：`D:\PythonFiles\Language-learning\.git`
 - 使用 SSH 方式连接（更稳定，不走 443 端口）
 - 不跟踪 `node_modules`，换电脑后执行 `npm install` 即可恢复依赖
+- `scripts/`（启动 / 停止 / 重启 / 编辑器置前等本地辅助脚本）已加入 `.gitignore`，不再提交 Git；clone 后需从旧电脑手动复制该目录，再按 `markdown/DISK_INTERFACES.md` §8 修改 bat 里的硬编码路径
 - **代码注释建议用英文**，`start.bat` 等批处理文件必须用纯英文避免编码问题

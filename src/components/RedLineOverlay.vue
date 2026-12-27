@@ -464,6 +464,38 @@ const renderedStrokes = computed(() => {
   return items
 })
 
+// 同一视觉行的半透明红底先取并集再画：历史数据里若已有重合红线组，
+// 也不会把 rgba(224,108,117,0.15) 叠成深色；波浪线仍逐组绘制以保留悬停删除命中。
+const mergedBgRects = computed(() => {
+  const bands = []
+  for (const item of renderedStrokes.value) {
+    let band = bands.find((b) => Math.abs(b.y - item.bgY) <= 3)
+    if (!band) {
+      band = { y: item.bgY, bottom: item.bgY + item.bgH, spans: [] }
+      bands.push(band)
+    }
+    band.y = Math.min(band.y, item.bgY)
+    band.bottom = Math.max(band.bottom, item.bgY + item.bgH)
+    band.spans.push([item.bgX, item.bgX + item.bgW])
+  }
+  const out = []
+  for (const band of bands) {
+    const spans = band.spans.sort((a, b) => a[0] - b[0])
+    let [x1, x2] = spans[0]
+    for (let i = 1; i < spans.length; i++) {
+      const [s, e] = spans[i]
+      if (s <= x2 + 1) x2 = Math.max(x2, e)
+      else {
+        out.push({ key: `bg-${out.length}`, x: x1, y: band.y, width: x2 - x1, height: band.bottom - band.y })
+        x1 = s
+        x2 = e
+      }
+    }
+    out.push({ key: `bg-${out.length}`, x: x1, y: band.y, width: x2 - x1, height: band.bottom - band.y })
+  }
+  return out
+})
+
 // 布局 / 笔迹变化后触发重新量取；strokes 本身是响应式，computed 会自动追踪其变化
 function _redrawAll() {
   renderTick.value++
@@ -769,6 +801,19 @@ function addRedLineRange(pos) {
     deleteGroup(existing.groupId)
     return true
   }
+  // 与正文 applySelectionLines 一致：新选区触及已有红线组时整组删除，
+  // 避免两组半透明红底在重合段叠加变深（笔记侧按 groupId 去重只铺一层，两侧会不一致）
+  const hitGroups = new Set()
+  for (const s of strokes.value) {
+    if (!s.groupId || !s.t) continue
+    if (lines.some((t) => s.t.pIdx === t.pIdx && Math.max(s.t.start, t.start) < Math.min(s.t.end, t.end))) {
+      hitGroups.add(s.groupId)
+    }
+  }
+  if (hitGroups.size) {
+    strokes.value = strokes.value.filter((s) => !hitGroups.has(s.groupId))
+    if (hitGroups.has(hoveredGroupId.value)) hoveredGroupId.value = null
+  }
   const groupId = _newSelectionGroupId()
   for (const t of lines) {
     const geom = _textLineGeom(t)
@@ -875,15 +920,17 @@ defineExpose({ strokes, redraw: _redrawAll, addRedLineRange, deleteGroup })
       :height="overlayHeight"
       xmlns="http://www.w3.org/2000/svg"
     >
-      <g v-for="item in renderedStrokes" :key="item.key">
+      <g v-for="bg in mergedBgRects" :key="bg.key">
         <rect
-          :x="item.bgX"
-          :y="item.bgY"
-          :width="item.bgW"
-          :height="item.bgH"
+          :x="bg.x"
+          :y="bg.y"
+          :width="bg.width"
+          :height="bg.height"
           :fill="RED_WAVY_BG"
           pointer-events="none"
         />
+      </g>
+      <g v-for="item in renderedStrokes" :key="item.key">
         <path
           :d="item.d"
           fill="none"

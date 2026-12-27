@@ -1239,14 +1239,20 @@ async function copyMarkedNoteEnglish() {
 // 笔记卡片红线波浪相位对齐：同一红线段被批注切成多个 span 时，
 // 各 ::after 从自身 left:0 起画会在边界处相位重置，按整行像素偏移写 --wave-shift
 function alignNoteRedWavePhase() {
-  const row = document.querySelector('.note-modal-card .note-en, .sheet-card .note-en')
-  if (!row) return
-  const spans = row.querySelectorAll('.annot-span.red-line')
-  if (!spans.length) return
-  const base = row.getBoundingClientRect().left
-  spans.forEach((span) => {
-    const shift = Math.max(0, Math.round(span.getBoundingClientRect().left - base))
-    span.style.setProperty('--wave-shift', shift + 'px')
+  const rows = document.querySelectorAll('.note-modal-card .note-en, .sheet-card .note-en')
+  rows.forEach((row) => {
+    const spans = row.querySelectorAll('.annot-span.red-line')
+    if (!spans.length) return
+    const base = row.getBoundingClientRect().left
+    spans.forEach((span) => {
+      // 与网页 NotePanel 对齐：跨视觉行的 inline span 只有一个绝对定位 ::after，
+      // 无法给每个行片段都画波浪；折行时改由浏览器原生 wavy 按行片段绘制。
+      const wrapped = span.getClientRects().length > 1
+      span.classList.toggle('red-line-wrapped', wrapped)
+      if (wrapped) return
+      const shift = Math.max(0, Math.round(span.getBoundingClientRect().left - base))
+      span.style.setProperty('--wave-shift', shift + 'px')
+    })
   })
 }
 watch(activeMarkedNote, async () => {
@@ -1526,29 +1532,30 @@ function stopCurrentAudioDownload() {
 function prevParagraph() { playParagraph(playingPara.value - 1) }
 function nextParagraph() { playParagraph(playingPara.value + 1) }
 
-// 逐句跳转（控制条靠近暂停键的两个按钮）：在本段句子时间点之间 seek，越界则切段
+// 逐句跳转（控制条靠近暂停键的两个按钮）：以当前句为基准跳到前/后一句句首，越界则切段
 function seekSentence(delta) {
   const pIdx = playingPara.value
   if (pIdx < 0 || !audio) return
   const ms = audio.currentTime * 1000
   const times = currentSentences
-  if (delta > 0) {
-    const next = times.find((t) => t > ms + 60)
-    if (next != null) {
-      audio.currentTime = next / 1000
-      updateWordHighlight()
-    } else {
-      nextParagraph()
-    }
-  } else {
-    const prev = times.filter((t) => t < ms - 200).pop()
-    if (prev != null) {
-      audio.currentTime = prev / 1000
-      updateWordHighlight()
-    } else {
-      prevParagraph()
-    }
+  if (!times.length) {
+    if (delta > 0) nextParagraph()
+    else prevParagraph()
+    return
   }
+  // 与 updateWordHighlight 的 +40ms 容差对齐，最后一个已开始的句子即「当前句」；
+  // 上一句须跳到当前句之前那一句，不能只把当前句从头再播一遍
+  let cur = -1
+  for (let i = 0; i < times.length; i++) {
+    if (times[i] <= ms + 40) cur = i
+    else break
+  }
+  const target = delta > 0 ? times[cur + 1] : cur > 0 ? times[cur - 1] : null
+  if (target != null) {
+    audio.currentTime = target / 1000
+    updateWordHighlight()
+  } else if (delta > 0) nextParagraph()
+  else prevParagraph()
 }
 function prevSentence() { seekSentence(-1) }
 function nextSentence() { seekSentence(1) }

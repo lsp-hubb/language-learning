@@ -168,6 +168,20 @@
   background-position-x: calc(-1 * var(--wave-shift, 0px));
   pointer-events: none;
 }
+/* 跨行红线（对齐网页 NotePanel.note-redline-wrapped）：单个 ::after 只覆盖一个行片段，
+   其余行波浪丢失；折行 span 隐藏 ::after，改用浏览器原生 wavy 按每个行片段绘制。
+   显式指定颜色防选中变黑；叠有 annot-underline 时不覆盖其下划线样式。 */
+.mobile-app .note-en .annot-span.red-line.red-line-wrapped::after {
+  display: none;
+}
+.mobile-app .note-en .annot-span.red-line.red-line-wrapped:not(.annot-underline) {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: #e06c75;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+  text-decoration-skip-ink: none;
+}
 /* 收藏的笔记句子在正文中加粗（对齐网页 ArticleReader .favorite-bold，字重 700，可与批注/下划线/朗读高亮叠加） */
 .mobile-app .favorite-bold { font-weight: 700; }
 /* 正文笔记句子锚点：点击唤起对应笔记卡片弹窗，视觉上仅提示可点 */
@@ -408,8 +422,9 @@
 .mobile-app .word-proto-word { font-size: 0.95rem; font-weight: 600; color: #4b6cb7; margin-bottom: 4px; }
 
 /* 弹层层级高于正文红线覆盖层 .redline-overlay(900)，对齐网页 AnnotationCard(9998) > RedLineOverlay(900)：
-   弹批注/笔记/查词卡片时红线波浪线被压在遮罩下层，不再穿透浮到卡片上层 */
-.mobile-app .note-modal { position: absolute; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 1000; }
+   弹批注/笔记/查词卡片时红线波浪线被压在遮罩下层，不再穿透浮到卡片上层；
+   同时高于笔记卡片 .sheet-modal(1000) 与查词卡/目录抽屉(1010)，从笔记英文行点批注时批注详情浮在最上层 */
+.mobile-app .note-modal { position: absolute; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 1020; }
 .mobile-app .note-modal-card { width: 100%; max-width: 340px; max-height: 70%; overflow-y: auto; background: #fff; border-radius: 14px; padding: 18px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
 .mobile-app .note-modal-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; }
 .mobile-app .note-modal-body { font-size: 14px; line-height: 1.7; color: #4a5568; margin-bottom: 16px; white-space: pre-wrap; text-align: justify; word-break: break-word; -webkit-user-select: text; user-select: text; }

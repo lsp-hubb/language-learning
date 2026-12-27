@@ -337,7 +337,7 @@
 1. **`.env`**：新建并填 `DB_PASSWORD` 等，见 `docs/MySQL连接配置说明.md`。
 2. **MySQL datadir**：把 `mysql-data/` 整目录随项目复制，并确认 `my.ini` 的 `datadir` 指向新路径、`NT AUTHORITY\NetworkService` 有写权限，见 `docs/migrate-to-new-pc.md:264-273`。
 3. **`server/index.js:1065`**：`PYTHON_HOME` 常量（或用同名环境变量覆盖）。
-4. **`scripts/bat/start-all.bat` / `stop-all.bat`**：`PROJECT_DIR`、`VENV_PY` 两行写死路径。
+4. **`scripts/` 整目录（含 `scripts/bat/*.bat`、`scripts/*.py`）**：已 `.gitignore`，**不在 Git 仓库中**，换机需从旧电脑手动复制；再改 `scripts/bat/start-all.bat` / `stop-all.bat` 里 `PROJECT_DIR`、`VENV_PY` 两行写死路径。
 5. **编辑器 / pythonw 探测**：`vite.config.js:26-31` 的 VS Code / CodeBuddy 候选路径、`:99-104` 的 `.venv` 候选路径（一般靠 `where` 兜底，不必改）。
 6. **`.tts-cache/`**：可选随项目迁移；不迁移也能重建（下次朗读重新合成）。
 7. **`db/language_learning.sql`**：数据备份，Git 同步；新库需先 `/api/init` 或导入 SQL，再重启后端补列（`notes` / `marks` / `note_favorites` / `read_paragraphs` / `type` / `content` 由启动 IIFE 幂等补齐，其中 `read_paragraphs` 存正文已读段下标数组；若用文件夹包迁移，已读标记随 `read_paragraphs` 列一并带走）。
@@ -1246,7 +1246,7 @@
 - [ ] **3. 安装前端依赖**：`npm install`（`DEP-02`）。
 - [ ] **4. 恢复数据库**：建库 `utf8mb4_unicode_ci` → 导入 `db/language_learning.sql` → 确认 `datadir` 与 ACL（`FILE-01/02`、`LOC-03`）。若整包拷 `mysql-data`，改 `my.ini datadir` + `icacls` 授权 `NetworkService`。
 - [ ] **5. 新建 `.env`**：按新机填 `DB_HOST/PORT/USER/PASSWORD/NAME`，需要时加 `SERVER_PORT`、`PYTHON_HOME`（`FILE-03`、`ENV-01/02/03`）。
-- [ ] **6. 修双击 bat 硬编码**：`start-all.bat`/`stop-all.bat` 的 `PROJECT_DIR`、`VENV_PY` 改新路径或改相对推导（`PATH-08/09`）。
+- [ ] **6. 手动复制 `scripts/` 并修双击 bat 硬编码**：`scripts/` 已 gitignore、clone 不会带过来，需从旧机整目录复制；再把 `start-all.bat`/`stop-all.bat` 的 `PROJECT_DIR`、`VENV_PY` 改新路径或改相对推导（`PATH-08/09`）。
 - [ ] **7. 核对端口未被占用**：3306 / 3000 / 5173 / 5057（`PORT-01`~`04`）；冲突时按 §12.3 同步改所有位置（PDF 端口还要重新构建前端）。
 - [ ] **8. 核对编辑器路径**（可选）：换编辑器时改 `vite.config.js` 候选与 `focus_editor.py:207`；需要置前则装 pywin32 并设 `VITE_FOCUS_EDITOR=1`（`EXE-01/03`、`ENV-05`、`DEP-03`）。
 - [ ] **9. 网络可达性**：放通有道查词 / 联想词的 443（服务端）、有道 dictvoice 的 443（浏览器直连单词发音）、edge-tts WebSocket、AI 站点、Git SSH 22（`NET-01`~`05`）。

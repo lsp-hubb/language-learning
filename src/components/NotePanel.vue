@@ -838,6 +838,11 @@ export default {
         if (!spans.length) return
         const base = row.getBoundingClientRect().left
         spans.forEach((span) => {
+          // 跨视觉行的 inline span 只有一个绝对定位 ::after，无法给每个行片段都画波浪；
+          // 折行时改由浏览器原生 wavy 按行片段绘制，单行仍用复刻 cos 波形。
+          const wrapped = span.getClientRects().length > 1
+          span.classList.toggle('note-redline-wrapped', wrapped)
+          if (wrapped) return
           const shift = Math.max(0, Math.round(span.getBoundingClientRect().left - base))
           span.style.setProperty('--wave-shift', shift + 'px')
         })
@@ -3522,5 +3527,20 @@ export default {
     repeat-x center / 12px 8px;
   background-position-x: calc(-1 * var(--wave-shift, 0px));
   pointer-events: none;
+}
+/* 跨行红线：单个 ::after 只覆盖一个行片段，其余行的波浪会丢失；
+   折行 span 隐藏 ::after，改用浏览器原生 wavy 按每个行片段分别绘制
+   （显式指定颜色，选中时不会跟着 currentColor 变黑）。
+   叠加 underline 批注时不覆盖其下划线样式。 */
+.annotated.note-redline.note-redline-wrapped::after {
+  display: none;
+}
+.annotated.note-redline.note-redline-wrapped:not(.underline) {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: #e06c75;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+  text-decoration-skip-ink: none;
 }
 </style>

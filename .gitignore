@@ -51,3 +51,6 @@ __pycache__/
 
 # Temp desktop helper script
 .tmp_desktop_bat.ps1
+
+# Local helper scripts (start/stop/restart/focus-editor): keep on disk only, never commit
+scripts/
