@@ -10,6 +10,7 @@ import {
   applyReadingHighlight,
   applyFavoriteBold,
   scrollToReaderHit,
+  findWordAtPoint,
 } from '@/utils/selectionText'
 import {
   useReadAloud,
@@ -38,6 +39,8 @@ const props = defineProps({
   panelOpen: Boolean,
   fontSize: { type: Number, default: 16 },
   scrollTop: { type: Number, default: 0 },
+  // 悬停查词独立开关（与划词自动查词互不影响）
+  hoverLookupEnabled: Boolean,
 })
 
 const emit = defineEmits([
@@ -48,6 +51,9 @@ const emit = defineEmits([
   'toggleBookmarks',
   'toggleAnnotationsLandscape',
   'readStats',
+  'wordHover',
+  'wordHoverLeave',
+  'wordHoverCancel',
 ])
 
 const hoveredPara = ref(-1)
@@ -1515,6 +1521,7 @@ function onReaderMouseDown(e) {
   // 正文内按下即视为开始选词：冻结朗读高亮，避免选区被 <mark> 重建打断
   if (e.target && e.target.closest && e.target.closest('.reader-body')) {
     draggingSelection = true
+    resetWordHover() // 开始选词 / 点击正文时立即收起悬停词卡
   }
 }
 
@@ -1608,6 +1615,7 @@ watch(() => props.audioForceTick, (v) => {
   if (audioStatusVisible.value) nextTick(() => audioStatusPanelRef.value?.refresh())
 }, { immediate: true })
 onUnmounted(() => {
+  cancelWordHoverFrame()
   document.removeEventListener('mousedown', onReaderMouseDown)
   document.removeEventListener('mouseup', onReaderMouseUp)
   document.removeEventListener('mousedown', onLeftToolsOutsideClick)
@@ -1630,8 +1638,74 @@ function onAnnotClick(e, annotation) {
 }
 function onWheel() {
   hideCopyToolbar()
+  resetWordHover()
   emit('scrollAway')
 }
+
+// ===== 正文单词悬停查词：事件委托 + rAF 节流，纯读取不改正文 DOM =====
+let hoverRaf = 0
+let hoverPending = null
+let lastHoverKey = ''
+function cancelWordHoverFrame() {
+  if (hoverRaf) cancelAnimationFrame(hoverRaf)
+  hoverRaf = 0
+  hoverPending = null
+}
+function resetWordHover() {
+  cancelWordHoverFrame()
+  if (lastHoverKey) {
+    lastHoverKey = ''
+    emit('wordHoverCancel')
+  }
+}
+function onBodyMouseMove(e) {
+  if (!props.hoverLookupEnabled) return
+  // 批注卡优先：悬停批注 span 时不弹悬停词卡，让 AnnotationCard 独占
+  if (e.target?.closest?.('.annotated')) {
+    resetWordHover()
+    return
+  }
+  // 正在选词 / 按住鼠标 / 存在非空选区时，全部让位给选词与标注
+  if (draggingSelection || e.buttons) {
+    resetWordHover()
+    return
+  }
+  const sel = window.getSelection()
+  if (sel && !sel.isCollapsed && sel.toString().trim()) {
+    resetWordHover()
+    return
+  }
+  const body = e.currentTarget
+  hoverPending = { body, x: e.clientX, y: e.clientY }
+  if (hoverRaf) return
+  hoverRaf = requestAnimationFrame(() => {
+    hoverRaf = 0
+    const cur = hoverPending
+    hoverPending = null
+    if (!cur || !props.hoverLookupEnabled) return
+    const hit = findWordAtPoint(cur.body, cur.x, cur.y)
+    if (!hit) {
+      if (lastHoverKey) {
+        lastHoverKey = ''
+        emit('wordHoverLeave')
+      }
+      return
+    }
+    if (hit.key === lastHoverKey) return
+    lastHoverKey = hit.key
+    emit('wordHover', hit.word, cur.x, cur.y)
+  })
+}
+function onBodyMouseLeave() {
+  cancelWordHoverFrame()
+  if (lastHoverKey) {
+    lastHoverKey = ''
+    emit('wordHoverLeave')
+  }
+}
+watch(() => props.hoverLookupEnabled, (enabled) => {
+  if (!enabled) resetWordHover()
+})
 
 // 红线镜像给笔记面板：覆盖层内部 strokes 是响应式 ref，暴露后由 computed 持续跟踪
 const redlines = computed(() => overlayRef.value?.strokes || [])
@@ -1749,6 +1823,8 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
         class="reader-body"
         :style="{ fontSize: props.fontSize + 'px' }"
         @contextmenu="onBodyContextMenu"
+        @mousemove="onBodyMouseMove"
+        @mouseleave="onBodyMouseLeave"
       >
         <div
           v-for="(segments, i) in renderParagraphs"

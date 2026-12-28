@@ -148,6 +148,18 @@ const {
   closeWordCard,
   cleanupLookup,
   retryLookup,
+  hoverLookupEnabled,
+  hoverWord,
+  hoverResult,
+  hoverCardPos,
+  showHoverCard,
+  scheduleHoverLookup,
+  scheduleHoverClose,
+  cancelHoverLookup,
+  onHoverCardEnter,
+  onHoverCardLeave,
+  toggleHoverLookup,
+  closeHoverCard,
 } = useWordLookup()
 const { timerDisplay, toggleTimer } = useTimer()
 const {
@@ -435,6 +447,7 @@ let _readerScrollTimer = null
 function onReaderScrollPersist(e) {
   const t = e.target
   if (!t || !t.classList || !t.classList.contains('reader-content')) return
+  cancelHoverLookup() // 滚动时单词位置改变，立即收起悬停词卡
   clearTimeout(_readerScrollTimer)
   _readerScrollTimer = setTimeout(() => saveReaderScroll(t.scrollTop), 200)
 }
@@ -504,17 +517,45 @@ function toggleLink() {
 function toggleNote() {
   togglePanel('note')
 }
+// 选区已在正文存在时，按选区位置立即发起一次划词查词（非悬停）
+function lookupCurrentSelection() {
+  const sel = window.getSelection?.()
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return false
+  if (!normalizeLookupText(sel.toString())) return false
+  const rects = Array.from(sel.getRangeAt(0).getClientRects()).filter((r) => r.width > 0 && r.height > 0)
+  const r = rects[rects.length - 1] || rects[0]
+  onTextSelection(r?.left ?? window.innerWidth / 2, r?.bottom ?? window.innerHeight / 2)
+  return true
+}
 // 工具栏「查词」下拉：与 Ctrl+Shift+Z 等价，切换手动查词卡片
 function toggleManualWord() {
   showManualCard.value = !showManualCard.value
+  if (showManualCard.value) {
+    const text = normalizeLookupText(window.getSelection?.()?.toString())
+    if (text) manualQueryText.value = text
+  }
 }
-// 工具栏「查词」下拉：与 T 键等价，切换自动查词
+// 工具栏「查词」下拉：与 T 键等价，切换自动查词；已有选中内容时开启即直接查词
 function toggleAutoWord() {
   wordLookupEnabled.value = !wordLookupEnabled.value
-  if (!wordLookupEnabled.value && showWordCard.value) closeWordCard()
+  if (!wordLookupEnabled.value) {
+    if (showWordCard.value) closeWordCard()
+  } else {
+    lookupCurrentSelection()
+  }
+}
+// 工具栏「查词」下拉：独立切换悬停查词
+function toggleHoverWord() {
+  toggleHoverLookup()
+}
+// 批注卡优先：批注卡片显示或正在编辑注释时不弹悬停词卡
+function onWordHover(word, x, y) {
+  if (annotCardVisible.value || isAnnotEditing.value) return
+  scheduleHoverLookup(word, x, y)
 }
 
 async function goBack() {
+  cancelHoverLookup()
   showLeftPanel.value = false
   if (article.value) await store.navigateTo(article.value.folderId)
   router.push('/')
@@ -751,6 +792,7 @@ watch(
 // ===== 滚动关闭卡片 =====
 function onReaderScrollAway() {
   closeWordCard()
+  cancelHoverLookup()
   hideAnnotToolbar()
   closeAnnotationCard()
 }
@@ -811,11 +853,13 @@ function onAnnotShortcut(e) {
     // 这里既不关闭它、也不把它算作需要让位的浮层。
     const hasOverlay =
       showWordCard.value ||
+      showHoverCard.value ||
       annotCardVisible.value ||
       annotToolbarVisible.value ||
       !!document.querySelector('.marked-panel')
     window.getSelection()?.removeAllRanges()
     closeWordCard()
+    cancelHoverLookup()
     closeAnnotationCard()
     hideAnnotToolbar()
     if (hasOverlay) return
@@ -823,7 +867,16 @@ function onAnnotShortcut(e) {
     return
   }
 
-  if (e.ctrlKey && e.shiftKey && (e.key === 'Z' || e.key === 'z')) {
+  // 精确匹配 Ctrl+Shift+T：独立开关「悬停查词」（不带 Alt / Meta，且必须是 T 键）
+  if (
+    e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey &&
+    e.code === 'KeyT' && (e.key === 'T' || e.key === 't')
+  ) {
+    e.preventDefault()
+    toggleHoverWord()
+    return
+  }
+  if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (e.key === 'Z' || e.key === 'z')) {
     e.preventDefault()
     showManualCard.value = !showManualCard.value
     return
@@ -882,12 +935,13 @@ function onAnnotShortcut(e) {
     return
   }
 
-  // t 键：全局开关自动查词（纯开关，不依赖选区，故归入控制类并在此前置处理）
-  const isT = e.code === 'KeyT' || e.key === 't' || e.key === 'T'
+  // t 键（无修饰键）：全局开关自动查词，避免与 Ctrl+Shift+T（悬停查词）混淆
+  const isT =
+    !e.ctrlKey && !e.metaKey && !e.altKey &&
+    (e.code === 'KeyT' || e.key === 't' || e.key === 'T')
   if (isT) {
     e.preventDefault()
-    wordLookupEnabled.value = !wordLookupEnabled.value
-    if (!wordLookupEnabled.value && showWordCard.value) closeWordCard()
+    toggleAutoWord()
     return
   }
 
@@ -952,6 +1006,8 @@ onMounted(() => {
 })
 
 function onMouseUpHandler(e) {
+  // 划词/正文点击优先收起悬停词卡；点击词卡内部（音标发音、复制等）不能把卡片关掉
+  if (!e.target?.closest?.('.word-card')) cancelHoverLookup()
   onMouseUp(e, paragraphs)
   // 批注卡片 / 手动查词卡片内的选中是给用户复制、编辑用的，不自动填充查词
   if (e.target.closest?.('.annot-card, .manual-word-card')) return
@@ -967,6 +1023,7 @@ function onMouseUpHandler(e) {
 }
 function onGlobalWordCardClick(e) {
   if (showWordCard.value && !e.target.closest('.word-card')) closeWordCard()
+  if (showHoverCard.value && !e.target.closest('.word-card')) closeHoverCard()
 }
 
 // 点击已选中的文本时清除选中（用 mousedown，此时选中来自上次鼠标事件，不是本次刚创建的）
@@ -977,6 +1034,7 @@ function onClearSelection(e) {
   if (curSel && !curSel.isCollapsed && curSel.containsNode(e.target, true)) {
     curSel.removeAllRanges()
     closeWordCard()
+    cancelHoverLookup()
     hideAnnotToolbar()
   }
 }
@@ -1023,6 +1081,7 @@ onUnmounted(() => {
         :show-left-panel="showLeftPanel"
         :manual-card-visible="showManualCard"
         :auto-word-enabled="wordLookupEnabled"
+        :hover-word-enabled="hoverLookupEnabled"
         :panel-mode="panelMode"
         :font-size="fontSize"
         :article="article"
@@ -1037,6 +1096,7 @@ onUnmounted(() => {
         @toggle-note="toggleNote"
         @toggle-manual-word="toggleManualWord"
         @toggle-auto-word="toggleAutoWord"
+        @toggle-hover-word="toggleHoverWord"
         @change-font-size="changeFontSize"
         :annot-toolbar-enabled="annotToolbarEnabled"
         @highlight="annotateFromClipboard('highlight', '#FFEB3B')"
@@ -1057,6 +1117,10 @@ onUnmounted(() => {
           :panel-open="showLeftPanel"
           :font-size="fontSize"
           :scroll-top="savedScrollPos"
+          :hover-lookup-enabled="hoverLookupEnabled"
+          @word-hover="onWordHover"
+          @word-hover-leave="scheduleHoverClose"
+          @word-hover-cancel="cancelHoverLookup"
           @annot-mouse-enter="onAnnotMouseEnter"
           @annot-mouse-leave="onAnnotMouseLeave"
           @annot-click="onAnnotClick"
@@ -1096,6 +1160,17 @@ onUnmounted(() => {
       :retry="retryLookup"
       @close="closeWordCard"
       @retry="retryLookup"
+    />
+    <!-- 悬停查词卡片：与划词卡片独立，不自动发音，鼠标移到卡片上保留宽限 -->
+    <WordCard
+      :word="hoverWord"
+      :result="hoverResult"
+      :visible="showHoverCard"
+      :position="hoverCardPos"
+      :auto-play="false"
+      @close="closeHoverCard"
+      @card-mouse-enter="onHoverCardEnter"
+      @card-mouse-leave="onHoverCardLeave"
     />
     <ManualWordCard
       :visible="showManualCard"

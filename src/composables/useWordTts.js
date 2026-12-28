@@ -48,13 +48,13 @@ export function useWordTts() {
     playWordAudio(audioCache[accent])
   }
 
-  async function autoPlayAudio(word) {
+  async function autoPlayAudio(word, shouldPlay = true) {
     if (!word) return
     // 无论开关状态都要预加载：关闭自动发音时若跳过预加载，
-    // 缓存里仍是上一个词的音频，手动点音标就会播到旧词。
+    // 缓存里仍是上一个词的音频，手动点音标就会播到旧词（悬停查词卡也依赖此处预载）。
     const token = preloadAudio(word)
     if (token !== preloadToken || word !== lastCachedWord) return
-    if (autoPronounce.value) playAudio('uk')
+    if (shouldPlay && autoPronounce.value) playAudio('uk')
   }
 
   onUnmounted(() => {

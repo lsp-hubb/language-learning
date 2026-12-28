@@ -296,15 +296,17 @@
 .mobile-app .bottom-nav .nav-scan-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .mobile-app .bottom-nav .nav-scan-btn svg { display: block; width: 16px; height: 16px; flex-shrink: 0; }
 
-/* 选中文字后浮出的查词按钮：贴选区右端、垂直居中（由 lookupToolPos 给 left/top），避开安卓原生选词工具栏；点它才打开查词卡片 */
+/* 阅读页常驻查词悬浮按钮：可拖拽（由 lookupToolPos 给 left/top），z-index 高于所有弹层与 Toast；
+   touch-action:none 让触摸全交给拖拽逻辑，禁用文字选择避免干扰正文选词 */
 .mobile-app .lookup-tool {
-  position: absolute; z-index: 1100; /* 高于底部弹层 1000，笔记卡片内选中也能浮出查词条 */
+  position: absolute; z-index: 2000; /* 高于 .ui-toast 1200、查词卡 1010、笔记弹层 1000 等全部浮层 */
   display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px;
   border: none; border-radius: 22px; background: #2d3748; color: #fff;
-  font-size: 13px; line-height: 1; white-space: nowrap; cursor: pointer;
+  font-size: 13px; line-height: 1; white-space: nowrap; cursor: grab;
   box-shadow: 0 4px 16px rgba(0, 0, 0, .3);
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
-.mobile-app .lookup-tool:active { background: #1a202c; }
+.mobile-app .lookup-tool:active { background: #1a202c; cursor: grabbing; }
 .mobile-app .lookup-tool svg { display: block; width: 15px; height: 15px; }
 
 /* 底部弹出的笔记卡片：最多占下半屏，内容超出可滚动 */

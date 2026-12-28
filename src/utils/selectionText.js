@@ -412,3 +412,111 @@ export function scrollToReaderHit(containerEl, k, scrollableSelector) {
   }
   return true
 }
+
+// ===== 鼠标悬停取词（单个英文单词）=====
+// 复用 WORD_CHAR_RE：字母 / 数字 / 下划线 / 撇号为词内字符（don't、heir's 仍算一个词），
+// 连字符是词边界，故 well-known 拆成 well / known 两个词，与 expandedSelectionRange 口径一致。
+
+function caretFromPoint(x, y) {
+  if (typeof document.caretRangeFromPoint === 'function') {
+    const r = document.caretRangeFromPoint(x, y)
+    return r ? { node: r.startContainer, offset: r.startOffset } : null
+  }
+  if (typeof document.caretPositionFromPoint === 'function') {
+    const p = document.caretPositionFromPoint(x, y)
+    return p ? { node: p.offsetNode, offset: p.offset } : null
+  }
+  return null
+}
+
+// 光标在 paraEl 纯文本中的字符偏移（正文可能被 <mark> / .annotated / span 切成多个节点）
+function caretTextOffset(paraEl, node, offset) {
+  if (!paraEl.contains(node)) return null
+  const r = document.createRange()
+  r.selectNodeContents(paraEl)
+  try {
+    r.setEnd(node, offset)
+    return r.toString().length
+  } catch {
+    return null
+  }
+}
+
+// 按段全文字符区间还原 DOM Range，以准确取得可能跨节点的单词矩形
+function textOffsetRange(paraEl, start, end) {
+  const walker = document.createTreeWalker(paraEl, NodeFilter.SHOW_TEXT, null, false)
+  let node
+  let nodeStart = 0
+  let startNode
+  let startOff
+  let endNode
+  let endOff
+  while ((node = walker.nextNode())) {
+    const len = node.nodeValue.length
+    if (!startNode && start >= nodeStart && start <= nodeStart + len) {
+      startNode = node
+      startOff = start - nodeStart
+    }
+    if (end >= nodeStart && end <= nodeStart + len) {
+      endNode = node
+      endOff = end - nodeStart
+      break
+    }
+    nodeStart += len
+  }
+  if (!startNode || !endNode) return null
+  const r = document.createRange()
+  try {
+    r.setStart(startNode, startOff)
+    r.setEnd(endNode, endOff)
+  } catch {
+    return null
+  }
+  return r
+}
+
+// 根据屏幕坐标取所在英文单词及其矩形；取不到返回 null。
+// 纯读取，不改动 DOM / 选区，不破坏 Vue 托管的渲染结构。
+export function findWordAtPoint(bodyEl, clientX, clientY) {
+  if (!bodyEl || typeof document === 'undefined') return null
+  const caret = caretFromPoint(clientX, clientY)
+  if (!caret || caret.node.nodeType !== Node.TEXT_NODE) return null
+  const paraEl = caret.node.parentElement?.closest('.article-para')
+  if (!paraEl || !bodyEl.contains(paraEl)) return null
+  const at = caretTextOffset(paraEl, caret.node, caret.offset)
+  if (at == null) return null
+  const text = paraEl.textContent || ''
+  let start = at
+  let end = at
+  while (start > 0 && WORD_CHAR_RE.test(text[start - 1])) start--
+  while (end < text.length && WORD_CHAR_RE.test(text[end])) end++
+  // 光标正好停在词间空白 / 标点 / 连字符处时，向右取相邻词，避免悬停分隔符全无反应
+  if (start === end && end < text.length && WORD_CHAR_RE.test(text[end])) {
+    while (end < text.length && WORD_CHAR_RE.test(text[end])) end++
+  }
+  if (start >= end) return null
+  const word = text.slice(start, end)
+  if (!/[a-zA-Z]{2,}/.test(word)) return null // 与 normalizeLookupText 一致：至少含 2 个英文字母
+  const range = textOffsetRange(paraEl, start, end)
+  const rects = range
+    ? Array.from(range.getClientRects()).filter((r) => r.width >= 0.5 && r.height >= 0.5)
+    : []
+  const rect =
+    rects.find((r) => clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) ||
+    rects[0]
+  if (!rect) return null
+  // caretRangeFromPoint 在行尾右侧空白处会把光标吸附到最后一个词尾；
+  // 必须要求指针确实落在该词的矩形附近，避免悬停行内空白也弹出词卡
+  const PAD_X = 4
+  const PAD_Y = 4
+  if (
+    clientX < rect.left - PAD_X ||
+    clientX > rect.right + PAD_X ||
+    clientY < rect.top - PAD_Y ||
+    clientY > rect.bottom + PAD_Y
+  ) {
+    return null
+  }
+  return { word, rect, key: `${word}@${Math.round(rect.left)},${Math.round(rect.top)}` }
+}
+

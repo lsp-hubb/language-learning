@@ -14,6 +14,7 @@ const props = defineProps({
   showLeftPanel: Boolean,
   manualCardVisible: { type: Boolean, default: false },
   autoWordEnabled: { type: Boolean, default: false },
+  hoverWordEnabled: { type: Boolean, default: false },
   panelMode: { type: String, default: 'link' },
   fontSize: { type: Number, default: 16 },
   annotToolbarEnabled: { type: Boolean, default: true },
@@ -23,11 +24,12 @@ const props = defineProps({
   annotationsLandscape: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['back', 'startEdit', 'cancelEdit', 'saveEdit', 'toggleTimer', 'toggleLink', 'toggleNote', 'toggleManualWord', 'toggleAutoWord', 'changeFontSize', 'highlight', 'underline'])
+const emit = defineEmits(['back', 'startEdit', 'cancelEdit', 'saveEdit', 'toggleTimer', 'toggleLink', 'toggleNote', 'toggleManualWord', 'toggleAutoWord', 'toggleHoverWord', 'changeFontSize', 'highlight', 'underline'])
 
 function onLookupCommand(command) {
   if (command === 'manual') emit('toggleManualWord')
   else if (command === 'auto') emit('toggleAutoWord')
+  else if (command === 'hover') emit('toggleHoverWord')
 }
 
 const pdfExportRef = ref(null)
@@ -111,8 +113,8 @@ function onExportCommand(command) {
         <el-dropdown trigger="click" @command="onLookupCommand">
           <el-button
             size="small"
-            title="查词设置：手动查词 / 自动查词"
-            :type="manualCardVisible || autoWordEnabled ? 'primary' : ''"
+            title="查词设置：手动查词 / 划词自动查词 / 悬停查词"
+            :type="manualCardVisible || autoWordEnabled || hoverWordEnabled ? 'primary' : ''"
           >
             查词
             <svg class="lookup-caret" viewBox="0 0 10 6" width="9" height="6" aria-hidden="true">
@@ -131,6 +133,12 @@ function onExportCommand(command) {
                 <span class="lookup-menu-item">
                   <span>自动查词 <span class="lookup-key">T</span></span>
                   <span :class="autoWordEnabled ? 'lookup-on' : 'lookup-off'">{{ autoWordEnabled ? '开' : '关' }}</span>
+                </span>
+              </el-dropdown-item>
+              <el-dropdown-item command="hover" divided>
+                <span class="lookup-menu-item">
+                  <span>悬停查词 <span class="lookup-key">Ctrl+Shift+T</span></span>
+                  <span :class="hoverWordEnabled ? 'lookup-on' : 'lookup-off'">{{ hoverWordEnabled ? '开' : '关' }}</span>
                 </span>
               </el-dropdown-item>
             </el-dropdown-menu>

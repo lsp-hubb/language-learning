@@ -68,8 +68,30 @@ let scrollTimer = null
 
 // ===== 选中查词（手机联网查有道，经 APK Bridge 代发；顶部卡片，点音标直连有道 dictvoice 发音）=====
 const showWordCard = ref(false)
-const lookupTool = ref('') // 选中文字后浮出的查词按钮（贴选区右端），存取到的词，点它才查词
-const lookupToolPos = ref({ left: 0, top: 0 }) // 相对 .mobile-app 的查词按钮坐标
+const lookupTool = ref('') // 最近一次有效选中的词（缓存，供点查词按钮时回退；按钮本身常驻显示）
+const LOOKUP_TOOL_POS_KEY = 'mobileLookupToolPos'
+const LOOKUP_TOOL_W = 84
+const LOOKUP_TOOL_H = 34
+function clampLookupToolPos(left, top) {
+  const w = appEl.value?.clientWidth || window.innerWidth
+  const h = appEl.value?.clientHeight || window.innerHeight
+  return {
+    left: Math.max(8, Math.min(left, Math.max(8, w - LOOKUP_TOOL_W - 8))),
+    top: Math.max(8, Math.min(top, Math.max(8, h - LOOKUP_TOOL_H - 8))),
+  }
+}
+function loadLookupToolPos() {
+  try {
+    const raw = localStorage.getItem(LOOKUP_TOOL_POS_KEY)
+    if (raw) {
+      const p = JSON.parse(raw)
+      if (Number.isFinite(p?.left) && Number.isFinite(p?.top)) return clampLookupToolPos(p.left, p.top)
+    }
+  } catch (_) { /* 忽略损坏的本地坐标 */ }
+  return null
+}
+const savedLookupToolPos = loadLookupToolPos()
+const lookupToolPos = ref(savedLookupToolPos || { left: 0, top: 0 }) // 相对 .mobile-app 的可拖拽坐标
 const wordQuery = ref('')
 const wordResult = ref({})
 const wordLoading = ref(false)
@@ -78,6 +100,47 @@ const wordInputRef = ref(null)
 let wordToken = 0
 let wordSuggestTimer = null
 let wordSuggestToken = 0
+
+// 常驻「查词」悬浮按钮拖拽：拖动超过 6px 算拖拽，松手保存坐标；未移动则仍按点击查词处理
+const LOOKUP_DRAG_THRESHOLD = 6
+let lookupDrag = null
+let suppressLookupClickUntil = 0
+function startLookupDrag(x, y) {
+  lookupDrag = { startX: x, startY: y, left: lookupToolPos.value.left, top: lookupToolPos.value.top, moved: false }
+}
+function moveLookupDrag(x, y) {
+  if (!lookupDrag) return false
+  const dx = x - lookupDrag.startX
+  const dy = y - lookupDrag.startY
+  if (!lookupDrag.moved && Math.abs(dx) < LOOKUP_DRAG_THRESHOLD && Math.abs(dy) < LOOKUP_DRAG_THRESHOLD) return false
+  lookupDrag.moved = true
+  lookupToolPos.value = clampLookupToolPos(lookupDrag.left + dx, lookupDrag.top + dy)
+  return true
+}
+function endLookupDrag() {
+  const moved = lookupDrag?.moved
+  lookupDrag = null
+  if (!moved) return
+  suppressLookupClickUntil = Date.now() + 400 // 吞掉拖拽尾随的合成 click
+  try { localStorage.setItem(LOOKUP_TOOL_POS_KEY, JSON.stringify(lookupToolPos.value)) } catch (_) {}
+}
+function onLookupToolTouchStart(e) {
+  if (e.touches?.length !== 1) return
+  startLookupDrag(e.touches[0].clientX, e.touches[0].clientY)
+}
+function onLookupToolTouchMove(e) {
+  const t = e.touches?.[0]
+  if (t && moveLookupDrag(t.clientX, t.clientY)) e.preventDefault()
+}
+function onLookupToolTouchEnd() { endLookupDrag() }
+function onLookupToolMouseDown(e) {
+  if (e.button !== 0) return
+  startLookupDrag(e.clientX, e.clientY)
+}
+function onLookupToolMouseMove(e) {
+  if (moveLookupDrag(e.clientX, e.clientY)) e.preventDefault()
+}
+function onLookupToolMouseUp() { endLookupDrag() }
 
 const wordHasMainDef = computed(() =>
   (wordResult.value.definitions?.length ?? 0) > 0 || !!wordResult.value.translation)
@@ -93,6 +156,7 @@ function openWordCard(text, keepNoteSheet = false) {
   lookupTool.value = ''
   showWordCard.value = true
   wordQuery.value = text
+  wordResult.value = {}
   wordSuggestions.value = []
   doWordLookup(text)
 }
@@ -159,19 +223,19 @@ function closeWordCard() {
   try { window.getSelection()?.removeAllRanges() } catch (_) { /* 清掉系统选中柄 */ }
 }
 
-// 长按/划选正文文字 → 松手且选区稳定后，在选区右端浮出「查词」按钮，点它才打开查词卡片：
-// 不自动弹卡，按钮贴选区右端、垂直居中（不放选区上方，避开安卓原生选词工具栏），用户可从容拖动原生选择柄调整选区，调好后再点查词按钮。
+// 长按/划选正文文字 → 松手且选区稳定后缓存选中的词，点常驻「查词」按钮时才打开查词卡片：
+// 查词按钮在阅读页常驻、可自由拖拽，不随选区移动也不收起，绝不干扰原生选词与选择柄拖动。
 // 取词算法与网页一致（src/utils/selectionText.js 的 expandedSelectionRange / getExpandedSelectionText，
 // 仅当边界落在单词内部才按空白或连字符/破折号补全到整词边界，再裁掉首尾标点）；
 // 区别只在网页是鼠标 mouseup 触发，手机是手松开屏幕（touchend / mouseup，selectionchange 在已松手时兜底防原生选择柄吞掉事件）。
-// 手指仍按着时绝不弹小工具，必须等松手离开屏幕（isTouching=false）且选区稳定 SELECTION_SETTLE_MS 后；
-// 拖柄期间 selectionchange 会不断重置计时器，避免刚选中还没来得及拖就弹出工具。
+// 手指仍按着时绝不提交选区缓存，必须等松手离开屏幕（isTouching=false）且选区稳定 SELECTION_SETTLE_MS 后；
+// 拖柄期间 selectionchange 会不断重置计时器，避免刚选中还没来得及拖就定下词。
 // 另：触屏 touchend 后浏览器会合成 mousedown/mouseup，用 350ms 时间窗忽略紧随的合成鼠标事件；
 // 长按选词时部分 WebView 会在手指仍按着时提前派发 touchend（原生选词菜单接管 touch 序列），
 // 故以 holdSelectionPending 标记「长按已生成选区但尚未真正松手」，直到松手后的 mouseup /
-// 新 selectionchange 才允许排程，避免手按住不动 900ms 后查词条就自动冒出来。
+// 新 selectionchange 才允许排程，避免手按住不动 900ms 就锁死尚未调整好的选区词。
 // 若 WebView 吞掉松手后的 mouseup，则用 HOLD_RELEASE_FALLBACK_MS 兜底（从提前 touchend 起算，
-// 给用户留出「按住选词→松手」的充足时间），避免长按后工具条永远不出现。
+// 给用户留出「按住选词→松手」的充足时间），避免长按后缓存始终为空。
 const SELECTION_SETTLE_MS = 900
 const HOLD_SELECT_MS = 350
 const HOLD_RELEASE_FALLBACK_MS = 1600
@@ -221,21 +285,7 @@ function commitReaderSelection() {
   const el = node.nodeType === 1 ? node : node.parentElement
   if (!isLookupSelectionAllowed(el)) { lookupTool.value = ''; return }
   // 按网页算法取词（只读，不改选区），保留原生选择柄供用户继续拖动调整
-  const text = getExpandedSelectionText()
-  if (!text) { lookupTool.value = ''; return }
-  // 查词按钮贴选区右端、垂直居中（不放选区上方，避开安卓原生选词工具栏）
-  const appRect = appEl.value?.getBoundingClientRect()
-  const range = sel.getRangeAt(0)
-  const rects = range.getClientRects()
-  const rect = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect()
-  if (!appRect || !rect || (!rect.width && !rect.height)) { lookupTool.value = ''; return }
-  const TOOL_W = 84
-  const TOOL_H = 34
-  // 选区末行右端 + 6px 间距，垂直居中于该行；再钳制在容器内避开顶栏与底部导航
-  const left = Math.max(8, Math.min(rect.right - appRect.left + 6, appRect.width - TOOL_W - 8))
-  const top = Math.max(52, Math.min(rect.top - appRect.top + rect.height / 2 - TOOL_H / 2, appRect.height - 52 - TOOL_H - 8))
-  lookupToolPos.value = { left, top }
-  lookupTool.value = text
+  lookupTool.value = getExpandedSelectionText() || ''
 }
 // 选区是否落在笔记卡片弹层内（用于查词时保留该弹层，不关闭当前页面）
 function selectionInsideNoteSheet() {
@@ -249,12 +299,17 @@ function selectionInsideNoteSheet() {
     return false
   }
 }
-// 点「查词」条 → 打开查词卡片；优先按当前选区重新取词（用户可能刚拖过柄），回退到记录的词
+// 点常驻「查词」按钮 → 有选中则按当前选区重新取词（用户可能刚拖过柄），回退到缓存的选中词；
+// 无选中则打开手动查词卡并聚焦输入框，方便直接输入单词
 function onLookupToolClick() {
+  if (Date.now() < suppressLookupClickUntil) return // 拖拽尾随的 click 不查词
   const inNoteSheet = selectionInsideNoteSheet()
   const text = getExpandedSelectionText() || lookupTool.value
-  hideLookupTool()
-  if (!text) return
+  if (!text) {
+    openWordCard('', inNoteSheet)
+    nextTick(() => wordInputRef.value?.focus())
+    return
+  }
   // 从笔记卡片里查词：保留该卡片，查词卡直接叠在本页显示
   openWordCard(text, inNoteSheet)
   try { window.getSelection()?.removeAllRanges() } catch (_) { /* 关闭系统选词菜单，避免遮挡卡片 */ }
@@ -392,7 +447,7 @@ watch(noteMode, (v) => {
 })
 // 退出阅读页（返回键 / 首页按钮）立即停播、取消在途下载并释放本篇预热音频，列表页不再占内存
 watch(view, (v) => {
-  if (v !== 'reader') { stopReading(); ttsCancel.value = true; clearAudioPrefetch() }
+  if (v !== 'reader') { stopReading(); ttsCancel.value = true; clearAudioPrefetch(); hideLookupTool() }
 })
 
 // ===== 朗读状态（单音色 Andrew，本地 audio.json + 手机在线合成）=====
@@ -613,6 +668,12 @@ onMounted(async () => {
     loading.value = false
   }
   await nextTick()
+  // 常驻查词按钮：已保存坐标按当前视口钳制，否则默认落在右下角（避开底栏与播放控制条）
+  const appW = appEl.value?.clientWidth || window.innerWidth
+  const appH = appEl.value?.clientHeight || window.innerHeight
+  lookupToolPos.value = savedLookupToolPos
+    ? clampLookupToolPos(savedLookupToolPos.left, savedLookupToolPos.top)
+    : clampLookupToolPos(appW - LOOKUP_TOOL_W - 12, appH - 58 - 46 - LOOKUP_TOOL_H - 12)
   applyReaderScroll()
   applyFolderScroll()
   refreshRedOverlay()
@@ -623,6 +684,8 @@ onMounted(async () => {
   document.addEventListener('touchend', onReaderTouchEnd)
   document.addEventListener('touchcancel', onReaderTouchEnd)
   document.addEventListener('mouseup', onReaderMouseUp)
+  window.addEventListener('mousemove', onLookupToolMouseMove)
+  window.addEventListener('mouseup', onLookupToolMouseUp)
 })
 
 onUnmounted(() => {
@@ -644,6 +707,8 @@ onUnmounted(() => {
   document.removeEventListener('touchend', onReaderTouchEnd)
   document.removeEventListener('touchcancel', onReaderTouchEnd)
   document.removeEventListener('mouseup', onReaderMouseUp)
+  window.removeEventListener('mousemove', onLookupToolMouseMove)
+  window.removeEventListener('mouseup', onLookupToolMouseUp)
   clearTimeout(selectionTimer)
   clearHoldReleaseFallback()
   clearTimeout(wordSuggestTimer)
@@ -797,7 +862,6 @@ function goBack() {
   if (showAudioPanel.value) { closeAudioPanel(); return true }
   if (showSettings.value) { showSettings.value = false; return true }
   if (showFolderDrawer.value) { showFolderDrawer.value = false; return true }
-  if (lookupTool.value) { hideLookupTool(); return true }
   if (showWordCard.value) { closeWordCard(); return true } // 查词卡叠在笔记卡片之上时，先关查词卡再回到底下的页面
   if (activeNote.value) { activeNote.value = null; return true }
   if (activeMarkedNoteIndex.value >= 0) { activeMarkedNoteIndex.value = -1; return true }
@@ -1910,13 +1974,17 @@ async function handleMobileUploadReady(url) {
         <button :class="{ active: activeTab === 'marked' }" @click="activeTab = 'marked'">收藏</button>
       </nav>
 
-      <!-- 选中文字后浮出的查词按钮：贴选区右端、垂直居中，避开安卓原生选词工具栏；点它才打开查词卡片 -->
+      <!-- 阅读页常驻查词悬浮按钮：浮动可拖拽（坐标记忆到 localStorage），层级置于所有弹层之上；
+           不干扰正文选词，有选中则查选中、无选中则打开手动查词卡 -->
       <button
-        v-if="lookupTool"
         class="lookup-tool"
         :style="{ left: lookupToolPos.left + 'px', top: lookupToolPos.top + 'px' }"
-        @touchstart.stop
-        @mousedown.stop
+        @touchstart.stop="onLookupToolTouchStart"
+        @touchmove.stop="onLookupToolTouchMove"
+        @touchend.stop="onLookupToolTouchEnd"
+        @touchcancel.stop="onLookupToolTouchEnd"
+        @mousedown.stop="onLookupToolMouseDown"
+        @mouseup.stop="onLookupToolMouseUp"
         @click.stop="onLookupToolClick"
       >
         <svg class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" width="200" height="200"><path d="M446.112323 177.545051c137.567677 0.219798 252.612525 104.59798 266.162424 241.493333 13.562828 136.895354-78.778182 261.818182-213.617777 289.008485-134.852525 27.203232-268.386263-52.156768-308.945455-183.608889s25.018182-272.252121 151.738182-325.779394A267.235556 267.235556 0 0 1 446.112323 177.545051m0-62.060607c-182.794343 0-330.989899 148.195556-330.989899 330.989899s148.195556 330.989899 330.989899 330.989899 330.989899-148.195556 330.989899-330.989899-148.195556-330.989899-330.989899-330.989899z m431.321212 793.341415a30.849293 30.849293 0 0 1-21.94101-9.102223l-157.220202-157.220202c-11.752727-12.179394-11.584646-31.534545 0.37495-43.50707 11.972525-11.972525 31.327677-12.140606 43.494141-0.37495l157.220202 157.220202a31.036768 31.036768 0 0 1 6.723232 33.810101 31.004444 31.004444 0 0 1-28.651313 19.174142z" fill="currentColor"></path></svg>

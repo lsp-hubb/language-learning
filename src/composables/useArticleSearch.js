@@ -99,11 +99,10 @@ export function useArticleSearch() {
     doSearch(q)
   }
 
-  // 查找结果跳转：一律新标签页打开，保留 ?q= 让目标文章进入查找模式高亮。
+  // 查找结果跳转：一律新标签页打开，保留 ?q= 让目标文章进入查找模式高亮；
+  // 点击后不关闭查找栏、不清空查询词，方便连续点开多个结果（Esc / 点外部仍可关闭）。
   function openResult(item) {
     const q = normalizeQuery(searchQuery.value)
-    closeSearch()
-    searchQuery.value = ''
     const location = router.resolve({ name: 'article', params: { id: item.id }, query: q ? { q } : {} })
     window.open(location.href, '_blank', 'noopener')
   }

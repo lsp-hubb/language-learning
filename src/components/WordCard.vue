@@ -11,9 +11,11 @@ const props = defineProps({
   visible: { type: Boolean, default: false },
   position: { type: Object, default: () => ({ x: 0, y: 0 }) },
   retry: { type: Function, default: null },
+  // 悬停查词复用本卡片但禁止自动发音，避免鼠标扫过时频繁出声
+  autoPlay: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['close', 'retry'])
+const emit = defineEmits(['close', 'retry', 'cardMouseEnter', 'cardMouseLeave'])
 
 // 统一 TTS 逻辑
 const { playAudio, autoPlayAudio } = useWordTts()
@@ -36,7 +38,8 @@ watch(() => props.position, () => {
 watch(() => props.result, () => {
   if (props.visible && props.result.word) {
     nextTick(() => adjustPosition())
-    nextTick(() => autoPlayAudio(props.result.word))
+    // 始终预载音标音频以保证悬停/点击音标可发音，仅自动播放受 autoPlay 与全局开关控制
+    nextTick(() => autoPlayAudio(props.result.word, props.autoPlay))
   }
 }, { deep: true })
 
@@ -119,6 +122,8 @@ async function copyEntry(e, entry) {
       :class="{ 'place-above': adjustedPos.placeAbove }"
       :style="{ left: adjustedPos.x + 'px', top: adjustedPos.y + 'px' }"
       @wheel="onCardWheel"
+      @mouseenter="emit('cardMouseEnter')"
+      @mouseleave="emit('cardMouseLeave')"
     >
       <div class="card-arrow"></div>
       <button class="card-close" @click="emit('close')">✕</button>
