@@ -161,22 +161,25 @@
                 @mouseup="onEnglishMouseUp($event, i)"
                 @contextmenu="onEnglishContextMenu($event)"
               >
-                <template v-for="seg in englishSegments(n, i)" :key="seg.key"
-                  ><span v-if="!seg.anns.length && !seg.redGroups.length" v-html="pieceHtml(seg)"></span
+                <template v-for="run in englishRuns(n, i)" :key="run.key"
                   ><span
-                    v-else
-                    class="annotated"
-                    :class="[
-                      ...(seg.match ? [] : annotClasses(seg.anns)),
-                      ...(seg.redGroups.length ? ['note-redline'] : []),
-                    ]"
-                    :style="seg.match ? {} : annotStyle(seg.anns, seg.redGroups.length > 0)"
-                    :data-annot-id="annotIds(seg.anns)"
-                    :data-red-group-id="seg.redGroups.join(' ')"
-                    @mouseenter="onAnnotEnter($event, annotPrimary(seg.anns)); onNoteRedEnter(seg.redGroups)"
-                    @mouseleave="onAnnotLeave(); onNoteRedLeave()"
-                    @click.stop="onAnnotClick($event, annotPrimary(seg.anns))"
-                    ><span v-html="pieceHtml(seg)"></span></span
+                    :class="{ 'note-redline': !!run.redKey }"
+                    :data-red-group-id="run.redKey || undefined"
+                    @mouseenter="run.redKey && onNoteRedEnter(run.redGroups)"
+                    @mouseleave="run.redKey && onNoteRedLeave()"
+                  ><template v-for="seg in run.segs" :key="seg.key"
+                      ><span v-if="!seg.anns.length" v-html="pieceHtml(seg)"></span
+                      ><span
+                        v-else
+                        class="annotated"
+                        :class="seg.match ? [] : annotClasses(seg.anns)"
+                        :style="seg.match ? {} : annotStyle(seg.anns, !!run.redKey)"
+                        :data-annot-id="annotIds(seg.anns)"
+                        @mouseenter="onAnnotEnter($event, annotPrimary(seg.anns))"
+                        @mouseleave="onAnnotLeave()"
+                        @click.stop="onAnnotClick($event, annotPrimary(seg.anns))"
+                        ><span v-html="pieceHtml(seg)"></span></span
+                    ></template></span
                 ></template>
               </div>
               <div
@@ -426,12 +429,6 @@ import { fetchCanvasStrokes } from '@/api'
 const BODY_LIMIT_BYTES = 2 * 1024 * 1024
 const NOTES_LIMIT_BYTES = 16 * 1024 * 1024 - 1
 const formatKB = (n) => (n / 1024).toFixed(1) + ' KB'
-// 与正文 RedLineOverlay 的 cos 采样同款波浪（振幅 2 / 波长 12，x=0 取下方 y=6 先向上），
-// 与<style>中 .annotated.note-redline 的波形保持一致：高亮 + 红线叠加时由 annotStyle 内联铺同款层。
-const RED_WAVE_SVG =
-  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\")"
-const RED_WAVE_LAYER = `${RED_WAVE_SVG} left bottom / 12px 8px repeat-x border-box`
-
 // 集中卡片视图记忆：顶部「收藏」打开时恢复到上次退出前的视图（批注 / 重点 / 句子），
 // 不再每次强制跳到「句子」。首次使用无记录时默认三栏批注集中。
 // 用白名单校验，避免旧值 / 脏数据让三个 v-show 全部不显示。
@@ -691,6 +688,12 @@ export default {
       this.noteAnnotToolbarVisible = false
     }
     document.addEventListener('mousedown', this._noteAnnotOutsideHandler)
+    // 窗口缩放会改变英文行折行，重新判定哪些红线段跨了视觉行
+    this._waveResizeHandler = () => {
+      if (this._waveRaf) cancelAnimationFrame(this._waveRaf)
+      this._waveRaf = requestAnimationFrame(() => this.markWrappedRedRuns())
+    }
+    window.addEventListener('resize', this._waveResizeHandler)
     // 笔记面板滚动位置记忆：滚动停止 200ms 后写入（节流，避免频繁写 localStorage）
     this._noteScrollHandler = () => {
       clearTimeout(this._noteScrollTimer)
@@ -791,7 +794,15 @@ export default {
     // 并 stopImmediatePropagation，保证 q 键严格「红线 → 高亮 → 下划线」逐个删除。
     document.addEventListener('keydown', this._noteAnnotKeyHandler, true)
   },
+  updated() {
+    // 绝对定位 ::after 只能画在一个行片段上，折行的红线段改用原生 wavy 逐片段绘制。
+    // 用 rAF 合并连续渲染抖动。
+    if (this._waveRaf) cancelAnimationFrame(this._waveRaf)
+    this._waveRaf = requestAnimationFrame(() => this.markWrappedRedRuns())
+  },
   beforeUnmount() {
+    if (this._waveRaf) cancelAnimationFrame(this._waveRaf)
+    if (this._waveResizeHandler) window.removeEventListener('resize', this._waveResizeHandler)
     window.removeEventListener('keydown', this._enterNavHandler)
     window.removeEventListener('keydown', this._escCloseHandler)
     if (this._backspaceHandler) {
@@ -2343,6 +2354,38 @@ export default {
       }
       return segs
     },
+    // 把同一红线组覆盖的相邻片段合并成一个渲染段：波浪由外层 span 的 ::after 绘制、只从
+    // 该连续红线的左端起笔，批注 / 搜索命中切分的内层 span 不会再让相位重置而割断波浪。
+    // 不同红线组仍各自起笔，与正文 RedLineOverlay 逐条 stroke 绘制一致。
+    englishRuns(n, cardIndex) {
+      const runs = []
+      for (const seg of this.englishSegments(n, cardIndex)) {
+        const redKey = seg.redGroups.join(',')
+        const last = runs.length ? runs[runs.length - 1] : null
+        if (redKey && last && last.redKey === redKey) {
+          last.segs.push(seg)
+        } else {
+          runs.push({
+            key: redKey ? 'g' + seg.start + '_' + redKey : seg.key,
+            redKey,
+            redGroups: seg.redGroups,
+            segs: [seg],
+          })
+        }
+      }
+      return runs
+    },
+    // 标记跨视觉行的红线段：::after 绝对定位只覆盖首个行片段，折行时切到原生 wavy。
+    // 只判行数、不算相位（连续同组红线已由 englishRuns 合在一个外层 span 内）。
+    markWrappedRedRuns() {
+      const rows =
+        this.$el && this.$el.querySelectorAll ? this.$el.querySelectorAll('.english-text') : []
+      rows.forEach((row) => {
+        row.querySelectorAll('.note-redline').forEach((span) => {
+          span.classList.toggle('note-redline-wrapped', span.getClientRects().length > 1)
+        })
+      })
+    },
     // 片段样式类：与正文一致（highlight / underline 可同时存在）
     annotClasses(anns) {
       return [...new Set((anns || []).map((a) => a.type))]
@@ -2351,13 +2394,14 @@ export default {
     annotStyle(anns, hasRed = false) {
       const h = (anns || []).find((a) => a.type === 'highlight')
       // 黄色高亮用纯色，取原渐变 #fff9b0→#fff176 的中段色，与正文 ArticleReader 一致。
-      // 与红线叠加时先把红色半透明底铺在上层，再保留黄色高亮底色。
+      // 与红线叠加时红色半透明底铺在黄色之上（与正文覆盖层红底叠在文字上的观感一致）；
+      // 波浪由外层 .note-redline 统一绘制，避免每段各自 repeat-x 造成相位断裂。
       // span 绝不能有左右 padding / 圆角，否则 ::selection 只覆盖字形区，
       // padding 区会露出底色或留白，把连续选区切断。
       return h
         ? {
             background: hasRed
-              ? `${RED_WAVE_LAYER}, linear-gradient(rgba(224,108,117,0.15), rgba(224,108,117,0.15)) content-box, linear-gradient(#fff593, #fff593) content-box`
+              ? 'linear-gradient(rgba(224,108,117,0.15), rgba(224,108,117,0.15)) content-box, linear-gradient(#fff593, #fff593) content-box'
               : '#fff593',
           }
         : {}
@@ -3473,20 +3517,48 @@ export default {
 }
 /* 红线镜像：红底 + 与正文 RedLineOverlay 同款 cos 采样波（振幅 2 / 波长 12，
    x=0 取下方 y=6 先向上，路径两端各多画一周期消除平铺接缝毛刺）。
-   波浪作为 inline span 的平铺背景、配合 box-decoration-break: clone 逐视觉行片段绘制：
-   每个片段从自身左端起笔，与正文每条视觉行 stroke 一致；跨行、叠加下划线或隐藏态显示
-   都不会丢波浪，也不再依赖 JS 量取折行时机。padding-bottom 仅为波形留空间（垂直 padding
-   不影响行高），红底限制在 content-box 内不随之拉高。
-   不声明 text-decoration，让 underline 批注照常显示。 */
-.annotated.note-redline {
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  padding-bottom: 8px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
-    linear-gradient(rgba(224, 108, 117, 0.15), rgba(224, 108, 117, 0.15));
-  background-repeat: repeat-x, no-repeat;
-  background-size: 12px 8px, 100% 100%;
-  background-position: left bottom, left top;
-  background-clip: border-box, content-box;
+   englishRuns 把同一红线的相邻片段合在一个外层 .note-redline 内；波浪放在 ::after
+   并落到文字行盒下方（bottom -9px，波纹中心距文字下方 5px，与正文 LINE_GAP 一致）。
+   选区高亮 ::selection 只覆盖文字行盒，不会像铺在行盒底部背景上那样把波浪盖掉；
+   ::after 从连续红线段左端一次起笔，批注 / 高亮 / 搜索命中的内层 span 不切断相位。
+   外层不声明 text-decoration，让 underline 批注照常显示。 */
+.note-redline {
+  position: relative;
+  cursor: pointer;
+  background: rgba(224, 108, 117, 0.15);
+}
+.note-redline::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -9px;
+  height: 8px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    left center / 12px 8px repeat-x;
+  pointer-events: none;
+}
+/* 跨视觉行折行时单个绝对定位 ::after 只覆盖一个行片段，改由浏览器原生 wavy 逐片段绘制 */
+.note-redline.note-redline-wrapped::after {
+  display: none;
+}
+.note-redline.note-redline-wrapped:not(.underline) {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: #e06c75;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+  text-decoration-skip-ink: none;
+}
+/* 红线区域悬停不虚化：避免选区开始 / 结束时深浅不一致 */
+.note-redline .annotated:hover {
+  opacity: 1;
+}
+/* 红线与选区重叠时用更深的粉色（普通选区为 #fce4ec），便于判断选中内容 */
+.note-redline::selection,
+.note-redline .annotated::selection,
+.note-redline .annotated.highlight::selection {
+  background: #f4c0c8;
+  color: #333;
 }
 </style>

@@ -16,6 +16,11 @@ import { showResult, notifySuccess, notifyError, askConfirm } from '@/utils/feed
 const router = useRouter()
 const store = useFileExplorerStore()
 
+// 数字听力训练在新标签页打开，方便与文章/查词并排使用
+function openNumberListening() {
+  window.open('/number-listening', '_blank')
+}
+
 const folderDialog = ref(null)
 const articleDialog = ref(null)
 const contextMenu = ref(null)
@@ -323,6 +328,7 @@ onUnmounted(() => {
       </div>
       <button class="btn btn-mobile btn-preview" @click="router.push('/mobile-preview')">📱 手机预览</button>
       <button class="btn btn-mobile" @click="mobileSyncDialog?.open()">📱 同步到手机</button>
+      <button class="btn btn-mobile btn-number" @click="openNumberListening">🔢 数字听力</button>
       <button
         class="btn btn-trash"
         :class="{ active: store.showTrash }"
@@ -640,6 +646,12 @@ onUnmounted(() => {
 }
 .btn-preview { margin-left: auto; }
 .btn-mobile:hover { background: #bee3f8; border-color: #63b3ed; }
+.btn-number {
+  background: #f6efe2;
+  border-color: #d4c5b0;
+  color: #8b3a2a;
+}
+.btn-number:hover { background: #ebdcc5; border-color: #8b3a2a; }
 .btn-trash {
   background: transparent;
   border: 1px solid #d0d0d0;

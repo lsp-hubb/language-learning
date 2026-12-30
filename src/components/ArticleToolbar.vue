@@ -17,14 +17,13 @@ const props = defineProps({
   hoverWordEnabled: { type: Boolean, default: false },
   panelMode: { type: String, default: 'link' },
   fontSize: { type: Number, default: 16 },
-  annotToolbarEnabled: { type: Boolean, default: true },
   article: { type: Object, default: null },
   annotations: { type: Array, default: () => [] },
   // 批注章节横版开关（由 ArticlePage 持有，开关按钮在 ArticleReader 左侧工具条）
   annotationsLandscape: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['back', 'startEdit', 'cancelEdit', 'saveEdit', 'toggleTimer', 'toggleLink', 'toggleNote', 'toggleManualWord', 'toggleAutoWord', 'toggleHoverWord', 'changeFontSize', 'highlight', 'underline'])
+const emit = defineEmits(['back', 'startEdit', 'cancelEdit', 'saveEdit', 'toggleTimer', 'toggleLink', 'toggleNote', 'toggleManualWord', 'toggleAutoWord', 'toggleHoverWord', 'changeFontSize'])
 
 function onLookupCommand(command) {
   if (command === 'manual') emit('toggleManualWord')
@@ -82,26 +81,6 @@ function onExportCommand(command) {
 
     <div class="toolbar-right">
       <template v-if="!isEditing">
-        <template v-if="!annotToolbarEnabled">
-          <button class="tb-inline-annot tb-inline-hl" title="黄色高亮 (E)" @click="emit('highlight')">
-            <svg viewBox="0 0 22 20" width="20" height="18" fill="none">
-              <defs>
-                <linearGradient id="hlGradInline" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stop-color="#fff9b0" />
-                  <stop offset="100%" stop-color="#fff176" />
-                </linearGradient>
-              </defs>
-              <rect x="1" y="1" width="20" height="18" rx="3" fill="url(#hlGradInline)"/>
-              <text x="11" y="15" text-anchor="middle" font-size="15" font-weight="700" fill="#333" font-family="Georgia,serif">T</text>
-            </svg>
-          </button>
-          <button class="tb-inline-annot tb-inline-ul" title="红色下划线 (W)" @click="emit('underline')">
-            <svg viewBox="0 0 22 20" width="20" height="18" fill="none">
-              <text x="11" y="15" text-anchor="middle" font-size="15" font-weight="700" fill="#333" font-family="Georgia,serif">T</text>
-              <line x1="3" y1="17" x2="19" y2="17" stroke="#e74c3c" stroke-width="2.5" stroke-linecap="round"/>
-            </svg>
-          </button>
-        </template>
         <button
           class="timer-badge"
           type="button"
@@ -224,7 +203,7 @@ function onExportCommand(command) {
   display: flex;
   align-items: center;
   gap: 6px;
-  /* 关闭换行：批注内嵌按钮显隐时，禁止工具栏换行导致高度/布局扰动 */
+  /* 关闭换行：禁止工具栏换行导致高度/布局扰动 */
   flex-wrap: nowrap;
   min-width: 0;
   white-space: nowrap;
@@ -319,23 +298,6 @@ function onExportCommand(command) {
   color: #e6a23c;
   font-weight: 500;
   user-select: none;
-}
-.tb-inline-annot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 26px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: none;
-  cursor: pointer;
-  padding: 0;
-  transition: all 0.15s;
-}
-.tb-inline-annot:hover {
-  background: #f0e8d8;
-  border-color: #d4c5b0;
 }
 .lookup-caret {
   margin-left: 4px;

@@ -24,14 +24,7 @@
 13. **手动查词卡片** — 默认开启（`useWordLookup.showManualCard` 缺省值 `true`，进入文章页即显示，工具栏「查词」下拉主按钮呈 `primary`）；**开关状态持久化**：与「自动查词」一同存 `localStorage.wordLookupSettings`（`{auto,manual}`），每次 `useWordLookup()` 初始化时读取恢复退出前状态，任一开关变化经 `watch` 自动写回，不再固定默认；Ctrl+Shift+Z **或工具栏「查词」下拉 →「手动查词」项**开关（下拉主按钮 `primary` 高亮反映手动 / 自动任一开启，与 `showManualCard` 双向一致）；显示时**不自动聚焦输入框**（`ManualWordCard` 的 `visible` watch 非 immediate），避免抢占焦点使 T / k / i 等单字母快捷键被 `INPUT` 守卫吞掉。支持输入查词、**右键复制单个词条**（词 + 音标 + 释义，原型词按条独立复制）、**清空**（输入框内右侧常驻 ✕ 按钮，清空输入内容与查询结果，并中断进行中的请求、清联想词）、联想词下拉（超出最大高度可滚动；**默认不高亮**，高亮由鼠标悬停或 ↑/↓ 产生且唯一，鼠标移出浮层即熄灭，高亮项自动滚入可视区）、任意拖动、位置记忆（`localStorage._manual_word_card_pos`）；查词结果自动播放英式发音（受左侧工具条喇叭按钮统一开关控制，自动 / 手动查词共用），音标**仅悬停音标文字本身**切换英式/美式发音（不响应整块音标 div 容器）；卡片打开时正文选中文本自动填入查询（批注卡片 / 手动查词卡片内的选中除外，不抢其复制 / 编辑用途）；**联想层不响应 Esc**（Esc 完全交给文章页全局处理：关其它浮层 / 返回；不会关闭联想层也不会被它拦截），关闭整张卡片须用 Ctrl+Shift+Z 或工具栏「查词」下拉的「手动查词」项
 14. **状态恢复** — 刷新/重启后自动回到上次浏览的文件夹或文章页面
 15. **浮动批注栏开关已移除，仅右键弹出** — 顶部工具栏不再提供「启用/禁用浮动批注栏」的小箭头（▲/▼）按钮。**选中文本不会自动弹出栏**：`onMouseUp` 中仅当 `e.button === 2`（右键）才把 `annotToolbarVisible` 置 true，左键 mouseup 只记录选区（`pendingSelection`）并收起栏。弹出动作**只来自正文右键**：选中文本（含双击选中）后**鼠标右键单击**即 `preventDefault()` 阻止系统菜单、启用 `annotToolbarEnabled` 并经 `onMouseUp` 在光标处显示浮动批注栏；无选区时 `ArticleReader.onBodyContextMenu` 拦截系统菜单，改为弹出独立的复制工具条（`copy-original-toolbar`）：「复制当前段原文」按右键所在 `.para-block` 取 `paragraphSegments` 纯文本，「复制全文原文」按 `\n` 拼接全部段落原文；工具条另有「已读」/「未读」两个按钮，把右键所在段标记为已读 / 未读（存服务端 `articles.read_paragraphs`，经 `PUT /api/articles/:id/read-paragraphs` 整体覆盖，乐观更新失败回滚），已读段在 `.para-block` 右上角以 `::after` 常态显示绿色「已读」字样（`#3cbf1b`，与左上角「第N段」同款 10px 微软雅黑）；只读手动标记、朗读不自动改。`ArticleReader` 的 `readStats` computed（分母 = `paragraphIsNumbered` 为真的段，即段尾 `.` 行）经 `watch` 以 `readStats` 事件上报 `ArticlePage`（`readStats` ref），再传给 `ArticleToolbar` 在计时徽章右侧以纯文字显示「未读 X/Y」（不可点击，分母与段号同口径）。工具条与有选区时的批注栏互斥，点外部 / Esc / 滚动收起，复制走 Clipboard API 并保留 `execCommand` 降级。`onClearSelection` 仅处理左键（右 `mousedown` 不清除选区），确保右键时选区保留。**允许在已有批注（如红色下划线）之上选中单词再叠加另一种批注**：`onMouseUp` 不再因"选区与已有批注重叠"而隐藏工具栏（否则在下划线短语内右键无法弹出浮动栏来标注单词）；同种类型重叠仍由 `createAnnotation` 拦截（`a.type === type` 时才拒绝），不同类型可自由叠加。
-    浮动栏与顶栏内嵌按钮是**互斥**的两套入口，由 `annotToolbarEnabled` 决定：
-
-|        `annotToolbarEnabled`        |    顶栏内嵌「高亮/下划线」按钮     |                         浮动批注栏                          |
-| :---------------------------------: | :--------------------------------: | :---------------------------------------------------------: |
-| `false`（默认，进入文章后的初始态） | **显示**（选中文本后点击直接标注） | 不弹（`visible = annotToolbarVisible && enabled` 恒 false） |
-|     `true`（正文右键过一次后）      |              **隐藏**              |                   右键选区时在光标处弹出                    |
-
-> `annotToolbarEnabled` 一旦置 `true` 就不再自动复位，直到重新进入文章页。16. **阅读区左侧工具栏** — 文章阅读区左缘小半圆钮（▶），**悬停半圆钮 / 按钮组即展开** 5 个功能按钮（书签 / 朗读双语字幕开关 / 划词自动添加红线开关 / 查词后自动发音 / 批注横版；红线标记本身永久开启，开启「划词自动添加红线」后划词松手即加线、再划同一处取消，关闭时仍可按 `r` 手动加线，开关状态存 localStorage；朗读音色改在「音频准备情况」面板内点选），半圆钮纵向悬停命中区上下各外扩 32px（总 128px，视觉高度仍 64px），**点击工具条以外区域收起**（document `mousedown` 监听，点在 `.reader-left-tools` 内不收起），不再依赖点击切换；书签面板头部第一行显示当前文章所在文件夹名称（`ArticlePage.folderName` → `BookmarksPanel` 的 `folderName` prop，文件夹树未加载时按需 `store.loadFolders()`，长名称省略并带 title），打开面板 / 切换文章时当前文章对应的 `.bookmark-item.active` 自动滚动到列表垂直中央（`BookmarksPanel.centerActiveItem`：`nextTick` 后用 `getBoundingClientRect` 计算 `scrollTop`），便于快速定位；点击书签条目跳转文章后**保持面板打开**（连续浏览同文件夹文章），关闭统一由点击面板以外区域（`BookmarksPanel` overlay `@click.self`）或 ✕ 按钮触发 17. **一键启停脚本** — `scripts/start-all.py` / `scripts/stop-all.py` 按端口幂等拉起/停止全部服务
+    顶部工具栏已移除内嵌的「高亮/下划线」按钮，批注入口只剩正文右键浮动栏（以及 E/W 快捷键）；`annotToolbarEnabled` 在正文右键后置 `true` 且不再自动复位（直到重新进入文章页），与 `annotToolbarVisible` 共同控制浮动栏显隐。16. **阅读区左侧工具栏** — 文章阅读区左缘小半圆钮（▶），**悬停半圆钮 / 按钮组即展开** 5 个功能按钮（书签 / 朗读双语字幕开关 / 划词自动添加红线开关 / 查词后自动发音 / 批注横版；红线标记本身永久开启，开启「划词自动添加红线」后划词松手即加线、再划同一处取消，关闭时仍可按 `r` 手动加线，开关状态存 localStorage；朗读音色改在「音频准备情况」面板内点选），半圆钮纵向悬停命中区上下各外扩 32px（总 128px，视觉高度仍 64px），**点击工具条以外区域收起**（document `mousedown` 监听，点在 `.reader-left-tools` 内不收起），不再依赖点击切换；书签面板头部第一行显示当前文章所在文件夹名称（`ArticlePage.folderName` → `BookmarksPanel` 的 `folderName` prop，文件夹树未加载时按需 `store.loadFolders()`，长名称省略并带 title），打开面板 / 切换文章时当前文章对应的 `.bookmark-item.active` 自动滚动到列表垂直中央（`BookmarksPanel.centerActiveItem`：`nextTick` 后用 `getBoundingClientRect` 计算 `scrollTop`），便于快速定位；点击书签条目跳转文章后**保持面板打开**（连续浏览同文件夹文章），关闭统一由点击面板以外区域（`BookmarksPanel` overlay `@click.self`）或 ✕ 按钮触发 17. **一键启停脚本** — `scripts/start-all.py` / `scripts/stop-all.py` 按端口幂等拉起/停止全部服务
 
 ---
 
@@ -135,6 +128,7 @@ Language-learning/
 │   │   ├── feedback.js                 # 统一反馈层：消息提示 / 结果弹窗 / 确认框
 │   │   ├── clipboard.js                # copyText()：Clipboard API + execCommand 降级（两个查词卡片右键复制词条共用）
 │   │   ├── floatingCardPos.js          # computeFloatingPos()：自动查词卡片与原型词选择面板共用的贴边 / 翻上 / 贴顶定位
+│   │   ├── numberListening.js          # 数字听力训练题库：A 基础八级数级（million/billion/trillion 按最高数级与低位千/百/十/个自由组合，大数读法 bigIntToWords / 积木 blocksForBigInt）+ B 10–20 位连续号码 + C 26 个字母的 10–20 位连续字母 + 238 个固定积木清单（0–99、整百 1–9、整千 1–99、thousand/million/billion/trillion、26 字母 A–Z；只含整数不含小数）+ 千分位展示与判分归一
 │   │   └── __tests__/                  # notePanelReverse.spec.js / selectionText.spec.js
 │   ├── stores/
 │   │   └── fileExplorer.js             # Pinia 状态管理
@@ -151,7 +145,8 @@ Language-learning/
 │   ├── views/
 │   │   ├── ArticlePage.vue             # 文章阅读/编辑页（编排层：composables + 快捷键 + 面板联动）
 │   │   ├── ReviewPage.vue              # 复习页面（挂载 NotePanel reviewMode：直接展示收藏全屏面板）
-│   │   └── VideoDemoPage.vue           # 全文朗读视频样片原型（选文章/参数、进度、预览下载；可勾选烧录画面右侧词汇栏并传重点标记；纯前端生成）
+│   │   ├── VideoDemoPage.vue           # 全文朗读视频样片原型（选文章/参数、进度、预览下载；可勾选烧录画面右侧词汇栏并传重点标记；纯前端生成）
+│   │   └── NumberListening.vue         # 数字听力训练页（A 基础数级 + B 10–20 位连续号码 + C 10–20 位连续字母、每轮 20 题开练前一次性加载：积木 /api/tts/blocks 入库 MySQL 本地解码 PCM 保调加速 1.5x + 裁静音后拼成单一 WAV、千分位输入（.→, / +→000）、回车即判分、未答对播完隔 2 秒循环发音、答对自动进下一题与累计统计，不设错题本）
 │   └── components/
 │       ├── FileExplorer.vue            # 文件管理器主组件
 │       ├── FolderTree.vue              # 左侧文件夹树
@@ -337,6 +332,21 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 > 主动移除历史外键。故 `DELETE /api/articles/:id` 与文件夹「永久删除」（`forceDeleteFolder()`，位于 `server/folderDelete.js`）
 > 都会**先手工 `DELETE FROM canvas_strokes WHERE article_id IN (...)`** 再删文章，不留孤儿笔迹。
 
+### `tts_audio_blocks` 表
+
+| 字段         | 类型         | 说明                                                                        |
+| ------------ | ------------ | --------------------------------------------------------------------------- |
+| `key`        | VARCHAR(64)  | 主键，`readTtsKey(text, voice, rate)` = sha256(`text\0voice\0rate`)           |
+| `text`       | VARCHAR(500) | 积木英文文本（如 `forty-seven`、`forty-seven thousand`、`million`）          |
+| `voice`      | VARCHAR(64)  | Edge TTS 音色 ShortName                                                      |
+| `rate`       | VARCHAR(20)  | 语速（默认 `+0%`）                                                           |
+| `audio`      | MEDIUMBLOB   | mp3 二进制（比 base64 省约 25%）                                             |
+| `words`      | JSON         | WordBoundary 词时间戳（与主朗读缓存结构一致）                               |
+| `created_at` | TIMESTAMP    | 入库时间                                                                    |
+
+> 由 `ensureBlocksTable()` 在后端启动 IIFE 与 `POST /api/init` 幂等建表；`POST /api/tts/blocks` 负责读写入库。
+> 入库后**不属于**文章段落，不受 `cleanupUnusedTtsCache()` / `collectLiveTtsKeys()` 清理，刷新页面与重启后端都直接复用。
+
 ---
 
 ## 后端 API 接口
@@ -347,7 +357,7 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 
 | 方法 | 路径      | 说明                                                                                                  |
 | ---- | --------- | ----------------------------------------------------------------------------------------------------- |
-| POST | `/init`   | 初始化数据库建表（folders / articles / annotations / favorites / canvas_strokes）+ 补 `deleted_at` 列 |
+| POST | `/init`   | 初始化数据库建表（folders / articles / annotations / favorites / canvas_strokes / tts_audio_blocks）+ 补 `deleted_at` 列 |
 | GET  | `/health` | 健康检查（执行 `SELECT 1`）                                                                           |
 
 ### 文件夹（含回收站）
@@ -403,7 +413,7 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 
 同步链路：电脑端 `MobileSyncDialog.vue` 选范围并勾选「同步音频」（默认关闭）生成二维码（全量 `http://<LAN_IP>:5173/api/mobile/sync?token=<token>`，单文件夹带 `&folderId=<id>`，单篇带 `&articleId=<id>`，勾选音频追加 `&audio=1`；token 为后端进程级随机值由 `/api/mobile/lan-info` 返回，重启即失效；桌面预览页始终带 `audio=1` 并先取 token）→ 手机 APK（`D:\AndroidSdk\LanguageLearningAPK`，`parseSyncUrl()` 仅接受私网 http + 精确路径 + token，扫码 + OkHttp 下载（1 GB 上限）+ 校验 + 原子解压到 `filesDir/sync/`，`audio.json` 可选，下载/解压均限 1 GB；`/api/mobile/sync` 与 `/api/mobile/upload-edits` 经 `requireMobileToken` 校验私网 Origin + token）→ `WebViewAssetLoader` 同源加载 `assets/mobile/` 的 Vue H5（`mobile/` 工程）→ `mobile/src/data.js` 每次只读 `/data/bundle.json`（约 4 MB），用包签名（exportedAt|folderId|counts.articles|counts.audioFiles）判断有无新同步：签名未变直接读 IndexedDB 分层数据（`meta`/`bundle`/`audio`/`edits`，不碰 194 MB 的 `audio.json`），签名变化才尝试读 `audio.json`——有音频包则按 key 拆进 IndexedDB 并按需 `mergeFolderSnapshot()` 合并，最后调 `NativeBridge.removeAudioFile()` 删磁盘 `audio.json` 不留双份；无音频包则跳过 `syncAudioStore()`、保留 IndexedDB 已缓存音频仅更新 `bundle`/`meta` → 离线只读查看。朗读 `getAudio(key)` 按段取音频，按 `readTtsKey(normalizeTtsText(段落文本), 'en-US-AndrewNeural', '+0%')` 匹配，与段落索引无关；阅读偏好存手机 localStorage，不随同步包走。**音频除同步包外还可手机端按文章在线并发合成**：阅读页右上角常驻音频按钮打开「音频准备情况」面板（`showAudioPanel` / `getArticleAudioStatus()` 逐段查就绪状态、进度条、逐段明细，下载中在途段经 `onActive` 以橙色 `#faad14` 标「准备中」，参考网页 `AudioStatusPanel.vue` 但仅 Andrew 单音色），面板内「下载音频」触发 `downloadCurrentAudio()` → `mobile/src/edgeTtsClient.js` 的 `downloadArticleAudio()`，以 6 路并发（`TTS_CONCURRENCY`）联网调 `NativeBridge.synthEdgeTts()`（APK `MainActivity.kt` OkHttp WebSocket 代发微软 Edge TTS 公开接口，无需密钥；鉴权 token 由 `mobile/src/edgeTtsToken.js` 的 `generateSecMsGecV2()` 生成 v2 `Sec-MS-GEC`，移植自 Python `edge_tts/drm.py` 并用测试向量校验；APK 解析二进制音频帧与 `audio.metadata` 的 WordBoundary 回调 `window.__ttsSynthCb`（前端兼容对象/JSON 字符串回调，非 JSON 文本作错误透传）），按同一 `readTtsKey` 经 `putAudio()` 写入 IndexedDB `audio` store，已缓存段跳过、单段失败不中断其余段并汇总失败数、下载中可按「停止下载」中止、离线可播；需装含 `synthEdgeTts` Bridge 的新版 APK 且手机联网可访问 `speech.platform.bing.com`。选中查词（`mobile/src/lookup.js`）例外需手机联网：阅读页常驻可拖拽的「查词」悬浮按钮（`.lookup-tool` 放大镜按钮，`z-index: 2000` 高于全部弹层与 Toast；坐标由 `lookupToolPos` 决定，首次默认右下角，拖拽超过 `LOOKUP_DRAG_THRESHOLD`=6px 后保存 `localStorage.mobileLookupToolPos`），不随选区移动也不收起，触摸/鼠标事件 `.stop` 不干扰原生选词与选择柄拖动；长按选中正文英文、松手（手离开屏幕）且选区稳定后由 `commitReaderSelection()` 仅缓存选中的词（`lookupTool`），**不自动弹查词卡**，点查词按钮才弹卡，用户可从容拖动原生选择柄调整选区（`scheduleReaderSelection()` 有 `isTouching || isMouseDown` 守卫，手指仍按着 / 鼠标未松开时绝不排程，由 `touchend`/`touchcancel`/`mouseup` 触发、`selectionchange` 在已松手时兜底防原生选择柄吞掉事件；松手后选区需稳定 `SELECTION_SETTLE_MS`=900ms 才提交选中词，拖柄期间 `selectionchange` 不断重置计时器并清缓存，避免刚选中还没来得及拖就定下词；并用 1s 时间窗忽略触屏松手后浏览器合成的 `mousedown`/`mouseup` 避免打断待提交计时；触碰 / 选区变化 / 滚动 / 切标签 / 退出阅读页清选中词缓存，但按钮本身始终常驻）。取词复用网页同一套选区补全算法（`src/utils/selectionText.js:14` `expandedSelectionRange()` / `:83` `getExpandedSelectionText()`，经 `@shared` 引入：仅当边界落在单词内部才按空白或连字符/破折号 `- – —` 补全到词首/词尾，已在词首/词尾不扩展，再裁掉首尾标点取整段文本；只读不改选区保留原生选择柄；与网页 `useAnnotations.onMouseUp` 同源，区别仅在鼠标 `mouseup` 换成手松开屏幕）。APK 原生壳保持原生 `WebView` 与原生选词工具栏、选区高亮与拖动选择柄（不再禁用原生工具栏：覆写 `startActionMode` 返回 `null` 或清空菜单都会导致 WebView 判定 ActionMode 启动失败并立即清除选区，表现为「选中后马上取消」），H5 查词按钮常驻且可拖到任意位置，不会挡住原生工具栏；点查词按钮 `onLookupToolClick()` 有选中则按当前选区重新取词（回退到缓存的词）后弹底部卡片，无选中则打开手动查词卡并聚焦输入框，经 `NativeBridge.fetchYoudao()` 由 APK OkHttp 代发 `dict.youdao.com` 请求绕 CORS，H5 复用 `server/youdaoParser.js` + `server/wordPrototypes.js` 展示英/美音标（点音标直连有道 dictvoice 发音，对齐网页）/释义/原型词/联想词（可手动改词，联想词出现时收起下方释义）；查词无条件执行，与笔记互不干涉。底部「笔记」按钮改作正文点句开关（`noteMode`，存 `localStorage.mobileNoteMode`），开启后点正文句子（含红线/无批注片段，`noteAnchors` 定位）弹对应笔记卡片，关闭时点有批注文字仍弹批注详情，不再有独立笔记页。「收藏」页「批注」标签对齐网页收藏批注：改双栏（网页三栏）、只显示带高亮/下划线的被标注原文（`annotClasses`/`annotStyle` 同网页口径，黄色高亮 `#fff593`），中文注释点击复用正文批注详情弹层弹出。笔记卡片弹层顶部收藏星标（☆/★）按网页 `{english, chinese, vocabItems}` 内容拷贝口径收藏 / 取消收藏，词汇条双击切换 `marks` 重点标记（样式与网页 `.vocab-marked` 一致），二者与同步包基线叠加显示并写入本机 IndexedDB `edits` store，暂不回写电脑。
 
-> **边界提示（勿与桌面网页弄混）**：桌面网页（`src/`，Element Plus、可编辑、实时调 `/api/*`）与手机页面（`mobile/src/`，纯自研轻量 Vue、正文只读、只解本地同步包；笔记卡片收藏与词汇双击重点存本机 `edits` 增量并可按单篇 / 单文件夹回传电脑）是**两套独立界面与代码**，仅共用纯逻辑 `src/utils/noteParse.js`、`src/utils/articleSort.js` 及查词纯函数 `server/youdaoParser.js`、`server/wordPrototypes.js`；手机页面不调用任何业务 CRUD 接口（选中查词走 APK Bridge 直连有道，不经电脑后端；仅手机 → 电脑回传收藏/重点时经 `NativeBridge.postJson()` 调 `POST /api/mobile/upload-edits`）。桌面 `/mobile-preview` 预览页挂载的是 `mobile/src/App.vue`（手机页面那套），不是桌面网页；改 `mobile/src/` 只影响手机页面与预览页，不影响桌面网页。三套界面、两套构建、两套 localStorage 的详细边界与功能对照见 `MOBILE_SHARE.md §0 / §5.3`。
+> **边界提示（勿与桌面网页弄混）**：桌面网页（`src/`，Element Plus、可编辑、实时调 `/api/*`）与手机页面（`mobile/src/`，纯自研轻量 Vue、正文只读、只解本地同步包；笔记卡片收藏与词汇双击重点存本机 `edits` 增量并可按单篇 / 单文件夹回传电脑）是**两套独立界面与代码**，仅共用纯逻辑 `src/utils/noteParse.js`、`src/utils/articleSort.js`、`src/utils/numberListening.js`（手机数字听力复用题库 / 固定积木清单 / 千分位与判分）及查词纯函数 `server/youdaoParser.js`、`server/wordPrototypes.js`；手机页面不调用任何业务 CRUD 接口（选中查词走 APK Bridge 直连有道，不经电脑后端；仅手机 → 电脑回传收藏/重点时经 `NativeBridge.postJson()` 调 `POST /api/mobile/upload-edits`）。**手机端另自带「数字听力训练」独立页**（`mobile/src/components/NumberListening.vue` + `composables/useNumberRound.js` / `useNumberAudio.js` / `useNumberKeypad.js` / `useBlockAudio.js` + `components/NumberQuestion.vue` / `NumberSetup.vue` / `NumberKeypad.vue`，首页 topbar `🔢` 按钮进入，`view` 取值为 `'number'`）：复用 `@shared/numberListening.js` 的 A/B/C 题库与 238 个固定积木清单，经 `downloadArticleAudio(AUDIO_BLOCKS, …)` 6 路并发调 `NativeBridge.synthEdgeTts()` 合成 Andrew 单音色积木写入 IndexedDB `audio` store（`readTtsKey` 寻址），与阅读音频共用缓存；本地解码 PCM 保调加速 1.5x + 裁静音拼成单一 WAV 播放，千分位输入、显示原文 / 隐藏原文、输入满位数自动判分（回车与判分按钮仍可提前判分）、未答对播完隔 2 秒循环并清空输入，不联网也可练（首次需联网或已缓存积木），返回分级：答题 / 准备 / 结算页 → 数字听力主页面 → App 首页（顶栏 ← 与系统返回共用 `handleBack()`，经 `ref` 由 `App.vue` `goBack()` 调用），UI 与交互对齐桌面 `src/views/NumberListening.vue`（手机端不做统计；题目输入改用前端自定义键盘：数字 3×4 板带 `+000`/`清`、字母 QWERTY 三行板 + `⌫` + 「判分 ↵」按钮，输入框 `inputmode="none"` 不再使用，答案区改为不可聚焦展示元素（无 `<input>`）彻底不拉起系统输入法；物理键盘由全局 `keydown` 接管），无音色/语速切换。手机 H5 已按职责全面组件化：`mobile/src/App.vue` 仅 96 行做 view 路由与全局 APK 回调，界面拆到 `mobile/src/components/`（21 个组件）、共享状态与逻辑拆到 `mobile/src/composables/`（18 个模块）、样式拆到 `mobile/src/styles/`（5 个区域文件由 `style.css` 按原顺序汇总），单文件均 ≤ 231 行。桌面 `/mobile-preview` 预览页挂载的是 `mobile/src/App.vue`（手机页面那套），不是桌面网页；改 `mobile/src/` 只影响手机页面与预览页，不影响桌面网页。三套界面、两套构建、两套 localStorage 的详细边界与功能对照见 `MOBILE_SHARE.md §0 / §5.3`。
 
 ### 文章
 
@@ -479,7 +489,7 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 }
 ```
 
-> `definitions` 在服务端 `extractYoudaoDefs()` 经 `isPersonNameDef()` **过滤人名条目**：满足任一即剔除——词性含「【名】」、译文含「（人名）」、或音译人名强特征（`X语姓氏` 如「英语姓氏」、`用作男/女/人名` 如「也用作男子名」、`通常写作 Xxx，首字母大写`）。后两条用于剔除有道以普通 `n.` 词性返回的译名（如「n. 特拉弗斯（英语姓氏，也用作男子名；通常写作 Travers，首字母大写）」）；不单独匹配「姓氏」二字，避免误删 `surname="姓，姓氏"` 这类正常释义。过滤对所有消费 `/api/lookup` 的入口（手动查词卡片 / 划词查词卡片 / 批注自动填充）统一生效，服务端 LRU 缓存的也是过滤后结果。
+> `definitions` 在服务端 `extractYoudaoDefs()` 经 `isPersonNameDef()` **过滤人名条目**：满足任一即剔除——词性含「【名】」、译文含「（人名）」、或音译人名强特征（`X语姓氏` 如「英语姓氏」、`用作男/女/人名` 如「也用作男子名」、`通常写作 Xxx，首字母大写`、`（Xxx，大写）`、`人名（姓氏）`、`人名：`/`姓氏：` 标签，以及人名提示与多国别音译同现如「n. （Borne，大写）人名（姓氏），（德、西、法）博尔内」）。这些强特征用于剔除有道以普通 `n.` 词性返回的译名；不单独匹配「姓氏」二字，避免误删 `surname="姓，姓氏"` 这类正常释义。过滤对所有消费 `/api/lookup` 的入口（手动查词卡片 / 划词查词卡片 / 批注自动填充）统一生效，服务端 LRU 缓存的也是过滤后结果。
 >
 > `prototypes` 是**原型词查词补充**（仅单个单词生效）：`server/wordPrototypes.js` 移植 YouDaoNew 的 `word_prototypes.py` / `inflection_rules.py`，`findPrototypes()` 反向推断候选（名词单数 / 动词原形 / 形容词原级 / 派生后缀 / 否定前缀，原词打头、去重保序），`buildPrototypeCandidates()` 按 `sequenceRatio()`（difflib.SequenceMatcher 思路的递归最长公共块 ratio）降序取候选、同分保留生成顺序；**`-ies → -y` 的规则原型（industries→industry、studies→study）单独提为最高优先级**，因其相似度常低于 `-ie`/`-i` 形式（industrie/industri）会被挤后，提权保证真词过滤后 `-y` 形式排最前。服务端 `lookupPrototypes()` 与目标词**并行**查词（内部最多取 10 个候选，经 `hasRealDef()` 只保留有真实释义的词——既过滤 `studie`/`runn` 这类非词，也过滤仅人名意思被过滤后**只剩音标**的词如 `travers`；最终 `prototypes` 最多 4 个真实词，均有音标 / 释义 / 翻译），独立 `prototypeCache`（30 分钟）避免原型词再嵌原型词。短语不生成 `prototypes`。两个前端卡片另以 `visiblePrototypes` 二次过滤无释义项（防缓存残留旧数据）。
 >
@@ -512,6 +522,7 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 | `/review/:id`  | review  | `ReviewPage.vue`   | 复习页面（复用 NotePanel 收藏全屏面板，当前标签打开） |
 | `/video-demo`  | videoDemo | `VideoDemoPage.vue` | 全文朗读视频样片原型（实验性，纯前端生成 MP4）      |
 | `/mobile-preview` | mobilePreview | `MobilePreview.vue` | 手机页面预览（直接挂载 `mobile/src/App.vue`，同源数据 + 一键同步 APK，见 `MOBILE_SHARE.md §13`） |
+| `/number-listening` | numberListening | `NumberListening.vue` | 数字听力训练（首页入口新标签打开；A 基础数级 + B 10–20 位连续号码 + C 10–20 位连续字母；每轮 20 题开练前一次性加载音频；千分位输入、全输入框回车即判分、未答对播完隔 2 秒循环发音、答对自动进下一题） |
 
 ---
 
@@ -536,7 +547,7 @@ App.vue
      │    │    ├── useTimer           —— 阅读计时器
      │    │    ├── useRedLine          —— 标记层状态 / 颜色
      │    │    └── useArticleContextMenu —— 文章卡右键菜单 / 删除确认通知共享状态
-     │    ├── ArticleToolbar         —— 顶部工具栏（返回/编辑/字号/计时/单词数/查词下拉（手动/自动）/AI/笔记/PDF，以及 annotToolbarEnabled=false 时显示的内嵌高亮/下划线按钮；Element Plus 按钮与原生 button 混用）
+     │    ├── ArticleToolbar         —— 顶部工具栏（返回/编辑/字号/计时/单词数/查词下拉（手动/自动）/AI/笔记/PDF；Element Plus 按钮与原生 button 混用）
      │    │    └── PdfExportButton   —— PDF 导出（直连 5057，状态指示灯：绿=在线/红=未启动/黄闪=检测中）
      │    ├── ArticleReader          —— 文章阅读区（普通文章；白色圆角卡片，段落/批注标记/画布/左侧工具栏/段落编号）
      │    │    └── RedLineOverlay        —— 红线标记 SVG 覆盖层（选中加线 / 悬停删除 + 底部工具条）
@@ -571,7 +582,8 @@ App.vue
 - **工具**：无手画工具、无模式切换；左侧工具条按钮组（悬停展开）提供「划词自动添加红线」开关，不再提供「清空全部红线标记」按钮。无样式切换控件、色板
 - **下划线样式固定为红色波浪线 + 红色背景**（参考 `下划线.html` 的 `.wavy-bg` 组合效果）：细密波浪（振幅 `WAVY_AMP=2`、波长 `WAVY_WAVELEN=12`）用浅红 `#e06c75`；背景块是覆盖文字行盒的半透明红底 `rgba(224,108,117,0.15)`。SVG 覆盖层在正文之上且根元素 `pointer-events:none`，红底半透明让文字透出（文字仍可选中）；高度取笔迹 `h`（`Range.getClientRects()` 行高），左右各外扩 2px，波浪线仍落在行盒下方 `LINE_GAP` 处。笔迹固定带 `style:'redWavyBg'`；旧格式笔迹加载时直接丢弃，不再渲染
 - **渲染**：`renderedStrokes` computed 按 `_strokeGeom(s)`（内部 `_textLineGeom(t)` 用 Range 按文本区间重测）生成每条线的红底 `<rect>` 与波浪 `<path>`（cos 采样复刻原 canvas 曲线）；`renderTick` 在布局变化（字号 / 折行 / 侧栏 / 切文章 / ResizeObserver）后强制重测。`strokes` 数组是唯一数据源，不再有 canvas 位图与 dataURL 快照
-- **笔记英文行镜像（双向）**：`annotationBridge` 在文章页注册 `redlines`（`computed` 转发 `RedLineOverlay.strokes`）、`addRedLineRange(pos)`、`deleteRedLineGroup(groupId)`；`NotePanel.redLineStrokes()` 按 `groupId` 保留同组全部 stroke 并按 `(groupId, pIdx, start, end)` 去重，再复用 `lineAnchor()` 把 `t.pIdx-1` 后的每条区间投影到英文行（正文跨行选区在笔记里被合并成一行时，行尾 + 下行行首不再漏标），`englishSegments()` 把它们与批注 / 搜索命中一起切段并给 span 加 `note-redline` 类（红底 + 细波浪线，可由 CSS 直接渲染，不用第二套 overlay）。每个 `.note-redline` span 的波浪都从自身起点起笔，与正文 `RedLineOverlay` 每条视觉行 stroke 的起始格式完全一致：波形逐像素复刻正文 cos 采样（振幅 2 / 波长 12，`x=0` 取下方、先向上到 `x=6` 的波峰，不做整行相位偏移），路径两端各多画一个周期（-12..24，viewBox 内无可见端点），消除 12px 平铺接缝处 round linecap 叠出的小圆点毛刺；viewBox 高 8px、stroke-width=2 上下留余量，波谷不被裁成断续点划线，波纹中心仍在文字下方约 5px 与正文对齐。波浪直接作为 `.annotated.note-redline` 的平铺背景层（红底限 `content-box`、波形占 `padding-bottom` 预留的 8px 空间），配合 `box-decoration-break: clone` 由浏览器逐视觉行片段绘制：每个片段从自身左端按 cos(0)=1 起笔，与正文每条视觉行 stroke 一致，跨行、叠加下划线 / 高亮、以及面板 `v-show` 隐藏后显示都不会丢波浪，也不再依赖 JS 量取折行时机（此前 `::after` 绝对定位只覆盖末行、JS 拆行方案又受隐藏态测量缓存影响）。高亮 + 红线叠加时 `annotStyle()` 内联铺同款波形层与双层底色（均限 `content-box`）。`.annotated.note-redline` 本身不声明 `text-decoration`（否则会盖掉 `.annotated.underline`），红线与下划线叠加时两者都显示。笔记侧 `r` 用 `selectionRangeInEnglishRow()` 得到正文坐标后调 `addRedLineRange()`，覆盖层按当前布局把区间拆成多条视觉行 stroke、共用 `groupId` 后整组写入同一写入器（不再截到第一视觉行）；同组所有行锚点与本次选区完全一致时再次按 `r` 整组取消。悬停 span 记录 `hoveredRedGroupId`，`NotePanel._noteAnnotKeyHandler` 以捕获阶段注册，使笔记红线的 `q` 删除始终先于文章页 `onAnnotShortcut` 仲裁并 `stopImmediatePropagation()`（避免快速快捷键新建下划线后一次 `q` 连批注一起删），调 `deleteRedLineGroup()` 后正文与笔记同步消失；未悬停笔记红线时让位给文章页按「正文红线 → 高亮 → 下划线」逐个删。正文悬停删除与笔记悬停删除共用 `strokes` 与 `_commitStrokes()`，无独立存储
+- **笔记英文行镜像（双向）**：`annotationBridge` 在文章页注册 `redlines`（`computed` 转发 `RedLineOverlay.strokes`）、`addRedLineRange(pos)`、`deleteRedLineGroup(groupId)`；`NotePanel.redLineStrokes()` 按 `groupId` 保留同组全部 stroke 并按 `(groupId, pIdx, start, end)` 去重，再复用 `lineAnchor()` 把 `t.pIdx-1` 后的每条区间投影到英文行（正文跨行选区在笔记里被合并成一行时，行尾 + 下行行首不再漏标），`englishSegments()` 把它们与批注 / 搜索命中一起切段，`englishRuns()` 再把同一红线组覆盖的相邻片段合并到外层 `.note-redline`（不用第二套 overlay）。波形逐像素复刻正文 cos 采样（振幅 2 / 波长 12，`x=0` 取下方、先向上到 `x=6` 的波峰）且路径两端各多画一个周期（-12..24，viewBox 内无可见端点，消除平铺接缝毛刺）；波浪画在绝对定位的 `.note-redline::after`（`bottom:-9px`，波纹中心在文字下方约 5px 与正文 `LINE_GAP` 一致），从连续红线段左端一次起笔，批注 / 高亮 / 搜索命中的内层 span 不切断相位，且整个波浪落在文字行盒之外、`::selection` 不会盖住它。跨视觉行折行时 `markWrappedRedRuns()`（`updated` + `resize`，rAF 合并）给跨行外层 span 加 `note-redline-wrapped`，隐藏 `::after` 并切到原生 wavy 逐行片段绘制；高亮 + 红线叠加时 `annotStyle()` 在内层把红底压在 `#fff593` 之上。`.note-redline` 本身不声明 `text-decoration`，红线与下划线叠加时两者都显示。笔记侧 `r` 用 `selectionRangeInEnglishRow()` 得到正文坐标后调 `addRedLineRange()`，覆盖层按当前布局把区间拆成多条视觉行 stroke、共用 `groupId` 后整组写入同一写入器（不再截到第一视觉行）；同组所有行锚点与本次选区完全一致时再次按 `r` 整组取消。悬停 span 记录 `hoveredRedGroupId`，`NotePanel._noteAnnotKeyHandler` 以捕获阶段注册，使笔记红线的 `q` 删除始终先于文章页 `onAnnotShortcut` 仲裁并 `stopImmediatePropagation()`（避免快速快捷键新建下划线后一次 `q` 连批注一起删），调 `deleteRedLineGroup()` 后正文与笔记同步消失；未悬停笔记红线时让位给文章页按「正文红线 → 高亮 → 下划线」逐个删。正文悬停删除与笔记悬停删除共用 `strokes` 与 `_commitStrokes()`，无独立存储
+- **红线 × 选区叠加（两侧同款）**：笔记侧 `.note-redline` 内的 `::selection`、正文侧被红线覆盖片段（由 `redlineRangesByPara` + `applyRedlineSelection` 按红线区间切分后加 `.note-redline`）内的 `::selection` 均用更深的粉色 `#f4c0c8`（普通选区 `#fce4ec`），直接由浏览器选区层绘制，不受 SVG 覆盖层与选区的绘制先后顺序影响；两侧红线区域都不做 `opacity:0.75` 悬停虚化，保证选区开始 / 结束时深浅一致
 - **删除**：`RedLineOverlay.onMouseMove`（document 级被动监听）按鼠标坐标与 `renderedStrokes` 的红底矩形做几何命中，维护 `hoveredGroupId`（命中整块红底，不依赖 SVG 子元素 `pointer-events`，无视觉高亮）。**统一仲裁**：`ArticlePage` 提供 `deleteArbiter`，`RedLineOverlay` 在 `onMounted` 注册红线删除回调（悬停命中时返回 true 表示本轮已消费）；用户按 `q` 时由 `ArticlePage.onAnnotShortcut` 先问红线回调（命中则整组删除、不碰批注），否则调用 `deleteNextAnnotation()` 按 **高亮 → 下划线** 优先级删一条批注，故重叠处连按可依次删掉红线、高亮、下划线。`AnnotationCard` 不再单独监听删除键，避免一次按键删两条。数字键 `1` / `2` 的绑定已移除。删除红线后清空 `hoveredGroupId`、`_redrawAll()` 与 `_commitStrokes()` 入库。覆盖层根始终 `pointer-events:none`，几何命中完全不拦截 DOM 事件，正文选区与 `.annotated` hover 不受影响
 - **选中文本 + 加线**（`RedLineOverlay.collectSelectionLines` + `applySelectionLines`）：在正文选中文本本身**不产生任何副作用**（选区可跨段落，也不再被钳回起始段）；按 `r`（`RedLineOverlay.onKeydown`）或开启划词自动加线开关后松手（`onAutoLineMouseUp`）都调用 `applySelectionLines()`，把 `Range.getClientRects()` 的行矩形换算成覆盖层内容坐标，在文字下方 5px（`LINE_GAP`，原 3px + 文字底部增加 2px；波浪线因此落在文字行盒底部下方）生成带 `style` / `h` 的 `double` 笔迹并立即落库；无选区时无操作。与 W 下划线批注是两套独立数据，PDF 也不导出红线标记。生成 / 取消线后立即清除浏览器选区：`::selection` 粉色只覆盖字形区，与 SVG 红底（整行盒，左右各外扩 2px）几何不一致，叠加会视觉割裂；线已记文本锚点，选区仅作触发动作。
   - **触发**：`document` 上的 `keydown` 监听（`RedLineOverlay.onKeydown`）负责 `r` 加线；左侧工具条开关（`ArticleReader.autoRedLine` → `RedLineOverlay.autoAddLine` prop）开启时，`document` 的 `mouseup` 监听（`onAutoLineMouseUp`）在正文左键划词松手后自动加线，延后一个宏任务以让 `ArticlePage.onMouseUpHandler` → `useAnnotations.onMouseUp` → `applyExpandedSelection()` 的词边界扩展先完成（取到用户看到的最终选区），无需再按 `r`；删除统一由 `ArticlePage.onAnnotShortcut` 的 `q` 键仲裁；输入框 / textarea / contenteditable 内不响应 `r`。
@@ -1052,6 +1064,7 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
   - **三级缓存 + 去重**：① 服务端内存 `readTtsCache`（Map，上限 200 段；命中时删后重插挪到队尾，是真的 LRU 而非 FIFO）；② **服务端磁盘 `server/.tts-cache/<sha256>.json`**（存 audio+词边界、临时文件 + `renameSync` 原子写、无容量淘汰、目录已入 `.gitignore`）——使**刷新页面 / 重启后端都不丢音频**，实测重启后单段命中 58ms；③ 前端 blob 缓存（见下）。key = sha256(text+NUL+voice+NUL+rate)，`pendingReadTts` 按 key 请求去重。命中顺序：内存 → 磁盘（回填内存）→ 合成（写回两级）。`getReadTts(text,voice,rate)` 统一单段的查缓存/去重/合成。**无用缓存清理**：`cleanupUnusedTtsCache()` 在服务端启动、`PUT /api/articles/:id` 正文真的变化、文章 / 文件夹永久删除后异步执行——`collectLiveTtsKeys()` 用 `SELECT content FROM articles`（含回收站文章）按前端同样规则切段（`\n` 分隔、丢纯空白行、`normalizeQuotes`）再乘三音色 × `+0%` 算 sha256 集合，目录内不在集合中的 `.json`（及 1 分钟前的 `.tmp` 残留）直接删除，同时剔除内存中的无用 key；并发调用合并为一次补跑，失败仅记日志。正文变更 / 删除类操作（`PUT /api/articles/:id` 正文真变、文章硬删 / 文件夹永久删）改走 `cleanupTtsCacheWithRecheck()`：立即清 + 25s 延迟补清，覆盖「前端取消在途请求或编辑保存后，后端在途合成仍完成写盘、晚于首轮清理」的竞态；连续操作时多个补清请求合并为单个定时器，避免重复全表扫描（定时器 unref；错过窗口下次启动 / 编辑 / 删除也会再清）。
   - **`POST /api/tts/read`**：body `{text, voice, rate}`，校验文本非空且 ≤3000 字，调 `getReadTts`，响应带 `X-Cache: HIT/DISK/DEDUP/MISS`。
   - **`POST /api/tts/read/batch`**（并发预取）：body `{items:[{id,text}], voice, rate}`，最多 20 项。先逐项查内存/磁盘分出命中项（标 HIT/DISK）与进行中去重项（标 DEDUP）；仅把真正未命中的段合并为**一次 spawn**交 Python 进程内并发合成（标 MISS），每段用独立 deferred 占位、只 resolve 自己那段的 payload（避免 `getReadTts` 命中去重时拿到整批 map），落盘 + 回填内存。返回 `{results:{id:{audio,words,cache}}}`（单项失败仅该项带 `error`）。缓存命中段瞬时返回、未缓存段共享一次进程启动开销，消除段落间在线等待。
+  - **`POST /api/tts/blocks`**（数字听力积木音频持久化）：body `{texts:[...], voice, rate}`，最多 300 段、每段 ≤100 字。按 `readTtsKey` 一次 `IN` 查询 MySQL `tts_audio_blocks`，命中直接返回 base64 mp3 + `words`（`cache:'DB'`）；未命中复用 `/api/tts/read` 的内存 / 磁盘缓存，仍缺则每批 ≤20 合并一次 spawn 调 `synthTtsBatch` 合成，随后 `INSERT IGNORE` 入 MySQL 并写磁盘缓存。返回 `{results:{[text]:{audio,words,cache}}}`（单项失败带 `error`）。前端 `NumberListening.vue` 首次下载 238 个固定积木后，A/B/C 类任意随机题由本地 blob 片段顺序拼接播放，不再按整题重新合成。
   - **`POST /api/tts/read/status`**（准备情况查询，只读）：body `{texts:[...], voices?, rate?}`，按当前文章段落文本 × 三音色查内存 Map / 磁盘 `.json` 存在性 / `pendingReadTts` 进行中，返回 `{total, voices:[{id,name,memory,disk,pending,miss,ready,total,audioBytes}], paragraphs:[{index,preview,status}]}`（状态值 `memory`/`disk`/`pending`/`miss`；`audioBytes` 为当前文章该音色磁盘缓存 `.json` 字节数之和，面板图例按 B / KB / MB 显示）。**只查询、不合成、不回填**，key 与 `/read`、`/batch` 一致故统计即真实就绪情况；由左侧工具条「音频准备情况」按钮打开的 `AudioStatusPanel.vue` 调用；面板打开时先检测一次，只有 `warming`（用户主动准备中）或有 `pending` 时才以 1 秒间隔自调度下一次并展示进度；未就绪但无在途任务时停止检测、**不触发任何合成**（关闭 / 卸载清定时器，`reqId` 保证只应用最新结果，`loading` 仅首次查询为真以免按钮闪烁）；`warming` prop 反映真实预热状态并控制「立即准备当前音色」按钮禁用态，点音色行 /「立即准备」才触发父组件 `warmupAll([voiceId])` 并在完成后自动刷新。
   - **关键**：Edge TTS 原生把 `since 2015` 这类「数字 + 前一词」作为一个 WordBoundary 返回一个词单元（实测确认），数字分组由 TTS 权威给出，前端不再猜测（旧 Web Speech 那套 `buildWordRanges` / `resolveReadingWord` / 连字符破折号规则全部废弃，无需再调）。
 - **前端 `useReadAloud.js`**：导出 `READ_VOICES`（三种音色 ShortName+名称）、`currentVoice`（模块级 ref，localStorage 持久化，切音色 `setVoice()`）、`voiceName()`、`abortReadTts()`（取消模块级 `activeFetches` 集合里全部在途 `/tts/read` 与 `/tts/read/batch` 请求，供切文章 / 卸载时中断预热；请求取消后按失败落定不写缓存）。模块级 `cache`（Map，上限 120 段，**key=`voice + NUL + text`**（多音色必须分开，否则串味），value=`{url:URL.createObjectURL(blob), timedWords, cache}`）+ `pending` 去重（同 key）；`decodePayload` 把 `{audio,words}` 解成播放载荷（base64→Blob→objectURL、`locateTtsWords` 定位词边界），`prepare` 与 `prefetch` 共用。`prepare(text, fullText, startOffset, voice=currentVoice.value)` 调 `/api/tts/read`（body 带 `voice`）后走 `decodePayload`；`prefetch(items, voice=currentVoice.value)` 调 `/api/tts/read/batch`（body 带 `voice`）批量合成并把每段结果写缓存，先用 `pending` 占位（使随后对同段的 `prepare` 直接复用该批结果、不重复合成），失败只清占位由 `prepare` 单段重试。`getPlaybackState()` 返回当前词表 / `currentTimeMs` / `endMs` / `paused`；`switchPayload(payload,startMs,endMs,paused)` 保留 `onWord` / `onEnd` / `onStart` 回调换 `<audio>` 与词表并 seek 到目标词（不触发 `onStart`，暂停态保持暂停），供音色在下一个词边界续播。`play(payload,{onWord,onEnd,onStart,startMs})` 用 `new Audio(url)` 播放、`requestAnimationFrame` 按 `audio.currentTime*1000` 找最后一个 `timeMs <= t+40` 的词触发 `onWord`（40ms 容差提前点亮），`startMs>0` 时在 `loadedmetadata` 后 seek（选中跳转），`stop()` 暂停 + 取消 rAF + 清回调。audio/blob 缓存常驻会话不 revoke（避免正在播放时失效），仅超上限淘汰最旧项时 revoke。
@@ -1139,7 +1152,7 @@ server/index.js → /api/lookup
     ├── fetch('https://dict.youdao.com/result?word=...&lang=en')
     ├── HTML 解析：
     │     extractYoudaoPhonetic()  → 英/美音标
-    │     extractYoudaoDefs()      → 词性 + 释义列表（isPersonNameDef 过滤人名：词性【名】/ 译文（人名）/ 音译名「X语姓氏」「用作男女人名」「通常写作 Xxx，首字母大写」/「人名：」「姓氏：」标签如「（英）人名：Shirk，舍克」）
+    │     extractYoudaoDefs()      → 词性 + 释义列表（isPersonNameDef 过滤人名：词性【名】/ 译文（人名）/ 音译名「X语姓氏」「用作男女人名」「通常写作 Xxx，首字母大写」「（Xxx，大写）」「人名（姓氏）」/「人名：」「姓氏：」标签/ 多国别音译如「（Borne，大写）人名（姓氏），（德、西、法）博尔内」）
     │     extractYoudaoTranslation() → 整段翻译
     ├── 缓存结果（正常 30 分钟, 错误 60 秒）
     └── 返回 JSON
@@ -1173,12 +1186,12 @@ WordCard.vue / ManualWordCard.vue
 
 ```
 用户在正文选中文本（可跨 span 边界）后**右键单击** → 浮动工具栏出现 [🖍高亮] [U̲下划线]
-    │     （左键选中只记录 pendingSelection、并收起已开的工具栏；也可用 E/W 或顶栏内嵌按钮标注）
+    │     （左键选中只记录 pendingSelection、并收起已开的工具栏；也可用 E/W 标注）
     ├── 点击高亮 / 按 E → createAnnotation('highlight', '#FFEB3B')
     └── 点击下划线 / 按 W → createAnnotation('underline', '#e74c3c')
          │
          ├── 快捷键自动填入查词结果（短词：词本身 + 音标 + 释义；长句省略首行词但仍带音标与释义，仅无释义时才填整段翻译）
-         ├── 手动点击工具栏按钮（顶栏内嵌 / 右键浮动栏 / 笔记英文行浮动栏）时读取剪贴板内容作为注释自动填入；note 经 `createAnnotation(type, color, autoFill=true, note)` 直接落库，卡片不再进入编辑态（等效于编辑框回车保存，直接显示结果）；已带 note 时跳过查词避免覆盖。权限被拒或剪贴板为空则 `autoFill=false`，留空并进入编辑态由用户输入；E/W 快捷键仍走查词填充
+         ├── 手动点击工具栏按钮（右键浮动栏 / 笔记英文行浮动栏）时读取剪贴板内容作为注释自动填入；note 经 `createAnnotation(type, color, autoFill=true, note)` 直接落库，卡片不再进入编辑态（等效于编辑框回车保存，直接显示结果）；已带 note 时跳过查词避免覆盖。权限被拒或剪贴板为空则 `autoFill=false`，留空并进入编辑态由用户输入；E/W 快捷键仍走查词填充
          ├── 查词未完成时先创建批注，结果返回后补填注释（pendingNoteFill）
          ├── 用 Range 量出「段落开头 → 选区起点」的文本长度得到偏移（异常时 TreeWalker 兜底），段内再用 indexOf(text, absoluteStart) 校正
          ├── 若本次取偏移失败但仍有活动选区，回退到最后一次有效选区（lastSelection）；选区已清空则直接返回
@@ -1190,7 +1203,7 @@ WordCard.vue / ManualWordCard.vue
                    └── <span class="annotated highlight underline"> 合并渲染
 ```
 
-**两端标点自动裁剪**（`src/utils/selectionText.js` 的 `trimEdgePunctuation` / `trimAnnotationEdges`，在 `useAnnotations.createAnnotation` 统一执行）：创建批注前裁掉选中文本首尾的标点、引号、括号与空白（如 `"Hypocrisy` → `Hypocrisy`；词内 `don't` / `well-known` 不变），`text` 与 `(startOffset, endOffset)` **同步收缩**，使渲染范围、同类型判重与 PDF 导出的偏移定位始终一致。覆盖正文 E/W、顶栏内嵌按钮、右键浮动栏，以及笔记英文行标注（`annotateAt` → 同一创建入口），镜像两侧范围一致；同一套 `trimEdgePunctuation` 也供 `getExpandedSelectionText` 清洗查找关键词，规则不分叉。`applyExpandedSelection` 只把真实选区扩展到词边界、不裁剪标点，故蓝色临时选区可能仍含标点，但最终落库的标注不含。整段都是标点时原样保留，避免「按了 E/W 却没反应」。
+**两端标点自动裁剪**（`src/utils/selectionText.js` 的 `trimEdgePunctuation` / `trimAnnotationEdges`，在 `useAnnotations.createAnnotation` 统一执行）：创建批注前裁掉选中文本首尾的标点、引号、括号与空白（如 `"Hypocrisy` → `Hypocrisy`；词内 `don't` / `well-known` 不变），`text` 与 `(startOffset, endOffset)` **同步收缩**，使渲染范围、同类型判重与 PDF 导出的偏移定位始终一致。覆盖正文 E/W、右键浮动栏，以及笔记英文行标注（`annotateAt` → 同一创建入口），镜像两侧范围一致；同一套 `trimEdgePunctuation` 也供 `getExpandedSelectionText` 清洗查找关键词，规则不分叉。`applyExpandedSelection` 只把真实选区扩展到词边界、不裁剪标点，故蓝色临时选区可能仍含标点，但最终落库的标注不含。整段都是标点时原样保留，避免「按了 E/W 却没反应」。
 
 #### 嵌套标注优先级
 

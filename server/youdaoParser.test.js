@@ -73,6 +73,17 @@ describe('extractYoudaoDefs', () => {
       { part_of_speech: 'v.', translation: '逃避，推卸，回避（责任、义务等）' },
     ])
   })
+  it('过滤「（Borne，大写）人名（姓氏），（德、西、法）博尔内」格式（保留同一词条下的正常释义）', () => {
+    const html = `
+      <li class="word-exp"><span class="pos">v.</span><span class="trans">bear 的过去分词：忍受，承受；生子女；（用于 be borne in on/upon somebody）使某人逐渐认识到</span></li>
+      <li class="word-exp"><span class="pos">adj.</span><span class="trans">（构成复合形容词）由……传播、携带或运送的</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">（Borne，大写）人名（姓氏），（德、西、法）博尔内</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">(Borne, 大写) 人名（姓氏）</span></li>`
+    expect(extractYoudaoDefs(html)).toEqual([
+      { part_of_speech: 'v.', translation: 'bear 的过去分词：忍受，承受；生子女；（用于 be borne in on/upon somebody）使某人逐渐认识到' },
+      { part_of_speech: 'adj.', translation: '（构成复合形容词）由……传播、携带或运送的' },
+    ])
+  })
   it('不误删 surname="姓氏" 这类正常释义（仅「姓氏」二字不含音译强特征）', () => {
     const html = `<li class="word-exp"><span class="pos">n.</span><span class="trans">姓，姓氏</span></li>`
     expect(extractYoudaoDefs(html)).toEqual([

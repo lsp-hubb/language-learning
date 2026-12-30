@@ -94,9 +94,10 @@ export function extractYoudaoPhonetic(html = '') {
 
 // 人名条目判定：有道把人名 / 姓氏译名混进普通词性（如「【名】 （Dull）（罗、匈）杜尔…（英）达尔（人名）」，
 // 或「n. 特拉弗斯（英语姓氏，也用作男子名；通常写作 Travers，首字母大写）」，
-// 或新版「n. （英）人名：Shirk，舍克」）。
+// 或新版「n. （英）人名：Shirk，舍克」/「n. （Borne，大写）人名（姓氏），（德、西、法）博尔内」）。
 // 满足任一即剔除：词性含「【名】」、译文含「（人名）」，或音译名强特征（「X语姓氏」/「也用作男/女子名」/
-// 「通常写作 Xxx，首字母大写」/「人名：」或「姓氏：」标签）。不单独匹配「姓氏」，以免误删 surname="姓氏" 这类正常释义。
+// 「通常写作 Xxx，首字母大写」/「（Xxx，大写）」/「人名（姓氏）」/「人名：」或「姓氏：」标签 /
+// 多国别音译与人名提示同现）。不单独匹配「姓氏」，以免误删 surname="姓氏" 这类正常释义。
 function isPersonNameDef(partOfSpeech, translation) {
   if (partOfSpeech.includes('【名】') || translation.includes('（人名）')) return true
   if (/[\u4e00-\u9fa5]语姓氏/.test(translation)) return true
@@ -104,6 +105,19 @@ function isPersonNameDef(partOfSpeech, translation) {
   if (/通常写作\s*[A-Za-z][A-Za-z\s]*[，,]\s*首字母大写/.test(translation)) return true
   // 新版格式「（英）人名：Shirk，舍克」：带冒号的「人名 / 姓氏」标签，不误伤「姓，姓氏」
   if (/(?:人名|姓氏)\s*[:：]/.test(translation)) return true
+  // 新版格式「（Borne，大写）人名（姓氏），（德、西、法）博尔内」：括号内英文专名 + 大写提示
+  if (/[（(]\s*[A-Za-z][A-Za-z\s'-]*\s*[，,]\s*(?:首)?(?:字母)?大写\s*[）)]/.test(translation)) return true
+  // 无冒号但带括号补充的「人名（姓氏）」标签
+  if (/(?:人名|姓氏)\s*[（(]\s*(?:人名|姓氏)[）)]/.test(translation)) return true
+  // 多国别音译（如「（德、西、法）博尔内」）与人名 / 姓氏 / 大写提示同现
+  if (
+    /(?:人名|姓氏|大写)/.test(translation) &&
+    /[（(](?:[\u4e00-\u9fa5]{1,2}[、,，])+[\u4e00-\u9fa5]{1,2}[）)]\s*[\u4e00-\u9fa5]{2,}/.test(
+      translation,
+    )
+  ) {
+    return true
+  }
   return false
 }
 

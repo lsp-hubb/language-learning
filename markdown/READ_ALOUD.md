@@ -44,7 +44,7 @@
 | 段循环中按 `↑` / `↓` | 上一段 / 下一段，**首尾回绕**（第 1 段按 `↑` 到最后一段，最后一段按 `↓` 回到第 1 段），跳过空段；切完立即循环新段整段（不继承原选区子段）。输入框内不拦截 | `onReadingKeydown()` → `switchLoopParagraph(delta)` → `playLoop(idx)` |
 | 点段首「逐句朗读本段」按钮（循环按钮下方） | 有选中内容时从**选区起点所在句的句首**开始循环（跨句只取首句，落在本段句子间隙则取后面最近一句）；无选区时从本段第一句（笔记英文行定位到正文的句子）开始**循环朗读当前句**；再点当前句所在段的按钮 = 停止。本段无可朗读句子时提示「本段没有可朗读的笔记句子」 | `onSentenceLoop(i)` → `playSentence(idx)` |
 | 悬停某段按 `C` | 等价点该段「段循环」按钮：该段有选中内容则循环选中内容、否则循环整段；再按停止。要求无修饰键、焦点不在输入框内；目标段由 `hoveredPara` 决定 | `onReadingKeydown()` → `onLoopParagraph(hoveredPara)` |
-| 悬停某段按 `Z` | 等价点该段「逐句朗读」按钮：有选中内容从选中句句首开始，否则从本段第一句开始循环；再按停止。守卫同上 | `onReadingKeydown()` → `onSentenceLoop(hoveredPara)` |
+| 悬停某段按 `Z` | 等价点该段「逐句朗读」按钮：优先从「当前悬停单词所在的笔记句」句首开始（独立于「悬停查词」开关，鼠标停在正文单词上即可，批注词同样生效），其次选区起点所在句，否则本段第一句开始循环；目标句已在朗读时再按停止。守卫同上 | `onReadingKeydown()` → `onSentenceLoop(hoveredPara, hoveredWordAnchor)`；锚点由 `findWordAtPoint()` 返回段内偏移 |
 | 悬停笔记卡片点右上角「循环播放该句」按钮 | 复用正文逐句循环：把该卡片英文行定位到正文后循环朗读该句；再点当前卡片 = 停止，点别的卡片 = 切换目标。**该句在正文定位不到时提示、不播放**。与正文朗读（全文 / 段循环 / 逐句）互斥，启动时先停正文；按钮循环播放时常亮 | `NotePanel.toggleCardLoop(i)` → `sentenceState.cardLoopNoteIndex/nonce` → `ArticleReader` watch → `playSentence(idx)` |
 | 悬停笔记卡片按 `Z` | 等价点该卡片「循环播放该句」按钮：循环朗读该句对应的正文句，再按停止；该句在正文定位不到则不播。目标卡片由 `hoveredCardIndex` 决定，输入框内不拦截；与正文段落悬停的 `Z` 天然互斥 | `NotePanel._noteAnnotKeyHandler` → `toggleCardLoop(hoveredCardIndex)` |
 | 悬停笔记卡片按 `C` | 从该卡片英文行对应的正文句**句首**切入朗读**整个段落**，读到段尾后**回到所在段段首**循环重播（首遍从句首起，后续回卷均从段首起），再按停止；读到后续笔记句时联动高亮对应卡片。该句定位不到正文则提示、不播。目标卡片由 `hoveredCardIndex` 决定，输入框内不拦截；与正文段落悬停的 `C`（整段循环）互斥，二者不会同时触发 | `NotePanel._noteAnnotKeyHandler` → `toggleCardParaLoop(hoveredCardIndex)` → `sentenceState.cardParaLoopNonce` → `ArticleReader` watch |

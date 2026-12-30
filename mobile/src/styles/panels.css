@@ -1,0 +1,182 @@
+/* ===== 设置抽屉：参考底部抽屉样式美化（仅作用于 .settings-modal / .settings-card，
+   保留原有 8 种字体、字号、字幕开关与记忆逻辑，不影响批注详情弹层） ===== */
+@keyframes ll-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ll-slide-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes ll-slide-down { from { transform: translateY(-100%); } to { transform: translateY(0); } }
+.mobile-app .settings-modal {
+  align-items: flex-end; justify-content: center; padding: 0;
+  background: rgba(0, 0, 0, 0.4); animation: ll-fade-in 0.22s ease;
+}
+.mobile-app .settings-card {
+  width: 100%; max-width: 420px; max-height: 85%; overflow-y: auto;
+  padding: 20px 16px calc(16px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0; background: #fff;
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.12);
+  animation: ll-slide-up 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.mobile-app .settings-card .note-modal-title {
+  margin-bottom: 16px; text-align: center; font-size: 17px;
+  font-weight: 600; letter-spacing: 0.5px; color: #1f2937;
+}
+.mobile-app .settings-card .setting-row {
+  min-height: 52px; margin-bottom: 10px; padding: 0 14px;
+  border-radius: 14px; background: #f6f7f9; font-size: 15px; color: #374151;
+}
+.mobile-app .settings-card .setting-row > span { font-weight: 500; }
+.mobile-app .settings-card .font-ctrl { gap: 10px; }
+.mobile-app .settings-card .font-ctrl button {
+  width: 28px; height: 28px; padding: 0; border: none; border-radius: 50%;
+  background: #e9edf3; color: #475569; font-size: 18px; line-height: 1;
+}
+.mobile-app .settings-card .font-ctrl button:active { transform: scale(0.92); background: #dbe3ed; }
+.mobile-app .settings-card .font-ctrl > span {
+  min-width: 28px; text-align: center; font-size: 15px; font-weight: 600;
+  color: #111827; font-variant-numeric: tabular-nums;
+}
+.mobile-app .settings-card .font-select {
+  min-width: 120px; padding: 6px 10px; border: none; border-radius: 10px;
+  background: #e9edf3; font-size: 14px; color: #374151;
+  appearance: none; text-align: center; text-align-last: center;
+}
+.mobile-app .settings-card .setting-tip {
+  margin: 12px 4px 14px; font-size: 12px; line-height: 1.6;
+  color: #9ca3af; text-align: center;
+}
+.mobile-app .settings-card .primary-btn {
+  width: 100%; height: 46px; border: none; border-radius: 14px;
+  background: #1677ff; color: #fff; font-size: 16px; font-weight: 600;
+}
+.mobile-app .settings-card .primary-btn:active { opacity: 0.85; }
+
+/* 阅读页顶栏：返回 / 标题 / 朗读+设置 三段对齐，三个图标按钮同尺寸同基线 */
+.mobile-app .reader-topbar {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center; gap: 6px; padding: 8px 10px;
+}
+.mobile-app .reader-topbar .icon-btn {
+  width: 34px; height: 34px; padding: 0; flex: none; border-radius: 8px;
+}
+.mobile-app .reader-topbar .reader-actions { display: flex; align-items: center; gap: 2px; }
+.mobile-app .reader-topbar .icon-btn svg { display: block; width: 20px; height: 20px; fill: #707070; }
+.mobile-app .reader-topbar .reading-btn.playing svg path { fill: #3182ce; }
+.mobile-app .reader-topbar .title-folder-btn {
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 0; border: none; background: none; padding: 6px 2px;
+  font-size: 15px; font-weight: 600; color: #1a2433; cursor: pointer;
+  white-space: nowrap; overflow: hidden;
+}
+.mobile-app .reader-topbar .title-folder-btn .title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-app .reader-topbar .title-folder-btn:active { opacity: 0.6; }
+
+/* 同文件夹目录抽屉：左侧滑出，对齐网页 BookmarksPanel 配色 */
+@keyframes ll-slide-left { from { transform: translateX(-100%); } to { transform: translateX(0); } }
+.mobile-app .folder-drawer-overlay {
+  position: absolute; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 1010;
+  animation: ll-fade-in 0.2s ease;
+}
+.mobile-app .folder-drawer {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 82%; max-width: 320px;
+  background: #fff; border-right: 1px solid #e8e0d4;
+  box-shadow: 2px 0 16px rgba(0, 0, 0, 0.12);
+  display: flex; flex-direction: column;
+  animation: ll-slide-left 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.mobile-app .folder-drawer-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 14px 16px; border-bottom: 1px solid #eee;
+}
+.mobile-app .folder-drawer-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mobile-app .folder-drawer-folder {
+  font-size: 15px; font-weight: 600; color: #1a1a2e;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mobile-app .folder-drawer-title { font-size: 13px; color: #8b3a2a; font-weight: 600; }
+.mobile-app .folder-drawer-close {
+  flex: none; width: 28px; height: 28px; border: none; border-radius: 6px;
+  background: #f0f0f0; color: #4a5568; font-size: 14px; cursor: pointer;
+}
+.mobile-app .folder-drawer-body { flex: 1; overflow-y: auto; padding: 8px 0; }
+.mobile-app .folder-drawer-item {
+  display: flex; align-items: center; padding: 11px 18px;
+  cursor: pointer; border-left: 3px solid transparent;
+}
+.mobile-app .folder-drawer-item:active { background: #f5f0e8; }
+.mobile-app .folder-drawer-item.active { background: #f0e8d8; border-left-color: #8b3a2a; }
+.mobile-app .folder-drawer-item.active .folder-drawer-item-title { color: #8b3a2a; font-weight: 600; }
+.mobile-app .folder-drawer-item-title {
+  font-size: 14px; color: #333; line-height: 1.45;
+  white-space: normal; overflow-wrap: anywhere;
+}
+
+/* ===== 音频准备情况面板（复用设置抽屉底部弹出，单音色 Andrew，配色对齐网页 AudioStatusPanel） ===== */
+.mobile-app .dl-audio-btn.ready svg { fill: #52c41a; }
+@keyframes ll-download-stripes {
+  from { background-position: 0 0; }
+  to { background-position: 24px 0; }
+}
+.mobile-app .audio-status-card .as-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.mobile-app .audio-status-card .as-title { flex: 1; font-size: 17px; font-weight: 600; letter-spacing: 0.5px; color: #8b3a2a; }
+.mobile-app .audio-status-card .as-icon-btn {
+  width: 28px; height: 28px; border: 1px solid #d4c5b0; border-radius: 6px;
+  background: #fff; color: #6b5b46; font-size: 14px; line-height: 1; cursor: pointer;
+}
+.mobile-app .audio-status-card .as-icon-btn:disabled { opacity: 0.5; }
+.mobile-app .audio-status-card .as-meta { font-size: 12px; color: #8a7a63; margin-bottom: 10px; }
+.mobile-app .audio-status-card .as-bar {
+  height: 8px; border-radius: 4px; overflow: hidden; background: #e8e2d7;
+}
+.mobile-app .audio-status-card .as-bar.downloading {
+  background-image: linear-gradient(45deg, #f6efe2 25%, transparent 25%, transparent 50%, #f6efe2 50%, #f6efe2 75%, transparent 75%, transparent);
+  background-size: 12px 12px;
+  animation: ll-download-stripes 0.6s linear infinite;
+}
+.mobile-app .audio-status-card .as-bar .seg.ready {
+  display: block; height: 100%; background: #52c41a; transition: width 0.3s;
+}
+.mobile-app .audio-status-card .as-bar .seg.pending {
+  display: block; height: 100%; background: #faad14; transition: width 0.3s;
+}
+.mobile-app .audio-status-card .as-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px;
+  margin-top: 8px; font-size: 11px; color: #7a6a53;
+}
+.mobile-app .audio-status-card .as-legend span { display: inline-flex; align-items: center; gap: 3px; }
+.mobile-app .audio-status-card .as-size { margin-left: auto; color: #8b3a2a; font-weight: 600; }
+.mobile-app .audio-status-card .dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+.mobile-app .audio-status-card .dot.ready { background: #52c41a; }
+.mobile-app .audio-status-card .dot.pending { background: #faad14; }
+.mobile-app .audio-status-card .dot.miss { background: #cfc7ba; }
+.mobile-app .audio-status-card .as-downloading {
+  margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+  background: #fffbe6; border: 1px solid #ffe58f; color: #ad6800; font-size: 12px;
+}
+.mobile-app .audio-status-card .as-toggle {
+  margin: 12px 0 8px; padding: 0; border: none; background: none;
+  color: #8b3a2a; font-size: 12px; text-decoration: underline; cursor: pointer;
+}
+.mobile-app .audio-status-card .as-detail {
+  max-height: 240px; overflow-y: auto; border: 1px solid #ebe1d2;
+  border-radius: 8px; background: #fff;
+}
+.mobile-app .audio-status-card .as-row {
+  display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+  border-bottom: 1px solid #f2ece2; font-size: 12px;
+}
+.mobile-app .audio-status-card .as-row:last-child { border-bottom: none; }
+.mobile-app .audio-status-card .as-idx { flex: 0 0 22px; color: #a08f76; text-align: right; }
+.mobile-app .audio-status-card .as-preview {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: #4a3f33;
+}
+.mobile-app .audio-status-card .as-badge { flex: none; padding: 1px 6px; border-radius: 4px; font-size: 10px; }
+.mobile-app .audio-status-card .as-badge.ready { background: #52c41a; color: #fff; }
+.mobile-app .audio-status-card .as-badge.pending { background: #faad14; color: #fff; }
+.mobile-app .audio-status-card .as-badge.miss { background: #cfc7ba; color: #6b5b46; }
+.mobile-app .audio-status-card .as-empty { padding: 12px; text-align: center; color: #a08f76; font-size: 12px; }
+.mobile-app .audio-status-card .as-warm {
+  width: 100%; height: 44px; margin-top: 12px; border: none; border-radius: 14px;
+  background: #8b3a2a; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.mobile-app .audio-status-card .as-warm:active { opacity: 0.85; }
+.mobile-app .audio-status-card .as-warm:disabled { opacity: 0.5; cursor: default; }
+.mobile-app .audio-status-card .as-warm.stop { background: #cf1322; }

@@ -256,3 +256,11 @@ export function fetchReadTtsStatus(texts, signal) {
     signal,
   })
 }
+
+// 数字听力固定积木音频：MySQL 命中直接返回，未命中才 Edge TTS 合成并入库
+export function fetchTtsBlocks(texts, voice) {
+  return request('/tts/blocks', {
+    method: 'POST',
+    body: JSON.stringify({ texts, voice }),
+  }, 120000)
+}

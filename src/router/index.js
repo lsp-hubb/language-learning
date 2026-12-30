@@ -28,6 +28,11 @@ const router = createRouter({
       name: 'mobilePreview',
       component: () => import('@/views/MobilePreview.vue'),
     },
+    {
+      path: '/number-listening',
+      name: 'numberListening',
+      component: () => import('@/views/NumberListening.vue'),
+    },
   ],
 })
 

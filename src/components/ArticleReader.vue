@@ -57,6 +57,8 @@ const emit = defineEmits([
 ])
 
 const hoveredPara = ref(-1)
+// 最近悬停的正文单词锚点（段落号 + 段内偏移），独立于「悬停查词」开关，供 Z 键定位所在句
+let hoveredWordAnchor = null
 // 无选区右键时弹出的独立复制工具条（与有选区的批注栏完全分开）
 const copyToolbar = ref({ visible: false, x: 0, y: 0, para: -1 })
 const overlayRef = ref(null)
@@ -469,10 +471,93 @@ watch(
   },
   { deep: true },
 )
+// 红线镜像给笔记面板：覆盖层内部 strokes 是响应式 ref，暴露后由 computed 持续跟踪
+const redlines = computed(() => overlayRef.value?.strokes || [])
+
+// 红线覆盖的文本区间按段落归集（RedLineOverlay 的 t.pIdx 含标题，故段落下标 = pIdx - 1）
+const redlineRangesByPara = computed(() => {
+  const map = new Map()
+  for (const s of redlines.value || []) {
+    const t = s?.t
+    if (!t || !Number.isInteger(t.pIdx)) continue
+    const p = t.pIdx - 1
+    const start = Math.max(0, t.start || 0)
+    const end = Math.max(start, t.end || 0)
+    if (p < 0 || end <= start) continue
+    if (!map.has(p)) map.set(p, [])
+    map.get(p).push([start, end])
+  }
+  return map
+})
+// 按红线区间再切分渲染片段，仅给被红线覆盖的片段加 note-redline 类：
+// ::selection 由浏览器绘制在选区层，能把重叠处压成更深的粉色 #f4c0c8（与笔记侧一致），
+// 不受 SVG 覆盖层与选区的绘制先后顺序影响。
+function applyRedlineSelection(paragraphs, redByPara) {
+  if (!redByPara || !redByPara.size) return paragraphs
+  return paragraphs.map((segments, paraIdx) => {
+    const ranges = redByPara.get(paraIdx)
+    if (!ranges || !ranges.length) return segments
+    const sorted = ranges.slice().sort((a, b) => a[0] - b[0])
+    const merged = []
+    for (const [s, e] of sorted) {
+      const last = merged[merged.length - 1]
+      if (last && s <= last[1]) last[1] = Math.max(last[1], e)
+      else merged.push([s, e])
+    }
+    const cuts = [...new Set(merged.flat())].sort((a, b) => a - b)
+    const isRed = (pos) => merged.some(([s, e]) => s <= pos && pos < e)
+    const out = []
+    for (const seg of segments) {
+      const base = seg.start || 0
+      const parts = seg.renderParts || []
+      const atoms = []
+      let cursor = base
+      for (const part of parts) {
+        let p = 0
+        while (p < part.text.length) {
+          const abs = cursor + p
+          const partEnd = cursor + part.text.length
+          const cut = cuts.find((c) => c > abs && c < partEnd)
+          const len = Math.min(part.text.length - p, cut ? cut - abs : part.text.length - p)
+          atoms.push({ part: { ...part, text: part.text.slice(p, p + len) }, red: isRed(abs) })
+          p += len
+        }
+        cursor += part.text.length
+      }
+      const chunks = []
+      for (const atom of atoms) {
+        const last = chunks[chunks.length - 1]
+        if (last && last.red === atom.red) last.parts.push(atom.part)
+        else chunks.push({ red: atom.red, parts: [atom.part] })
+      }
+      if (chunks.length === 1 && !chunks[0].red) {
+        out.push(seg)
+        continue
+      }
+      let off = base
+      for (const chunk of chunks) {
+        const text = chunk.parts.map((p) => p.text).join('')
+        out.push({
+          ...seg,
+          start: off,
+          text,
+          renderParts: chunk.parts,
+          key: seg.key + (chunk.red ? '_r' + off : '_t' + off),
+          red: chunk.red,
+        })
+        off += text.length
+      }
+    }
+    return out
+  })
+}
 const renderParagraphs = computed(() =>
-  applyFavoriteBold(
-    applyReadingHighlight(displayParagraphs.value, readingPara.value, readingRange.value),
-    favoriteRangeMap.value,
+  applyRedlineSelection(
+    applyFavoriteBold(
+      applyReadingHighlight(displayParagraphs.value, readingPara.value, readingRange.value),
+      favoriteRangeMap.value,
+    ),
+    redlineRangesByPara.value,
   ),
 )
 // 段号判定：仅段尾（去尾部空白后）为英文句号 . 的行计入「第N段」统计并显示段号，
@@ -1114,28 +1199,35 @@ function playSentence(idx) {
   })
 }
 
-// 「逐句朗读本段」按钮 / 悬停段按 Z：优先从选区起点所在句的句首开始循环。
-// 跨句选区只按文档序起点取第一句；选区所在处没有笔记句时退回该段第一句。
-// 已在逐句模式且当前句就在本段 = 停止。
-function onSentenceLoop(i) {
-  if (sentenceIdx.value >= 0 && sentenceList.value[sentenceIdx.value]?.para === i) {
-    stopReading()
-    return
-  }
-  const offset = selectionStartOffsetInParagraph(i)
+// 「逐句朗读本段」按钮 / 悬停段按 Z：优先从「悬停单词所在句」→「选区起点所在句」的句首开始循环。
+// 跨句选区只按文档序起点取第一句；都不落在笔记句内时退回该段第一句。
+// 已在逐句模式且目标句就是当前句 = 停止。
+function onSentenceLoop(i, anchor = null) {
+  const inPara = sentenceList.value
+    .map((s, idx) => ({ s, idx }))
+    .filter(({ s }) => s.para === i)
+  const sentenceAt = (offset) =>
+    inPara.find(({ s }) => s.start <= offset && offset < s.end) ||
+    inPara.find(({ s }) => s.start >= offset)
   let first = -1
-  if (offset != null) {
-    const inPara = sentenceList.value
-      .map((s, idx) => ({ s, idx }))
-      .filter(({ s }) => s.para === i)
-    // 选区起点落在某句内 → 该句；落在句子间隙 → 后面最近的一句
-    const hit = inPara.find(({ s }) => s.start <= offset && offset < s.end)
-      || inPara.find(({ s }) => s.start >= offset)
+  if (anchor && anchor.para === i) {
+    const hit = sentenceAt(anchor.start)
     if (hit) first = hit.idx
+  }
+  if (first < 0) {
+    const offset = selectionStartOffsetInParagraph(i)
+    if (offset != null) {
+      const hit = sentenceAt(offset)
+      if (hit) first = hit.idx
+    }
   }
   if (first < 0) first = sentenceList.value.findIndex((s) => s.para === i)
   if (first < 0) {
     notifyInfo('本段没有可朗读的笔记句子')
+    return
+  }
+  if (sentenceIdx.value === first) {
+    stopReading()
     return
   }
   stopReading()
@@ -1387,7 +1479,7 @@ watch(
 // 阅读区快捷键：
 // - A：启动 / 停止循环朗读全文（等价标题左侧按钮），未朗读时也能启动
 // - 悬停某段时按 C：启动该段循环朗读（有选中内容则循环选中内容，否则循环整段），再按停止
-// - 悬停某段时按 Z：启动该段逐句朗读，再按停止
+// - 悬停某段时按 Z：优先从悬停单词所在的笔记句句首开始逐句朗读（独立于悬停查词开关），再按同一句停止
 // - 方向键三种朗读模式共用一套：← / → 上一句 / 下一句，↑ / ↓ 上一段 / 下一段
 //   · 段循环：← / → 段内切句（仍循环整段 / 原选区，只跳起点），↑ / ↓ 切段（首尾回绕、跳过空段）
 //   · 逐句朗读：← / → 全局切句（可跨段），↑ / ↓ 切到相邻的有可朗读句的段
@@ -1410,7 +1502,7 @@ function onReadingKeydown(e) {
   if (hoveredPara.value >= 0 && (e.code === 'KeyC' || e.key === 'c' || e.key === 'C' || e.code === 'KeyZ' || e.key === 'z' || e.key === 'Z')) {
     e.preventDefault()
     if (e.code === 'KeyC' || e.key === 'c' || e.key === 'C') onLoopParagraph(hoveredPara.value)
-    else onSentenceLoop(hoveredPara.value)
+    else onSentenceLoop(hoveredPara.value, hoveredWordAnchor)
     return
   }
 
@@ -1642,7 +1734,8 @@ function onWheel() {
   emit('scrollAway')
 }
 
-// ===== 正文单词悬停查词：事件委托 + rAF 节流，纯读取不改正文 DOM =====
+// ===== 正文单词悬停：事件委托 + rAF 节流，纯读取不改正文 DOM =====
+// 悬停词锚点独立于「悬停查词」开关，供 Z 键定位所在句；wordHover* 事件只控制悬停词卡。
 let hoverRaf = 0
 let hoverPending = null
 let lastHoverKey = ''
@@ -1651,20 +1744,24 @@ function cancelWordHoverFrame() {
   hoverRaf = 0
   hoverPending = null
 }
-function resetWordHover() {
-  cancelWordHoverFrame()
+function cancelHoverLookupEmit() {
   if (lastHoverKey) {
     lastHoverKey = ''
     emit('wordHoverCancel')
   }
 }
+function clearHoverWordAnchor() {
+  hoveredWordAnchor = null
+}
+function resetWordHover() {
+  cancelWordHoverFrame()
+  clearHoverWordAnchor()
+  cancelHoverLookupEmit()
+}
 function onBodyMouseMove(e) {
-  if (!props.hoverLookupEnabled) return
-  // 批注卡优先：悬停批注 span 时不弹悬停词卡，让 AnnotationCard 独占
-  if (e.target?.closest?.('.annotated')) {
-    resetWordHover()
-    return
-  }
+  const inAnnot = !!e.target?.closest?.('.annotated')
+  // 批注卡优先：悬停批注 span 时不弹悬停词卡，但仍取词锚点供 Z 键朗读所在句
+  if (inAnnot) cancelHoverLookupEmit()
   // 正在选词 / 按住鼠标 / 存在非空选区时，全部让位给选词与标注
   if (draggingSelection || e.buttons) {
     resetWordHover()
@@ -1676,21 +1773,24 @@ function onBodyMouseMove(e) {
     return
   }
   const body = e.currentTarget
-  hoverPending = { body, x: e.clientX, y: e.clientY }
+  hoverPending = { body, x: e.clientX, y: e.clientY, inAnnot }
   if (hoverRaf) return
   hoverRaf = requestAnimationFrame(() => {
     hoverRaf = 0
     const cur = hoverPending
     hoverPending = null
-    if (!cur || !props.hoverLookupEnabled) return
+    if (!cur) return
     const hit = findWordAtPoint(cur.body, cur.x, cur.y)
     if (!hit) {
+      clearHoverWordAnchor()
       if (lastHoverKey) {
         lastHoverKey = ''
         emit('wordHoverLeave')
       }
       return
     }
+    hoveredWordAnchor = { para: hit.paraIndex, start: hit.start, end: hit.end }
+    if (!props.hoverLookupEnabled || cur.inAnnot) return
     if (hit.key === lastHoverKey) return
     lastHoverKey = hit.key
     emit('wordHover', hit.word, cur.x, cur.y)
@@ -1698,17 +1798,16 @@ function onBodyMouseMove(e) {
 }
 function onBodyMouseLeave() {
   cancelWordHoverFrame()
+  clearHoverWordAnchor()
   if (lastHoverKey) {
     lastHoverKey = ''
     emit('wordHoverLeave')
   }
 }
 watch(() => props.hoverLookupEnabled, (enabled) => {
-  if (!enabled) resetWordHover()
+  if (!enabled) cancelHoverLookupEmit()
 })
 
-// 红线镜像给笔记面板：覆盖层内部 strokes 是响应式 ref，暴露后由 computed 持续跟踪
-const redlines = computed(() => overlayRef.value?.strokes || [])
 function addRedLineRange(pos) {
   return overlayRef.value?.addRedLineRange?.(pos) || false
 }
@@ -1865,11 +1964,11 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
             <!-- 命中高亮由 buildDisplayParagraphs 计算、Vue 渲染 <mark>，纯数据驱动；
                  .annotated 批注的 class/:style 始终由 Vue 托管，不会被 JS 改写 DOM 破坏。 -->
             <template v-for="seg in segments" :key="seg.key">
-              <span v-if="seg.type === 'text'"><template v-for="(part, pi) in seg.renderParts" :key="pi"><mark v-if="part.hitIdx >= 0" class="reader-hit" :class="{ 'reader-hit-current': part.hitIdx === readerHit.index, 'reading-current': part.reading, 'favorite-bold': part.favorite }" :data-hit-index="part.hitIdx">{{ part.text }}</mark><mark v-else-if="part.reading" class="reading-current" :class="{ 'favorite-bold': part.favorite }">{{ part.text }}</mark><span v-else-if="part.favorite" class="favorite-bold">{{ part.text }}</span><template v-else>{{ part.text }}</template></template></span>
+              <span v-if="seg.type === 'text'" :class="{ 'note-redline': seg.red }"><template v-for="(part, pi) in seg.renderParts" :key="pi"><mark v-if="part.hitIdx >= 0" class="reader-hit" :class="{ 'reader-hit-current': part.hitIdx === readerHit.index, 'reading-current': part.reading, 'favorite-bold': part.favorite }" :data-hit-index="part.hitIdx">{{ part.text }}</mark><mark v-else-if="part.reading" class="reading-current" :class="{ 'favorite-bold': part.favorite }">{{ part.text }}</mark><span v-else-if="part.favorite" class="favorite-bold">{{ part.text }}</span><template v-else>{{ part.text }}</template></template></span>
               <span
                 v-else
                 class="annotated"
-                :class="annotSegClass(seg)"
+                :class="[...annotSegClass(seg), ...(seg.red ? ['note-redline'] : [])]"
                 :style="annotSegStyle(seg)"
                 :data-annot-id="
                   [
@@ -2052,6 +2151,14 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
   background: #fce4ec;
   color: #333;
 }
+/* 红线覆盖区与选区重叠时用更深的粉色 #f4c0c8（普通选区 #fce4ec），与笔记侧一致，
+   便于判断选中内容；由浏览器选区层直接绘制，不受 SVG 覆盖层绘制顺序影响 */
+.reader-body .note-redline::selection,
+.reader-body .note-redline.annotated::selection,
+.reader-body .note-redline.annotated.highlight::selection {
+  background: #f4c0c8;
+  color: #333;
+}
 .article-para {
   margin: 0 0 16px;
   white-space: pre-wrap;
@@ -2061,12 +2168,9 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
 .favorite-bold {
   font-weight: 700;
 }
+/* 批注悬停不虚化：与笔记红线一致，避免选区开始 / 结束时深浅不一致 */
 .annotated {
   cursor: pointer;
-  transition: opacity 0.15s;
-}
-.annotated:hover {
-  opacity: 0.75;
 }
 /* 黄色高亮紧贴文字，不占用任何额外盒空间：
    一旦有左右 padding / 圆角，::selection 只画在字形区，padding 区

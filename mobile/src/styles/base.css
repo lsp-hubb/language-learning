@@ -1,0 +1,79 @@
+/* 全部作用域化到 .mobile-app：手机 APK 中根容器占满 WebView，桌面预览页中嵌入手机外框，互不污染 */
+.mobile-app, .mobile-app * { box-sizing: border-box; }
+.mobile-app {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  font-family: -apple-system, BlinkMacSystemFont, 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  color: #1a2433;
+  background: #f8f5f0;
+  -webkit-tap-highlight-color: transparent;
+  overflow: hidden;
+}
+
+.mobile-app .center-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; color: #718096; font-size: 14px; }
+.mobile-app .primary-btn { border: none; border-radius: 8px; padding: 10px 20px; background: #3182ce; color: #fff; font-size: 14px; }
+/* 未导入引导页：与新 APP 图标（米白圆角底书+地球）风格统一 */
+.mobile-app .welcome-state {
+  padding: 32px 28px; gap: 0; text-align: center;
+  background: linear-gradient(180deg, #fbf8f2 0%, #f3ece0 100%);
+}
+.mobile-app .welcome-icon {
+  width: 132px; height: 132px; border-radius: 30px; display: block;
+  box-shadow: 0 12px 32px rgba(139, 58, 42, 0.14); margin-bottom: 28px;
+}
+.mobile-app .welcome-title { font-size: 20px; font-weight: 700; color: #221814; margin-bottom: 12px; letter-spacing: 0.5px; }
+.mobile-app .welcome-desc { font-size: 14px; line-height: 1.75; color: #6b6259; max-width: 280px; margin-bottom: 30px; }
+.mobile-app .welcome-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 13px 30px; border-radius: 24px; background: #8b3a2a; color: #fff;
+  font-size: 15px; font-weight: 600; box-shadow: 0 6px 16px rgba(139, 58, 42, 0.24);
+}
+.mobile-app .welcome-btn:active { opacity: 0.88; }
+.mobile-app .welcome-scan-icon { width: 18px; height: 18px; display: block; }
+.mobile-app .welcome-tip { margin-top: 22px; font-size: 12px; color: #a39a8f; line-height: 1.6; }
+
+.mobile-app .topbar {
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  background: #fff; border-bottom: 1px solid #e6ebf2; flex-shrink: 0;
+}
+.mobile-app .brand { flex: 1; font-size: 16px; font-weight: 600; }
+.mobile-app .title-ellipsis { flex: 1; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.mobile-app .icon-btn { border: none; background: none; font-size: 16px; color: #2d3748; padding: 6px 8px; border-radius: 8px; cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
+.mobile-app .icon-btn:active { background: #edf2f7; }
+.mobile-app .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.mobile-app .scan-btn svg,
+.mobile-app .upload-btn svg { display: block; width: 20px; height: 20px; }
+.mobile-app .icon-btn:disabled { opacity: 0.5; cursor: default; }
+.mobile-app .upload-scan-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  margin-bottom: 10px; background: #2b6cb0;
+}
+.mobile-app .upload-scan-btn svg { width: 16px; height: 16px; }
+.mobile-app .reading-btn svg,
+.mobile-app .settings-btn svg { display: block; width: 20px; height: 20px; }
+.mobile-app .settings-btn svg { fill: #707070; }
+.mobile-app .reading-btn.playing svg path { fill: #3182ce; }
+.mobile-app .locate-btn svg { display: block; width: 16px; height: 16px; fill: currentColor; }
+.mobile-app .dl-audio-btn svg { display: block; width: 20px; height: 20px; fill: #3182ce; }
+.mobile-app .dl-audio-btn.busy svg { opacity: .5; }
+.mobile-app .ui-toast {
+  position: absolute; z-index: 1200; left: 50%; bottom: calc(108px + env(safe-area-inset-bottom));
+  transform: translateX(-50%); max-width: 86%; padding: 8px 14px; border-radius: 8px;
+  background: rgba(20, 26, 38, .9); color: #fff; font-size: 12px; line-height: 1.4;
+  text-align: center; pointer-events: none; white-space: nowrap;
+}
+
+/* 8 种可选正文字体（设置抽屉选择，class 挂在 .mobile-app 上并记忆到 localStorage）；
+   仅作用于正文 / 英文内容，不影响中文 UI 与按钮 */
+.mobile-app.f1 { --reader-font: -apple-system, "SF Pro Text", "Segoe UI", Roboto, sans-serif; }
+.mobile-app.f2 { --reader-font: Roboto, "Helvetica Neue", Arial, sans-serif; }
+.mobile-app.f3 { --reader-font: Literata, Georgia, serif; }
+.mobile-app.f4 { --reader-font: "New York", Georgia, serif; }
+.mobile-app.f5 { --reader-font: Georgia, "Times New Roman", serif; }
+.mobile-app.f6 { --reader-font: Bookerly, Literata, Georgia, serif; }
+.mobile-app.f7 { --reader-font: Verdana, Geneva, sans-serif; }
+.mobile-app.f8 { --reader-font: "Atkinson Hyperlegible", Verdana, sans-serif; }
+

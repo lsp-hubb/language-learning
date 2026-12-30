@@ -517,6 +517,14 @@ export function findWordAtPoint(bodyEl, clientX, clientY) {
   ) {
     return null
   }
-  return { word, rect, key: `${word}@${Math.round(rect.left)},${Math.round(rect.top)}` }
+  const paraIndex = Array.from(bodyEl.querySelectorAll('.article-para')).indexOf(paraEl)
+  return {
+    word,
+    rect,
+    paraIndex,
+    start,
+    end,
+    key: `${word}@${Math.round(rect.left)},${Math.round(rect.top)}`,
+  }
 }
 

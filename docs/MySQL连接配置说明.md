@@ -223,6 +223,22 @@ CREATE TABLE canvas_strokes (
 );
 ```
 
+### tts_audio_blocks 表
+
+数字听力固定积木音频库（由后端启动 IIFE 与 `POST /api/init` 自动幂等建表，首轮经 `POST /api/tts/blocks` 下载入库后永久复用）：
+
+```sql
+CREATE TABLE tts_audio_blocks (
+  `key`       VARCHAR(64) PRIMARY KEY,  -- sha256(text + '\0' + voice + '\0' + rate)
+  `text`      VARCHAR(500) NOT NULL,
+  `voice`     VARCHAR(64)  NOT NULL,
+  `rate`      VARCHAR(20)  NOT NULL DEFAULT '+0%',
+  `audio`     MEDIUMBLOB   NOT NULL,    -- mp3 二进制
+  `words`     JSON,
+  `created_at` TIMESTAMP   DEFAULT CURRENT_TIMESTAMP
+);
+```
+
 ## 数据库操作示例
 
 ```js

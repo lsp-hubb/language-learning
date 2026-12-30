@@ -1098,9 +1098,6 @@ onUnmounted(() => {
         @toggle-auto-word="toggleAutoWord"
         @toggle-hover-word="toggleHoverWord"
         @change-font-size="changeFontSize"
-        :annot-toolbar-enabled="annotToolbarEnabled"
-        @highlight="annotateFromClipboard('highlight', '#FFEB3B')"
-        @underline="annotateFromClipboard('underline', '#e74c3c')"
       />
       <template v-if="article">
         <ArticleReader

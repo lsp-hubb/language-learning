@@ -1,0 +1,205 @@
+.mobile-app .reader-scroll { flex: 1; overflow-y: auto; position: relative; padding: 16px 16px 24px; counter-reset: para; }
+/* 正文红线覆盖层：与网页 RedLineOverlay.vue 同款 SVG 细密 cos 波浪 + 半透明红底，随正文滚动 */
+.mobile-app .redline-overlay { position: absolute; top: 0; left: 0; pointer-events: none; z-index: 900; }
+.mobile-app .notes-scroll { flex: 1; overflow-y: auto; padding: 0 0 24px; }
+.mobile-app .para { position: relative; font-family: var(--reader-font, Georgia, 'Times New Roman', serif); line-height: 1.8; margin-bottom: 16px; word-break: break-word; -webkit-user-select: text; user-select: text; text-align: justify; color: #000; }
+.mobile-app .para:last-child { margin-bottom: 0; }
+.mobile-app .para-read { opacity: 1; }
+/* 「第N段」段号：与网页 ArticleReader .para-block.para-numbered 一致，左上角绝对定位、不占流、不吃鼠标；
+   仅段尾为英文句号 . 的行编号（.para-numbered），无句号标题行不递增计数。 */
+.mobile-app .para.para-numbered { counter-increment: para; }
+.mobile-app .para.para-numbered::before {
+  content: '第' counter(para) '段';
+  position: absolute;
+  left: 8px;
+  top: -4px;
+  font-size: 10px;
+  color: #bbb;
+  white-space: nowrap;
+  font-family: 'Microsoft YaHei', '微软雅黑', sans-serif;
+  line-height: inherit;
+  -webkit-user-select: none;
+  user-select: none;
+  pointer-events: none;
+}
+/* 朗读段落不改变任何盒模型/排版（对齐网页：仅逐词 .reading-current 高亮，无整段底色/圆角/内边距），
+   避免进入朗读时文字位移、样式与视觉割裂 */
+.mobile-app .para-playing { background: transparent; }
+/* 内联批注跨行时各片段独立绘制背景/装饰，确保黄底高亮在折行后的每一行都完整显示；
+   下划线由 text-decoration 自动逐行续画，无「只画首行」问题。 */
+.mobile-app .annot-span {
+  cursor: pointer;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.mobile-app .annot-span.annot-highlight { background: #fff593; }
+.mobile-app .annot-span.annot-underline {
+  text-decoration: underline;
+  text-decoration-color: #e74c3c;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+  text-decoration-skip-ink: none;
+}
+/* 正文红线由 .redline-overlay SVG 覆盖层绘制（对齐网页 RedLineOverlay），此处不画浏览器 wavy，
+   避免与 SVG 叠加；朗读词落在红线上仍由 .reading-current 显示黄底。 */
+/* 笔记卡片红线镜像：红底 + 与正文 RedLineOverlay 同款 cos 采样波
+   波浪作为平铺背景配合 box-decoration-break: clone 逐视觉行片段绘制，跨行每行各自从起点
+   起笔，不依赖 JS 量取折行；padding-bottom 预留波形空间，红底限制在 content-box 内。 */
+.mobile-app .note-en .annot-span.red-line {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  padding-bottom: 8px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M-12 6 L-11 5.7 L-10 5 L-9 4 L-8 3 L-7 2.3 L-6 2 L-5 2.3 L-4 3 L-3 4 L-2 5 L-1 5.7 L0 6 L1 5.7 L2 5 L3 4 L4 3 L5 2.3 L6 2 L7 2.3 L8 3 L9 4 L10 5 L11 5.7 L12 6 L13 5.7 L14 5 L15 4 L16 3 L17 2.3 L18 2 L19 2.3 L20 3 L21 4 L22 5 L23 5.7 L24 6' fill='none' stroke='%23e06c75' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"),
+    linear-gradient(rgba(224, 108, 117, 0.15), rgba(224, 108, 117, 0.15));
+  background-repeat: repeat-x, no-repeat;
+  background-size: 12px 8px, 100% 100%;
+  background-position: left bottom, left top;
+  background-clip: border-box, content-box;
+}
+/* 收藏的笔记句子在正文中加粗（对齐网页 ArticleReader .favorite-bold，字重 700，可与批注/下划线/朗读高亮叠加） */
+.mobile-app .favorite-bold { font-weight: 700; }
+/* 正文笔记句子锚点：点击唤起对应笔记卡片弹窗，视觉上仅提示可点 */
+.mobile-app .note-anchor { cursor: pointer; }
+.mobile-app .note-anchor:active { background: rgba(43, 108, 176, 0.08); }
+/* 朗读逐词高亮最高显示级：对齐网页 ArticleReader .reading-current，
+   用更具体的选择器列表压过批注黄底 / 红线底色 / 笔记句子锚点，朗读词落在任何标记上都显示黄底 */
+.mobile-app .reading-current,
+.mobile-app .annot-span.reading-current,
+.mobile-app .annot-span.annot-highlight.reading-current,
+.mobile-app .annot-span.red-line.reading-current,
+.mobile-app .note-anchor.reading-current {
+  background: #fde047;
+  color: #111;
+  border-radius: 3px;
+  box-shadow: none;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.mobile-app .mark-text { font-family: var(--reader-font, Georgia, 'Times New Roman', serif); font-size: 14px; line-height: 1.6; text-align: justify; white-space: pre-wrap; word-break: break-word; }
+
+/* 网页重点列表 .marked-item：序号徽标 + 词条，中性灰，点击弹出所属笔记卡片 */
+.mobile-app .marked-list { display: flex; flex-direction: column; gap: 2px; padding: 0 4px 12px; }
+.mobile-app .marked-item {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 4px;
+  font-size: 13px; color: #303133; font-weight: 500; line-height: 1.7; cursor: pointer;
+}
+.mobile-app .marked-item:active { background: #f5f7fa; }
+.mobile-app .marked-badge {
+  flex-shrink: 0; font-size: 11px; font-weight: 600; color: #fff; background: #c0c4cc;
+  border-radius: 3px; padding: 0 5px;
+}
+.mobile-app .marked-text { flex: 1; min-width: 0; word-break: break-word; white-space: pre-wrap; text-align: justify; }
+
+/* 「收藏」页顶部三标签：批注 / 重点 / 句子（选中态底部下划线） */
+.mobile-app .marked-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+.mobile-app .marked-tabs {
+  display: flex; background: #fff; border-bottom: 1px solid #e6ebf2; flex-shrink: 0;
+}
+.mobile-app .marked-tabs button {
+  flex: 1; border: none; border-bottom: 2px solid transparent; background: none; padding: 11px 0; font-size: 13px;
+  color: #718096; cursor: pointer; white-space: nowrap;
+}
+.mobile-app .marked-tabs button.active { color: #2b6cb0; font-weight: 600; border-bottom-color: #2b6cb0; }
+.mobile-app .fav-tag { margin-left: 10px; color: #b36b5e; font-weight: 600; }
+
+/* 笔记卡片宽度顶满手机、不留左右缝隙，上下卡片之间留少量空隙 */
+.mobile-app .note-card { width: 100%; background: #fff; border-radius: 0; padding: 14px 16px; margin-bottom: 8px; }
+.mobile-app .note-en { font-family: var(--reader-font, Georgia, 'Times New Roman', serif); font-size: 15px; line-height: 1.6; text-align: justify; white-space: pre-wrap; word-break: break-word; }
+.mobile-app .note-zh { font-size: 13px; color: #4a5568; margin-top: 6px; line-height: 1.6; text-align: justify; white-space: pre-wrap; word-break: break-word; }
+/* 「收藏 → 批注」双栏条目：对齐网页收藏批注三栏（列优先切分、每格只放被标注原文、
+   高亮/下划线样式与网页 .annotated 一致），手机改双栏、点击复用正文批注详情弹层 */
+.mobile-app .annot-columns {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 0;
+}
+.mobile-app .annot-column { padding: 2px 8px; min-width: 0; border-right: 1px solid #ebeef5; }
+.mobile-app .annot-column:last-child { border-right: none; }
+.mobile-app .annot-fold { width: 100%; background: #fff; margin-bottom: 8px; }
+.mobile-app .annot-fold-head {
+  display: flex; align-items: flex-start; gap: 4px; width: 100%;
+  border: none; background: none; padding: 10px 6px; text-align: left; cursor: pointer; font: inherit;
+}
+.mobile-app .annot-fold-head:active { background: #f5f7fa; }
+.mobile-app .annot-fold-head:not(.has-note),
+.mobile-app .annot-fold-head:not(.has-note) .annot-span { cursor: default; }
+.mobile-app .annot-fold-text {
+  flex: 1; min-width: 0; font-family: var(--reader-font, Georgia, 'Times New Roman', serif);
+  font-size: 13px; line-height: 1.8; text-align: justify; white-space: pre-wrap; word-break: break-word;
+}
+/* 高亮/下划线只作用在包住文字的内联 span 上，不铺满整个容器；黄色底色由 annotStyle() 内联提供 #fff593 */
+.mobile-app .annot-fold-text .annot-span.highlight { padding: 0; border-radius: 0; }
+.mobile-app .annot-fold-text .annot-span.underline {
+  text-decoration: underline; text-decoration-color: #e74c3c;
+  text-decoration-thickness: 2px; text-underline-offset: 5px; text-decoration-skip-ink: none;
+}
+/* 词汇释义整行灰底填充（对齐网页笔记卡片），重点词用红色字体，不再用胶囊/黄底 */
+.mobile-app .vocab-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.mobile-app .vocab-item {
+  display: block; width: 100%; font-size: 13px; line-height: 1.75; padding: 6px 10px 6px 22px;
+  position: relative; border-radius: 6px; background: #eef2f7; color: #4a5568;
+  text-align: justify; white-space: pre-wrap; word-break: break-word;
+  touch-action: manipulation; /* 避免双击词汇条时缩放，双击留给重点标记 */
+}
+.mobile-app .vocab-item::before { content: '·'; position: absolute; left: 8px; color: #909399; font-weight: 700; }
+.mobile-app .vocab-item.marked { color: #ff1f1f; font-weight: 700; }
+.mobile-app .vocab-item.marked::before { color: #ff1f1f; }
+
+.mobile-app .player-bar {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  gap: 2px; padding: 6px 8px; background: #1a2433; color: #fff; flex-shrink: 0;
+}
+/* 所有控制按钮固定同高、垂直居中，保证水平方向一行齐平、不高低错落 */
+.mobile-app .play-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; height: 30px; min-width: 28px; padding: 0;
+  border: none; background: none; color: #fff; font-size: 16px; line-height: 1; cursor: pointer;
+}
+.mobile-app .play-btn[title="上一句"], .mobile-app .play-btn[title="下一句"] { font-size: 20px; }
+/* 第几段固定在最左、停止固定在最右（绝对定位不占流），中间 6 个控制键以播放按钮为中心整体居中 */
+.mobile-app .player-info {
+  position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+  display: flex; align-items: center; height: 30px; font-size: 11px; color: #cbd5e0;
+  text-align: left; white-space: nowrap; padding: 0 2px; pointer-events: none;
+}
+.mobile-app .player-bar .play-btn[title="停止"] {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+}
+
+/* 双语字幕：高于正文红线波浪线 900（对齐网页 .read-subtitle-bar 高于 RedLineOverlay 900），
+   避免波浪线浮在字幕文字上；低于弹层 1000/1010，pointer-events:none 不吃点击 */
+.mobile-app .subtitle {
+  position: absolute; left: 12px; right: 12px; bottom: calc(58px + 46px + env(safe-area-inset-bottom));
+  background: rgba(20, 26, 38, 0.82); border-radius: 10px; padding: 10px 14px; color: #fff;
+  text-align: justify; pointer-events: none; z-index: 960;
+}
+.mobile-app .sub-en { font-size: 14px; line-height: 1.5; text-align: justify; }
+.mobile-app .sub-zh { font-size: 12px; color: #fefcbf; margin-top: 4px; text-align: justify; }
+
+.mobile-app .bottom-nav {
+  display: flex; background: #fff; border-top: 1px solid #e6ebf2;
+  padding-bottom: env(safe-area-inset-bottom); flex-shrink: 0;
+}
+.mobile-app .bottom-nav button { flex: 1; border: none; background: none; padding: 12px 0; font-size: 14px; color: #718096; cursor: pointer; }
+.mobile-app .bottom-nav button.active { color: #2b6cb0; font-weight: 600; }
+.mobile-app .bottom-nav .note-mode-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+/* 底部栏空间紧凑，开关比设置抽屉内的同款控件小一号 */
+.mobile-app .bottom-nav .note-mode-btn .toggle-btn { width: 36px; height: 21px; border-radius: 11px; }
+.mobile-app .bottom-nav .note-mode-btn .toggle-btn::after { top: 3px; left: 3px; width: 15px; height: 15px; }
+.mobile-app .bottom-nav .note-mode-btn .toggle-btn.on::after { transform: translateX(15px); }
+/* 笔记模式开启时，定位到笔记卡片的正文句子给轻微点按反馈 */
+.mobile-app .note-hit:active { background: rgba(43, 108, 176, 0.1); }
+.mobile-app .bottom-nav .nav-scan-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.mobile-app .bottom-nav .nav-scan-btn svg { display: block; width: 16px; height: 16px; flex-shrink: 0; }
+
+/* 阅读页常驻查词悬浮按钮：可拖拽（由 lookupToolPos 给 left/top），z-index 高于所有弹层与 Toast；
+   touch-action:none 让触摸全交给拖拽逻辑，禁用文字选择避免干扰正文选词 */
+.mobile-app .lookup-tool {
+  position: absolute; z-index: 2000; /* 高于 .ui-toast 1200、查词卡 1010、笔记弹层 1000 等全部浮层 */
+  display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px;
+  border: none; border-radius: 22px; background: #2d3748; color: #fff;
+  font-size: 13px; line-height: 1; white-space: nowrap; cursor: grab;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .3);
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+.mobile-app .lookup-tool:active { background: #1a202c; cursor: grabbing; }
+.mobile-app .lookup-tool svg { display: block; width: 15px; height: 15px; }
+

@@ -209,14 +209,35 @@ app.use(express.json({ limit: '2mb' }))
       }
     }
     if (cleaned) console.log(`[迁移] 清理孤儿收藏副本 ${cleaned} 条`)
+    await ensureBlocksTable()
   } catch (err) {
-    console.warn('[迁移] 孤儿收藏副本清理失败（不影响启动）:', err.message)
+    console.warn('[迁移] 孤儿收藏副本清理 / 积木表初始化失败（不影响启动）:', err.message)
   }
 })()
+
+// 数字听力积木音频库：mp3 二进制落 MySQL，重启 / 编辑文章 / 清磁盘缓存后仍可复用。
+let blocksTablePromise = null
+function ensureBlocksTable() {
+  if (!blocksTablePromise) {
+    blocksTablePromise = pool.query(`
+      CREATE TABLE IF NOT EXISTS tts_audio_blocks (
+        \`key\` VARCHAR(64) PRIMARY KEY,
+        \`text\` VARCHAR(500) NOT NULL,
+        \`voice\` VARCHAR(64) NOT NULL,
+        \`rate\` VARCHAR(20) NOT NULL DEFAULT '+0%',
+        \`audio\` MEDIUMBLOB NOT NULL,
+        \`words\` JSON,
+        \`created_at\` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `).catch((err) => { blocksTablePromise = null; throw err })
+  }
+  return blocksTablePromise
+}
 
 // ===== 初始化数据库表 =====
 app.post('/api/init', async (req, res) => {
   try {
+    await ensureBlocksTable()
     await pool.query(`
       CREATE TABLE IF NOT EXISTS folders (
         id VARCHAR(64) PRIMARY KEY,
@@ -1879,6 +1900,84 @@ app.post('/api/tts/read/status', (req, res) => {
     }
   })
   res.json({ total: paragraphs.length, voices, paragraphs })
+})
+
+// 数字听力固定积木音频：MySQL → 内存 / 磁盘缓存 → Edge TTS 合成并入库。
+// body { texts: string[], voice?, rate? } → { results: { [text]: { audio(base64), words, cache } } }
+// key 与 /api/tts/read 一致（text + voice + rate 的 sha256），故与文章朗读缓存天然互通；
+// 入库后不受 collectLiveTtsKeys() 的文章段落清理影响，刷新页面 / 重启后端都不再重新合成。
+app.post('/api/tts/blocks', async (req, res) => {
+  const texts = Array.isArray(req.body?.texts)
+    ? [...new Set(req.body.texts.map((t) => String(t || '').trim()).filter((t) => t && t.length <= 100))].slice(0, 300)
+    : []
+  const voice = (req.body?.voice || READ_TTS_VOICE).toString()
+  const rate = (req.body?.rate || READ_TTS_RATE).toString()
+  if (!READ_TTS_VOICES.includes(voice)) return res.status(400).json({ error: '不支持的音色' })
+  if (!texts.length) return res.json({ results: {} })
+  try {
+    await ensureBlocksTable()
+    const items = texts.map((text) => ({ text, key: readTtsKey(text, voice, rate) }))
+    const results = {}
+    // 1) 一次 IN 查询命中 MySQL 积木库
+    const [rows] = await pool.query(
+      `SELECT \`key\`, audio, words FROM tts_audio_blocks WHERE \`key\` IN (${items.map(() => '?').join(',')})`,
+      items.map((it) => it.key),
+    )
+    const dbMap = new Map(rows.map((r) => [r.key, r]))
+    const missing = []
+    for (const it of items) {
+      const row = dbMap.get(it.key)
+      if (row) {
+        results[it.text] = {
+          audio: Buffer.isBuffer(row.audio) ? row.audio.toString('base64') : String(row.audio),
+          words: typeof row.words === 'string' ? JSON.parse(row.words) : (row.words || []),
+          cache: 'DB',
+        }
+      } else missing.push(it)
+    }
+    // 2) 未命中：复用内存 / 磁盘缓存，仍缺则每批 ≤20 合并一次 spawn 合成
+    const toSynth = []
+    for (const it of missing) {
+      if (readTtsCache.has(it.key)) {
+        touchReadTts(it.key)
+        const p = readTtsCache.get(it.key)
+        results[it.text] = { audio: p.audio, words: p.words, cache: 'HIT' }
+      } else {
+        const disk = readTtsDiskFile(it.key)
+        if (disk) {
+          storeReadTts(it.key, disk)
+          results[it.text] = { audio: disk.audio, words: disk.words, cache: 'DISK' }
+        } else toSynth.push(it)
+      }
+    }
+    for (let start = 0; start < toSynth.length; start += 20) {
+      const batch = toSynth.slice(start, start + 20)
+      const raw = await synthTtsBatch(batch.map((it, i) => ({ id: i, text: it.text })), voice, rate)
+      for (let i = 0; i < batch.length; i++) {
+        const it = batch[i]
+        const p = raw[i]
+        if (!p || p.error) {
+          results[it.text] = { error: p?.error || 'TTS 合成失败' }
+        } else {
+          storeReadTts(it.key, p)
+          writeTtsDiskFile(it.key, p)
+          results[it.text] = { audio: p.audio, words: p.words, cache: 'MISS' }
+        }
+      }
+    }
+    // 3) 本次新获得的音频写入 MySQL（DB 命中项不重复写）
+    for (const [text, payload] of Object.entries(results)) {
+      if (!payload || payload.error || payload.cache === 'DB') continue
+      await pool.execute(
+        `INSERT IGNORE INTO tts_audio_blocks (\`key\`, \`text\`, \`voice\`, \`rate\`, \`audio\`, \`words\`) VALUES (?, ?, ?, ?, ?, ?)`,
+        [readTtsKey(text, voice, rate), text, voice, rate, Buffer.from(payload.audio, 'base64'), JSON.stringify(payload.words || [])],
+      )
+    }
+    res.json({ results })
+  } catch (err) {
+    console.error('[tts/blocks] 失败:', err.message)
+    res.status(502).json({ error: err.message })
+  }
 })
 
 // 只监听回环：本机 Vite 代理、健康检查脚本均走 127.0.0.1，不对外暴露后端。
