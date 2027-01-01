@@ -3,32 +3,24 @@ import { ref, provide, watch, computed, reactive, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import CodeGate from '@/components/CodeGate.vue'
 import NotePanel from '@/components/NotePanel.vue'
+import LocalChatPanel from '@/components/LocalChatPanel.vue'
+import AiExplainPanel from '@/components/AiExplainPanel.vue'
+import { useAiExplain } from '@/composables/useAiExplain'
 
 const router = useRouter()
 const route = useRoute()
 const ready = ref(false)
-const showSidePanel = ref(true)
-provide('showSidePanel', showSidePanel)
 
-// 右侧 AI / 笔记面板只在文章页渲染（首页、复习页等非文章页不出现侧边栏）
+// 文章页三栏布局只在该路由渲染：左笔记 / 中间正文 / 右 AI（面板常驻，无开关）
 const isArticlePage = computed(() => route.name === 'article')
-
-// 侧面板模式: 'link' (AI) | 'note' (笔记)
-const panelMode = ref('note')
-provide('panelMode', panelMode)
-
-// 从首页进入文章页时，笔记面板默认展开（侧边栏状态在 App 常驻，关闭过不会自行复位）。
-// 仅在「非文章页 → 文章页」时重置；文章页内切换文章（书签跳转）保持当前面板状态。
-watch(isArticlePage, (now, was) => {
-  if (now && !was) {
-    panelMode.value = 'note'
-    showSidePanel.value = true
-  }
-})
 
 // 当前文章 ID（供笔记面板读取/保存），从路由参数获取
 const currentArticleId = computed(() => route.params.id || '')
 provide('currentArticleId', currentArticleId)
+
+// AI 释义（正文右键 AI 解释 / 总结该段 / 解释本句）结果在右侧独立的「AI 释义」站点显示
+// 释义会话（含追问）由 useAiExplain 持久化到 localStorage['aiExplainConversations']，切换文章不清空
+const { activeNonce: aiExplainNonce } = useAiExplain()
 
 // 笔记面板跨组件搜索：正文选中文本 → 笔记面板查找匹配并高亮滚动
 // noteSearchNonce 每次选中都递增，即使文本相同也触发 NotePanel 重新查找
@@ -156,11 +148,17 @@ if (typeof document !== 'undefined') {
 }
 
 // ===== 侧边栏 AI 站点定义 =====
-// 两个站点均内嵌：iframe 常驻 DOM，切换只显隐不重建
+// 外部站点为 iframe 常驻 DOM，切换只显隐不重建；local 为本地模型聊天，explain 为 AI 释义
 const SIDE_SITE_DEFS = {
   yuanbao: { name: '元宝', url: 'https://yuanbao.tencent.com/chat/naQivTmsDa' },
   doubao:  { name: '豆包', url: 'https://www.doubao.com/chat/' },
+  local:   { name: '本地', url: '' },
+  explain: { name: 'AI 释义', url: '' },
 }
+// 仅外部站点需要 iframe（本地方案与 AI 释义由本地组件渲染）
+const iframeSites = computed(() =>
+  Object.fromEntries(Object.entries(SIDE_SITE_DEFS).filter(([, s]) => s.url)),
+)
 const SIDE_STATE_KEY = 'sidePanelState'
 
 function loadSideState() {
@@ -178,6 +176,10 @@ const sideSite = ref(loadSideState())
 watch(sideSite, (v) => {
   try { localStorage.setItem(SIDE_STATE_KEY, JSON.stringify({ site: v })) } catch (_) {}
 })
+// 正文触发 AI 释义后自动切到右侧「AI 释义」站点（站点选择同步写入 sidePanelState）
+watch(aiExplainNonce, () => {
+  sideSite.value = 'explain'
+})
 
 function onVerified() {
   if (window.location.pathname === '/' || window.location.pathname === '') {
@@ -194,57 +196,100 @@ function onVerified() {
 <template>
   <CodeGate @verified="onVerified" />
   <div v-if="ready">
-    <router-view />
-    <div v-if="isArticlePage" class="side-panel" :class="{ visible: showSidePanel }">
-      <!-- AI 面板：两个站点的 iframe 常驻 DOM，切换只显隐不重建 -->
-      <!-- 显示哪个面板由工具栏「AI」「笔记」开关控制（panelMode），面板内无标签栏 -->
-      <div v-show="panelMode === 'link'" class="panel-outer">
-        <div class="panel-toolbar">
-          <el-button-group>
-            <el-button
-              v-for="(s, key) in SIDE_SITE_DEFS"
-              :key="key"
-              size="small"
-              :type="sideSite === key ? 'primary' : ''"
-              :class="{ 'is-current-site': sideSite === key }"
-              @click="sideSite = key"
-            >{{ s.name }}</el-button>
-          </el-button-group>
-        </div>
-        <iframe
-          v-for="(s, key) in SIDE_SITE_DEFS"
-          v-show="sideSite === key"
-          :key="'frame-' + key"
-          class="panel-iframe"
-          :src="s.url"
-          :title="s.name"
-          allow="clipboard-read; clipboard-write"
-        ></iframe>
+    <!-- 文章页三栏：左侧笔记面板、中间正文（在剩余空间居中）、右侧 AI 面板；两块面板常驻展开，无开关 -->
+    <div v-if="isArticlePage" class="article-layout">
+      <aside class="side-panel side-panel-left">
+        <NotePanel
+          class="panel-note"
+          :article-id="currentArticleId"
+          :note-search="noteSearchText"
+          :note-search-nonce="noteSearchNonce"
+          :note-search-scope="noteSearchScope"
+          :visible="true"
+          @reverse-select="onReverseSelect"
+        />
+      </aside>
+      <div class="article-center">
+        <router-view />
       </div>
-
-      <!-- 笔记面板：常驻，仅显隐，避免切换时重新加载 -->
-      <NotePanel
-        v-show="panelMode === 'note'"
-        class="panel-note"
-        :article-id="currentArticleId"
-        :note-search="noteSearchText"
-        :note-search-nonce="noteSearchNonce"
-        :note-search-scope="noteSearchScope"
-        :visible="panelMode === 'note'"
-        @reverse-select="onReverseSelect"
-      />
+      <!-- AI 面板：四个站点（元宝 / 豆包 / 本地 / AI 释义）常驻 DOM，切换只显隐不重建；站点选择记忆在 localStorage.sidePanelState -->
+      <aside class="side-panel side-panel-right">
+        <div class="panel-outer">
+          <div class="panel-toolbar">
+            <el-button-group>
+              <el-button
+                v-for="(s, key) in SIDE_SITE_DEFS"
+                :key="key"
+                size="small"
+                :type="sideSite === key ? 'primary' : ''"
+                :class="{ 'is-current-site': sideSite === key }"
+                @click="sideSite = key"
+              >{{ s.name }}</el-button>
+            </el-button-group>
+          </div>
+          <iframe
+            v-for="(s, key) in iframeSites"
+            v-show="sideSite === key"
+            :key="'frame-' + key"
+            class="panel-iframe"
+            :src="s.url"
+            :title="s.name"
+            allow="clipboard-read; clipboard-write"
+          ></iframe>
+          <!-- 本地模型聊天：常驻组件，切走只隐藏，保留本次会话 -->
+          <LocalChatPanel v-show="sideSite === 'local'" class="panel-local" />
+          <!-- AI 释义：独立站点，正文触发时自动切到这里 -->
+          <AiExplainPanel v-show="sideSite === 'explain'" class="panel-explain" />
+        </div>
+      </aside>
     </div>
+    <router-view v-else />
   </div>
 </template>
 
 <style scoped>
-.side-panel { position: fixed; right: -46vw; top: 0; width: 46vw; height: 100vh; overflow: hidden; background: #fff; border: 1px solid #d4c5b0; border-right: none; display: flex; flex-direction: column; box-shadow: -2px 0 12px rgba(0,0,0,0.08); transition: right 0.4s ease; z-index: 9000; border-radius: 12px 0 0 12px; }
-.side-panel.visible { right: 0; }
+.article-layout {
+  --side-panel-w: clamp(280px, 28vw, 520px);
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+.side-panel {
+  flex: 0 0 var(--side-panel-w);
+  width: var(--side-panel-w);
+  height: 100vh;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #d4c5b0;
+  display: flex;
+  flex-direction: column;
+  z-index: 9000;
+  box-sizing: border-box;
+}
+.side-panel-left {
+  border-left: none;
+  border-radius: 0 12px 12px 0;
+  box-shadow: 2px 0 12px rgba(0, 0, 0, 0.08);
+}
+.side-panel-right {
+  border-right: none;
+  border-radius: 12px 0 0 12px;
+  box-shadow: -2px 0 12px rgba(0, 0, 0, 0.08);
+}
+.article-center {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  overflow: hidden;
+}
 /* AI 外链区域 */
 .panel-outer { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .panel-toolbar { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #ebeef5; }
 .panel-toolbar .el-button.is-current-site { font-weight: 700; }
-.panel-iframe { flex: 1; width: 100%; border: none; border-radius: 0 0 0 12px; }
+.panel-iframe { flex: 1; width: 100%; border: none; }
+.panel-local { flex: 1; width: 100%; min-height: 0; overflow: hidden; }
+.panel-explain { flex: 1; width: 100%; min-height: 0; overflow: hidden; }
 
 /* 笔记区域 */
 .panel-note { flex: 1; width: 100%; min-height: 0; overflow: hidden; }

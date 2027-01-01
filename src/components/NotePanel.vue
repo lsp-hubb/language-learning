@@ -3320,14 +3320,14 @@ export default {
   margin: 4px 0 0;
 }
 
-/* Input area：作为独立悬浮卡片在顶部弹出，宽度仅撑满右侧笔记面板（46vw）、不随滚动 */
+/* Input area：作为独立悬浮卡片在顶部弹出，宽度仅撑满左侧笔记面板（--side-panel-w）、不随滚动 */
 .input-section {
   position: fixed;
   z-index: 210;
-  right: 16px;
+  left: 16px;
   top: 56px;
   bottom: 16px; /* 与修改模式同高：上下贴边，卡片顶满网页 */
-  width: calc(46vw - 32px);
+  width: calc(var(--side-panel-w, clamp(280px, 28vw, 520px)) - 32px);
   background: #fff;
   border-radius: 10px;
   padding: 16px;
@@ -3340,13 +3340,13 @@ export default {
   max-height: calc(100vh - 72px);
   overflow-y: auto;
 }
-/* 修改模式：保持宽度不变（右上贴边 46vw 卡片），仅高度顶满网页 */
+/* 修改模式：保持宽度不变（左上贴边卡片），仅高度顶满网页 */
 .input-section.fullscreen {
   position: fixed;
-  right: 16px;
+  left: 16px;
   top: 56px;
   bottom: 16px; /* 上下贴边，使卡片高度顶满网页（留出 16px 边距） */
-  width: calc(46vw - 32px);
+  width: calc(var(--side-panel-w, clamp(280px, 28vw, 520px)) - 32px);
   border: 1px solid #e4e7ed;
   border-radius: 10px;
   z-index: 210;

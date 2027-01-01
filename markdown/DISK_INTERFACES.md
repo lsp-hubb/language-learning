@@ -25,7 +25,7 @@
 | 日志          | 启动 / 重启脚本           | `<项目根>\logs\*.log`（运行时创建，已 gitignore）                           |
 | 配置          | `.env`                    | 项目根，需自行新建，已 gitignore                                            |
 | 浏览器下载    | 仅文件夹包                | `Blob` + `URL.createObjectURL` + `<a download>.click()`（PDF / 图片 / 视频 / 字幕均已改后端落盘） |
-| 本地状态      | `localStorage`            | 19 个键，见 §6.5                                                            |
+| 本地状态      | `localStorage`            | 20 个键，见 §6.5                                                            |
 | 端口          | 3306 / 3000 / 5173 / 5057                         | 启停脚本用 `netstat -ano` + `taskkill` 管理；无公网入口                               |
 
 ---
@@ -245,7 +245,7 @@
 
 ### 5.5 `package.json` 脚本与运行时
 
-`package.json`：脚本同前；`engines.node: ^20.19.0 || >=22.12.0`。依赖含 `dotenv ^17.4.2`、`mediabunny`（视频样片 WebCodecs 编码）、`jszip`（P4 文件夹包 ZIP 单文件打包 / 解包）。
+`package.json`：脚本同前；`engines.node: ^20.19.0 || >=22.12.0`。依赖含 `dotenv ^17.4.2`、`mediabunny`（视频样片 WebCodecs 编码）、`jszip`（P4 文件夹包 ZIP 单文件打包 / 解包）、`katex ^0.19.6`（AI 回答中的 LaTeX 数学公式渲染，见 `src/utils/math.js`）。
 
 ---
 
@@ -275,12 +275,14 @@
 
 `src/composables/useReadAloud.js:50,61,63`、`useWordTts.js:21,32,59`、`useAnnotations.js:68,80,506`：`URL.createObjectURL(blob)` / `revokeObjectURL`，均为**内存**缓存，不写盘（持久化靠服务端 `.tts-cache`）。`useWordTts` / `useAnnotations` 另有预加载代次守卫：快速切换单词时旧请求回包直接丢弃，不覆盖新词 URL，也不在卸载后重建缓存。
 
-### 6.5 `localStorage` 键全量（19 个）
+### 6.5 `localStorage` 键全量（21 个）
 
 | 键                         | 位置                                                                                     | 用途                                                  |
 | -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `sidePanelState`           | `src/App.vue:129,133,144`                                                                | 右侧 AI 面板当前站点 `{site}`（元宝 / 豆包；旧值自动回退元宝） |
-| `lastPage`                 | `src/App.vue:149`、`src/views/ArticlePage.vue:526`、`src/stores/fileExplorer.js:145-146` | 最后浏览页面 `article:<id>` / `folder:<id>`，重启恢复 |
+| `sidePanelState`           | `src/App.vue:165,169,180`                                                                | 右侧 AI 面板当前站点 `{site}`（元宝 / 豆包 / 本地 / AI 释义；旧值自动回退元宝） |
+| `localChatConversations`   | `src/composables/useLocalChat.js:8,44,139`                                               | 本地模型聊天会话列表 `{activeId, conversations:[{id,title,messages,createdAt,updatedAt}]}`（最多 30 个会话 / 每会话 200 条消息，支持新建 / 历史切换 / 删除，刷新保留） |
+| `aiExplainConversations`   | `src/composables/useAiExplain.js:8,105,163`                                              | AI 释义会话列表 `{activeId, records:[{id,mode,text,paragraphText,answer,error,stopped,elapsedMs,createdAt,updatedAt,followups:[{id,question,answer,...}]}]}`（每次释义及其追问为一次对话，最多 30 条会话 / 每条 50 条追问，400ms 防抖保存，刷新 / 切换文章保留） |
+| `lastPage`                 | `src/App.vue:189`、`src/views/ArticlePage.vue:526`、`src/stores/fileExplorer.js:145-146` | 最后浏览页面 `article:<id>` / `folder:<id>`，重启恢复 |
 | `lastFolderId`             | `src/stores/fileExplorer.js:145-146,153`                                                 | 最后浏览文件夹 ID                                     |
 | `fontSize`                 | `src/views/ArticlePage.vue:309,312`                                                      | 阅读字号 12–32（默认 16）                             |
 | `readerScroll:<articleId>` | `src/views/ArticlePage.vue:345,348,355`                                                  | 正文滚动位置（200ms 防抖）                            |
@@ -318,6 +320,10 @@
 | `ProgramFiles`                                                | `scripts/start-all.py:55`、`scripts/restart-backend.py:56` | `C:\Program Files`                                                    |
 | `PYTHONUTF8`                                                  | `scripts/bat/*.bat:46/50`                                  | `1`（启动 PDF 服务前设置）                                            |
 | `PYTHONIOENCODING`                                            | `server/index.js:1200`（注入子进程）                       | `utf-8`                                                               |
+| `OLLAMA_BASE_URL`                                             | `server/ai.js:6`                                           | `http://127.0.0.1:11434`（本地 AI 上游基址）                          |
+| `OLLAMA_MODEL`                                                | `server/ai.js:7`                                           | `qwen3:14b`（本地 AI 默认通用模型；原 `qwen3-14b-writer:latest` 已停用、可按需切回）                         |
+| `OLLAMA_KEEP_ALIVE`                                           | `server/ai.js:9`                                           | `1h`（请求级模型保活时长，覆盖 Ollama 默认 `5m`）                     |
+| `OLLAMA_NUM_CTX`                                              | `server/ai.js:17-20`                                       | `8192`（上下文档位默认值，决定单次输出上限：8K 档 2048/4096、16K 档 4096/8192；仅接受 `8192` / `16384`，非法值回落 `8192`；界面 8K / 16K 输出档位切换优先） |
 
 ### 7.2 配置文件
 
@@ -346,6 +352,7 @@
 9. **`netsh` 防火墙放行 5173**（LAN 访问需要，见 §1）。
 10. **导出文件目录**：`server/pdf_service.py:109` `EXPORT_IMAGE_DIR = D:\EdgeDownload\外刊内容导出`（PDF / 图片 / 视频 / 字幕共用）；新机若不存在该盘/目录，后端会自动创建，需保证运行 PDF 服务的账号对该路径有写权限（`FILE-09`）。
 11. **手机 APK 工程**：`D:\AndroidSdk\LanguageLearningAPK`（`FILE-10`），随项目外单独复制；`local.properties` 的 `sdk.dir` 指向新机 Android SDK；若工程或 JBR 路径不同，在 `.env` 设 `MOBILE_APK_DIR` / `ANDROID_JBR`（`ENV-10`）。同步包走局域网二维码（`NET-06`），电脑端可选全量、单文件夹（`?folderId=`）或单篇文章（`?articleId=`），另有「同步音频」开关默认关闭（勾选才追加 `audio=1` 导出 `audio.json`，不勾选仅文字数据、手机保留已缓存音频），手机端也可在阅读页点右上角「下载音频」按文章联网调 Edge TTS 在线合成并缓存（需放通 `speech.platform.bing.com:443` 且装含 `synthEdgeTts` Bridge 的 APK，见 `NET-04`）；手机 → 电脑仅支持单篇 / 单文件夹回传收藏与重点（`NET-07`，需装含 `requestUploadScan`/`postJson` Bridge 的 APK）；换机后 LAN IP 变了或后端重启（进程级随机 token 失效）需重新打开电脑端同步弹窗生成二维码再扫；二维码与回传均限私网地址、带 token，同步包下载/解压上限 1 GB（`NET-06`/`NET-07`）；手机 H5 用 IndexedDB 基线（`FE-08`）做单文件夹/单篇合并，APK 原生壳无需改动，首次使用建议先全量同步；桌面预览页「同步到 APK」可直接重编并自动递增 `app/build.gradle.kts` 版本号（需 `JAVA_HOME` 指向 JBR，`DEP-04`）。
+12. **本地 AI（Ollama）**：新机安装 Ollama 并启动（默认 `127.0.0.1:11434`），在 `.env` 设 `OLLAMA_BASE_URL` / `OLLAMA_MODEL`（`ENV-11`）；创建或下载对应模型（默认 `qwen3:14b`，缺失执行 `ollama pull qwen3:14b`）；Ollama 未启动时仅右侧「本地」站点聊天与「AI 释义」站点不可用，不影响其它功能（`NET-08`）。
 
 > ⚠️ 本节只是「显式接口」清单。**整包迁移能否跑起来还取决于 §10 的隐式依赖**（venv / pip 包 / PID 字体 / MySQL ACL / SSH / WMIC 等），务必一起看。若想把这些接口收敛到单一配置文件，见 §11 可行性评估。
 
@@ -405,7 +412,7 @@
 | 有道查词   | `server/index.js:1085/1105` `https://dict.youdao.com/result?...`；`fetchYoudaoHtml()` `:909` 8s 超时 + 3 次重试 + 伪装 Chrome UA；手机端同 URL 经 `Bridge.fetchYoudao()` 代发 | 等满 8s 重试 3 次才报错，明显卡顿；手机端「词典服务连接失败」 |
 | 单词发音   | `src/utils/wordTts.js:5-14` 浏览器 `Audio` 直连 `https://dict.youdao.com/dictvoice?audio=...&type=1|2`；旧兼容端点在 `server/index.js:985,1005` | 无声；浏览器自动播放可能被拦截，且无提示 |
 | 逐段朗读   | `server/tts_synth.py:20,38-40,65-70` edge-tts 走微软在线 WebSocket（端点在库内固定）+ 3 次重试/20s 超时                        | 每段带 `error`，前端报「TTS 进程退出」 |
-| 侧边栏 AI  | `src/App.vue:126-127` 元宝/豆包两个 `https://...`                                                                            | iframe 空白（无外部打开入口）          |
+| 侧边栏 AI  | `src/App.vue:156-157` 元宝/豆包两个 `https://...`                                                                            | iframe 空白（无外部打开入口）          |
 | 非网络项   | `src/components/RedLineOverlay.vue:852` SVG 覆盖层 `xmlns` 里的 `http://www.w3.org/2000/svg` 只是命名空间，不请求网络（已无 data URI 光标） | 无需处理                       |
 
 > 这些 URL 全为硬编码，但属**外部 SaaS**，不是“新机接口”，一般无需随迁移修改；只需保证新机 DNS/代理/防火墙放通 443 与 WebSocket。
@@ -515,6 +522,7 @@
 | 改数字听力训练统计 / 界面偏好存储   | `FE-09` `FE-10` `FE-03` `FILE-11`       | `src/views/NumberListening.vue:22,290,304` 的 `STATS_KEY`、`:23,318,331` 的 `PREFS_KEY`；§6.5 同步键名          |
 | 数字听力积木音频入库 / 换机迁移     | `FILE-11` `FE-09`                       | `server/index.js:1909` `POST /api/tts/blocks`、`db/language_learning.sql` 的 `tts_audio_blocks` 表            |
 | 手机端数字听力页 / 独立本地键 / 积木缓存 | `FE-08` `FILE-11`                      | `mobile/src/components/NumberListening.vue` + `composables/useNumberRound.js` / `useNumberAudio.js` / `useNumberKeypad.js` / `useBlockAudio.js` + `components/NumberQuestion.vue` / `NumberSetup.vue` / `NumberKeypad.vue`（仅 `mobile-number-listening-prefs` 键，手机端不做统计、答案区不可聚焦 + 前端自定义键盘不拉起系统输入法、复用 `@shared/numberListening.js`、积木写 IndexedDB `audio` store）；改完 `npm run build:mobile` 再同步 APK |
+| 换本地 AI 模型 / 模型地址 / 保活时长 / 输出档位 | `ENV-11` `NET-08`                       | `.env` 的 `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_KEEP_ALIVE` / `OLLAMA_NUM_CTX`（默认 `qwen3:14b`、`http://127.0.0.1:11434`、`1h`、`8192`）；`server/ai.js:6-9,17-20` 默认值兜底 |
 
 ### 12.2 路径 / 解释器类（PATH）
 
@@ -774,6 +782,17 @@
 | 覆盖方式 | ✅ env（可写进 `.env`）                                                                                                                   |
 | 移植动作 | 新机 Android Studio 工程或 JBR 路径不同则在 `.env` 设这两个值，无需改源码                                                               |
 | 失败症状 | 点「同步到 APK」报「未找到 APK 工程目录」或 `gradlew` 报 `JAVA_HOME is not set` → 检查这两个变量                                        |
+
+#### `ENV-11` 本地 AI（Ollama）四项 `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_KEEP_ALIVE` / `OLLAMA_NUM_CTX`
+
+| 字段     | 内容                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 位置     | `server/ai.js:6-9` `process.env.OLLAMA_BASE_URL \|\| 'http://127.0.0.1:11434'`、`process.env.OLLAMA_MODEL \|\| 'qwen3:14b'`、`process.env.OLLAMA_KEEP_ALIVE \|\| '1h'`；`server/ai.js:17-20` `ALLOWED_NUM_CTX = [8192, 16384]` 与 `DEFAULT_NUM_CTX` 读 `process.env.OLLAMA_NUM_CTX`；`.env` 同名四项由 `server/index.js:3` 的 `dotenv/config` 加载 |
+| 作用     | 指定本地 AI 代理转发的 Ollama 地址、默认模型、请求级模型保活时长（`keep_alive`，覆盖 Ollama 默认 5 分钟卸载）与默认上下文档位（`num_ctx`，同时决定单次输出上限：8K 档普通 2048 / 思考 4096，16K 档普通 4096 / 思考 8192） |
+| 当前值   | `.env`：`OLLAMA_BASE_URL=http://127.0.0.1:11434`、`OLLAMA_MODEL=qwen3:14b`（原 `qwen3-14b-writer:latest` 已停用，可按需切回）、`OLLAMA_KEEP_ALIVE=1h`、`OLLAMA_NUM_CTX=8192`；另设了同名用户环境变量 `OLLAMA_KEEP_ALIVE=1h`（Ollama 全局保活，重启 Ollama 后生效） |
+| 覆盖方式 | ✅ 全部 env（改 `.env` 后执行 `scripts/restart-backend.py`）；请求级 `keep_alive` 优先于 Ollama 环境变量；本地聊天界面「输出」8K / 16K 切换通过请求体 `numCtx` 覆盖 `OLLAMA_NUM_CTX`（仅接受 `8192` / `16384`）                                                                                                                 |
+| 移植动作 | 新机装 Ollama 后一般无需改；模型名不同或 Ollama 端口不同则在 `.env` 改这两项；需要调整保活时长改 `OLLAMA_KEEP_ALIVE`（如 `30m` / `2h` / `0` 立即卸载 / `-1` 常驻）；需要改默认输出档位改 `OLLAMA_NUM_CTX`（仅 `8192` / `16384`，16K 输出上限更高但更吃显存、16GB 下可能卸载到 CPU） |
+| 失败症状 | Ollama 未启动 → 卡片提示「本地模型服务未连接，请确认 Ollama 已启动」；模型名不存在 → 503「未找到模型 xxx，请先执行 ollama create / pull」；闲置几分钟后首次提问明显变慢 → 保活过短或未生效（`ollama ps` 的 `UNTIL` 很快到期）；切 16K 后明显变慢 / 显存吃紧 → `ollama ps` 中 `CONTEXT` 为 16384 且出现 CPU 占比，可切回 8K；回答比预期短 → 确认已选 16K 且未达 `num_predict` 上限 |
 
 ### 12.5 文件 / 目录类（FILE）
 
@@ -1036,11 +1055,11 @@
 | 移植动作 | 新机 `npm install` 需包含 `jszip`                                            |
 | 失败症状 | 下载无反应时检查浏览器下载权限；缺 jszip 报模块找不到                         |
 
-#### `FE-03` localStorage 键（19 个）
+#### `FE-03` localStorage 键（20 个）
 
 | 字段     | 内容                                                                                                                                                                                                              |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`/`videoDemoFontSize`/`videoDemoBurnSubtitles`/`videoDemoBurnVocabPanel`/`readSubtitleEnabled`/`readSubtitlePos`/`autoRedLineEnabled`/`number-listening-stats`/`number-listening-prefs`） |
+| 位置     | 见 §6.5 全量表（`sidePanelState`/`lastPage`/`lastFolderId`/`fontSize`/`readerScroll:*`/`noteMarkedView`/`noteScroll:*`/`_manual_word_card_pos`/`read-aloud-voice`/`wordLookupSettings`/`wordAutoPronounce`/`videoDemoFontSize`/`videoDemoBurnSubtitles`/`videoDemoBurnVocabPanel`/`readSubtitleEnabled`/`readSubtitlePos`/`autoRedLineEnabled`/`number-listening-stats`/`number-listening-prefs`/`localChatConversations`/`aiExplainConversations`） |
 | 作用     | 浏览器本地状态（重启恢复、面板偏好、滚动位置等）                                                                                                                    |
 | 当前值   | 存于浏览器 profile，随浏览器走不随项目走                                                                                                                            |
 | 覆盖方式 | 无（浏览器本地）                                                                                                                                                    |
@@ -1134,9 +1153,9 @@
 
 | 字段     | 内容                                                                                               |
 | -------- | -------------------------------------------------------------------------------------------------- |
-| 位置     | `package.json:15-38`（依赖 + `engines.node ^20.19.0 \|\| >=22.12.0`）；`node_modules` 已 gitignore |
-| 作用     | 前端 + 后端运行依赖（含视频样片 `mediabunny`、文件夹包 ZIP `jszip`，无外部 exe/端口）              |
-| 当前值   | 本机已 `npm install`（含 `mediabunny` / `jszip`）                                                        |
+| 位置     | `package.json:15-40`（依赖 + `engines.node ^20.19.0 \|\| >=22.12.0`；含 `katex`）；`node_modules` 已 gitignore |
+| 作用     | 前端 + 后端运行依赖（含视频样片 `mediabunny`、文件夹包 ZIP `jszip`、数学公式渲染 `katex`，无外部 exe/端口）              |
+| 当前值   | 本机已 `npm install`（含 `mediabunny` / `jszip` / `katex ^0.19.6`；`katex/dist/fonts` 字体随 Vite 构建产出到 `dist/assets`）                                                        |
 | 覆盖方式 | 装包                                                                                               |
 | 移植动作 | 新机先确认 Node 版本，再 `npm install`（旧 node_modules 含平台二进制，别直接拷）                   |
 | 失败症状 | Node 版本不符 Vite 退出；缺依赖启动报模块找不到                                                    |
@@ -1211,7 +1230,7 @@
 
 | 字段     | 内容                                                                |
 | -------- | ------------------------------------------------------------------- |
-| 位置     | `src/App.vue:126-127` 两个 AI URL；`.git/config:8-10` SSH origin    |
+| 位置     | `src/App.vue:156-157` 两个 AI URL；`.git/config:8-10` SSH origin    |
 | 作用     | 侧边栏 AI iframe + 版本推送                                         |
 | 当前值   | 元宝 / 豆包；`git@github.com:...`                                   |
 | 覆盖方式 | ❌ 硬编码                                                           |
@@ -1239,6 +1258,17 @@
 | 覆盖方式 | 无（端口随 `PORT-03`，LAN IP 随 `NET-06`）；范围由二维码 URL 参数决定，服务端拒绝范围外文章 |
 | 移植动作 | 与 `NET-06` 同网放行 5173 入站；换机无需改码；需装含 `requestUploadScan` / `postJson` Bridge 且做方向校验的新版 APK；后端重启后重新打开电脑端同步弹窗生成带新 token 的回传二维码 |
 | 失败症状 | 手机弹「扫码方向不一致」= 手机「扫码同步」入口扫了「手机回传」码或「回传」入口扫了「同步到手机」码（按提示切换电脑标签或手机入口）；手机提示「回传范围无效，仅支持单篇或单文件夹」= 扫了全量或其它二维码；「同步二维码已失效，请在电脑端重新生成」/「非法回传地址或令牌已失效」= 后端重启后扫了旧二维码；「回传超时（15s）」= 网络不通或后端处理超时；「当前 APK 不支持回传」= APK 未含 `postJson` Bridge；「回传失败：请检查同一 WiFi 与 5173 端口」= 不同 WiFi / 防火墙 / 后端未启动或旧进程未重启；「回传内容超出所选范围」= 手机上报了二维码范围外的 `articleId`；电脑端未显示成功提示 = 未切到「手机回传」标签（仅该标签轮询）或后端重启清空了状态 |
+
+#### `NET-08` 本地 AI 上游 Ollama（`127.0.0.1:11434`）
+
+| 字段     | 内容                                                                                                                                       |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 位置     | `server/ai.js` `GET /api/ai/status`（探测 `{OLLAMA_BASE_URL}/api/tags`，返回 `numCtx` 默认档位）、`POST /api/ai/chat`（转发 `{OLLAMA_BASE_URL}/api/chat`，`stream:true`、`think` 仅 chat 模式可按开关为 true（其它模式恒 false）、`num_ctx` 取请求 `numCtx` 合法值或 `OLLAMA_NUM_CTX`、`keep_alive: OLLAMA_KEEP_ALIVE`）；前端 `src/api/ai.js` `chatStream()` 调同源 `/api/ai/chat`；右侧「AI 释义」站点面板 `src/components/AiExplainPanel.vue` + `src/composables/useAiExplain.js`（持久化 `localStorage['aiExplainConversations']`）+ 卡片 `src/components/LocalExplainCard.vue`（原 `AiExplainCard.vue` 已移除） |
+| 作用     | 浏览器经 Express 3000 同源代理访问本机 Ollama 11434，不直连上游；后端仍只监听 `127.0.0.1:3000`                                             |
+| 当前值   | `http://127.0.0.1:11434`（默认值，见 `ENV-11`）；Ollama 默认仅监听本机；模型 `qwen3:14b`（默认通用模型，原 `qwen3-14b-writer:latest` 已停用，可按需切回）；请求级 `keep_alive: 1h`（默认 1 小时保活，见 `ENV-11`）；状态探测超时 3s、上游空闲超时 120s、单任务锁（忙时 429）；`num_ctx` 默认 8192（可切 16384），`num_predict` 随档位：8K 档普通 2048 / 思考 4096，16K 档普通 4096 / 思考 8192 |
+| 覆盖方式 | 地址走 `OLLAMA_BASE_URL`（`ENV-11`）；Ollama 侧可用系统环境变量 `OLLAMA_HOST` / `OLLAMA_MODELS` 调整（项目外）                              |
+| 移植动作 | 新机安装并启动 Ollama，确认 `Invoke-RestMethod http://localhost:11434/api/tags` 可返回模型列表且含目标模型；无需新增端口 / 防火墙规则        |
+| 失败症状 | Ollama 未启动 / 端口不对 → `/api/ai/status` 返回 `available:false`、卡片提示「本地模型服务未连接，请确认 Ollama 已启动」；模型不存在 → 503 提示 `ollama create / pull`；生成期间重复点击 → 429「模型正忙，请稍后重试」 |
 
 #### `LOC-01` bat 代码页
 
@@ -1283,7 +1313,7 @@
 - [ ] **2. 重建 Python 环境**：`python -m venv <新路径>` → 激活 → `pip install fastapi "uvicorn[standard]" PyMuPDF reportlab pywin32 edge-tts`（`DEP-01/03`、`PATH-10`）。**不要复制旧 venv**。
 - [ ] **3. 安装前端依赖**：`npm install`（`DEP-02`）。
 - [ ] **4. 恢复数据库**：建库 `utf8mb4_unicode_ci` → 导入 `db/language_learning.sql` → 确认 `datadir` 与 ACL（`FILE-01/02`、`LOC-03`）。若整包拷 `mysql-data`，改 `my.ini datadir` + `icacls` 授权 `NetworkService`。
-- [ ] **5. 新建 `.env`**：按新机填 `DB_HOST/PORT/USER/PASSWORD/NAME`，需要时加 `SERVER_PORT`、`PYTHON_HOME`（`FILE-03`、`ENV-01/02/03`）。
+- [ ] **5. 新建 `.env`**：按新机填 `DB_HOST/PORT/USER/PASSWORD/NAME`，需要时加 `SERVER_PORT`、`PYTHON_HOME`，本地 AI 可选加 `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `OLLAMA_NUM_CTX`（`FILE-03`、`ENV-01/02/03/11`）。
 - [ ] **6. 手动复制 `scripts/` 并修双击 bat 硬编码**：`scripts/` 已 gitignore、clone 不会带过来，需从旧机整目录复制；再把 `start-all.bat`/`stop-all.bat` 的 `PROJECT_DIR`、`VENV_PY` 改新路径或改相对推导（`PATH-08/09`）。
 - [ ] **7. 核对端口未被占用**：3306 / 3000 / 5173 / 5057（`PORT-01`~`04`）；冲突时按 §12.3 同步改所有位置（PDF 端口还要重新构建前端）。
 - [ ] **8. 核对编辑器路径**（可选）：换编辑器时改 `vite.config.js` 候选与 `focus_editor.py:207`；需要置前则装 pywin32 并设 `VITE_FOCUS_EDITOR=1`（`EXE-01/03`、`ENV-05`、`DEP-03`）。
@@ -1292,5 +1322,6 @@
 - [ ] **11. 功能冒烟**：打开首页刷新不丢数据 → 打开文章 → 查词 / 朗读 / 画布各点一次 → 正文无选区右键工具条点「已读」看该段右上角是否常态显示绿色「已读」、刷新后是否保持（已读段存 `read_paragraphs`，验证启动 IIFE 已补列）→ 顶部「导出 → 导出 PDF」和「收藏」右侧「下载图片」各点一次 → 视频页生成样片并点一次字幕保存 → 首页点「🔢 数字听力」进 `/number-listening` 选 A/B/C 类答一题（验证 `POST /api/tts/blocks` 首次下载 238 个积木入 MySQL `tts_audio_blocks`、本地拼接播放与 `localStorage['number-listening-stats']` 写入，刷新页面再进不重下）→ 确认 PDF / PNG / MP4 / 字幕都直接出现在 `D:\EdgeDownload\外刊内容导出`、同名覆盖且无 Edge 下载（`FILE-09`、`FE-01`、`FE-07`、`FE-09`），按 §12 卡片「失败症状」反查问题。
 - [ ] **12. Win11/Server2022 特别检查**：`wmic` 是否可用；不可用则改写 `restart-pdf.py` 的 `parent_of()`（`PROC-04/06`）。
 - [ ] **13. 手机 APK（可选）**：复制 `D:\AndroidSdk\LanguageLearningAPK` 到新机并修 `local.properties` 的 `sdk.dir`；若路径不同在 `.env` 设 `MOBILE_APK_DIR` / `ANDROID_JBR`（`ENV-10`）；用 Android Studio 打开 Sync Gradle（`FILE-10`、`DEP-04`）；放行 5173 入站（`NET-06`）；手机同 WiFi 扫电脑端「📱 同步到手机」二维码：先默认（不带音频）全量同步验证正文/批注/IndexedDB 基线，再勾选「同步音频」（`audio=1`）验证朗读与音频落库，然后分别选单文件夹、单篇文章验证合并保留其他数据（`NET-06`、`FE-08`）；再在未含音频的文章里点右上角「下载音频」验证手机端联网在线合成并缓存、可离线朗读（`NET-04`、`FE-08`）；在手机笔记卡片收藏一句并双击词汇条标记重点，电脑端「📱 同步到手机」切「手机回传」（方框内向下箭头；「同步到手机」为向上箭头）仅选单篇 / 单文件夹生成二维码，手机首页右上角扫码图标扫码回传后检查电脑数据库 `note_favorites` / `marks` 增量合并、手机本机 `edits` 已清空（`NET-07`、`FE-08`）。改手机 UI 可在桌面 `/mobile-preview` 预览并点「同步到 APK」一键重编（会自动递增 APK 的 `versionCode`/`versionName`）。
+- [ ] **14. 本地 AI（可选）**：新机安装并启动 Ollama（默认 `127.0.0.1:11434`），`ollama list` 确认存在 `qwen3:14b`（缺失则 `ollama pull qwen3:14b`）；可选英文写作配置 `qwen3-14b-writer:latest` 用 `ollama create qwen3-14b-writer -f "D:\LocalAI\Projects\Modelfile-Writer"` 重建；按需在 `.env` 设 `OLLAMA_BASE_URL` / `OLLAMA_MODEL`（`ENV-11`、`NET-08`）；重启后端后打开文章页，选中英文右键点「AI」验证右侧自动切到「AI 释义」站点并流式返回结果（未装 Ollama 时仅该功能不可用）。
 
 > 完成 1–11 后项目即可正常运行；第 12 步只影响「重启 PDF 服务」这一运维操作。本项目仅本地 / 局域网部署，不含公网入口。若希望「以后只改一个文件就能移植」，需按 §11.3 做架构改造（当前做不到零重建）。

@@ -22,6 +22,7 @@ import {
 } from '@/composables/useReadAloud'
 import { autoPronounce } from '@/composables/useWordTts'
 import { notifySuccess, notifyError, notifyWarning, notifyInfo } from '@/utils/feedback'
+import { sentenceRangeAt } from '@/utils/sentence'
 import { fetchReadParagraphs, saveReadParagraphs } from '@/api'
 
 const props = defineProps({
@@ -36,7 +37,6 @@ const props = defineProps({
   audioForceTick: { type: Number, default: 0 },
   // 批注章节横版（仅影响 PDF 中「批注」一节），开关在本组件左侧工具条
   annotationsLandscape: { type: Boolean, default: true },
-  panelOpen: Boolean,
   fontSize: { type: Number, default: 16 },
   scrollTop: { type: Number, default: 0 },
   // 悬停查词独立开关（与划词自动查词互不影响）
@@ -54,13 +54,15 @@ const emit = defineEmits([
   'wordHover',
   'wordHoverLeave',
   'wordHoverCancel',
+  'summarize',
+  'explainSentence',
 ])
 
 const hoveredPara = ref(-1)
 // 最近悬停的正文单词锚点（段落号 + 段内偏移），独立于「悬停查词」开关，供 Z 键定位所在句
 let hoveredWordAnchor = null
 // 无选区右键时弹出的独立复制工具条（与有选区的批注栏完全分开）
-const copyToolbar = ref({ visible: false, x: 0, y: 0, para: -1 })
+const copyToolbar = ref({ visible: false, x: 0, y: 0, para: -1, anchorStart: null })
 const overlayRef = ref(null)
 // 划词自动添加红线：开启后正文划词松手即自动加线，无需按 r；开关状态记在 localStorage
 const AUTO_RED_LINE_KEY = 'autoRedLineEnabled'
@@ -194,11 +196,18 @@ function onBodyContextMenu(e) {
   e.stopPropagation()
   const block = e.target?.closest?.('.para-block')
   const blocks = block ? Array.from(document.querySelectorAll('.reader-body .para-block')) : []
+  const para = block ? blocks.indexOf(block) : hoveredPara.value
+  // 悬停句锚点：右键处直接取词（与悬停查词共用 findWordAtPoint），取不到再回退最近悬停词锚点
+  const hit = block && e.currentTarget ? findWordAtPoint(e.currentTarget, e.clientX, e.clientY) : null
+  let anchorStart = null
+  if (hit && hit.paraIndex === para) anchorStart = hit.start
+  else if (hoveredWordAnchor && hoveredWordAnchor.para === para) anchorStart = hoveredWordAnchor.start
   copyToolbar.value = {
     visible: true,
     x: e.clientX,
     y: e.clientY,
-    para: block ? blocks.indexOf(block) : hoveredPara.value,
+    para,
+    anchorStart,
   }
 }
 function fallbackCopy(text) {
@@ -228,6 +237,39 @@ async function copyOriginal(scope) {
   } catch (err) {
     notifyError('复制失败，请手动复制')
   }
+}
+// 总结当前悬停段：把段落原文与工具栏位置交给 ArticlePage，在右侧「本地」站点释义列表以 summarize 模式显示
+function summarizePara() {
+  const i = copyToolbar.value.para
+  const { x, y } = copyToolbar.value
+  const text = paraOriginalText(i)
+  hideCopyToolbar()
+  if (!text.trim()) {
+    notifyWarning('当前段落为空，无可总结内容')
+    return
+  }
+  emit('summarize', { text, x, y })
+}
+// 解释当前悬停句：发送整段原文作为上下文，在右侧「本地」站点释义列表以 sentence 模式解释悬停句
+function explainSentence() {
+  const i = copyToolbar.value.para
+  const { x, y, anchorStart } = copyToolbar.value
+  const paragraphText = paraOriginalText(i)
+  hideCopyToolbar()
+  if (!paragraphText.trim()) {
+    notifyWarning('当前段落为空，无可解释内容')
+    return
+  }
+  if (anchorStart == null || anchorStart < 0) {
+    notifyWarning('未能定位到悬停句，请将鼠标悬停在句中的单词上再右键')
+    return
+  }
+  const sentence = sentenceRangeAt(paragraphText, anchorStart).text
+  if (!sentence) {
+    notifyWarning('未能定位到悬停句，请将鼠标悬停在句中的单词上再右键')
+    return
+  }
+  emit('explainSentence', { sentence, paragraphText, x, y })
 }
 function onCopyToolbarOutsideClick(e) {
   if (!copyToolbar.value.visible) return
@@ -289,8 +331,6 @@ const noteSearchText = inject('noteSearchText', null)
 const noteSearchNonce = inject('noteSearchNonce', null)
 // 正向划词的「同一句」锚点：选区起点落在哪条笔记句就只高亮那张卡片
 const noteSearchScope = inject('noteSearchScope', null)
-const showSidePanel = inject('showSidePanel', null)
-const panelMode = inject('panelMode', null)
 const activeSearchMode = inject('activeSearchMode', null)
 
 // ===== 反向联动：笔记面板中选中文字 → 在正文高亮命中词并跳转 =====
@@ -1633,9 +1673,8 @@ function onReaderMouseUp(e) {
     onReadParagraph(readStart.value.para, true)
     return
   }
-  // 仅当笔记面板打开时联动
+  // 笔记面板常驻展开，直接联动
   if (!noteSearchText || !noteSearchNonce) return
-  if (!showSidePanel?.value || panelMode?.value !== 'note') return
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || !sel.rangeCount) return
   // 仅处理落在正文 DOM 内的选区，避免与笔记侧（反向联动）互相干扰
@@ -1990,7 +2029,6 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
         :color="drawColor"
         :article-id="articleId"
         :content-ready-tick="contentReadyTick"
-        :panel-open="panelOpen"
       />
       <AudioStatusPanel
         ref="audioStatusPanelRef"
@@ -2017,6 +2055,9 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
           <div class="copy-tb-divider"></div>
           <button class="copy-tb-btn" title="将当前段标记为已读（正文加橙黄色线框）" @click="setParaRead(true)">已读</button>
           <button class="copy-tb-btn" title="将当前段标记为未读（移除线框）" @click="setParaRead(false)">未读</button>
+          <div class="copy-tb-divider"></div>
+          <button class="copy-tb-btn copy-tb-ai" title="用本地 AI 解释当前悬停句（发送整段上下文）" @click="explainSentence">✦ 解释本句</button>
+          <button class="copy-tb-btn copy-tb-ai" title="用本地 AI 总结当前悬停段（中文）" @click="summarizePara">✦ 总结该段</button>
         </div>
       </Teleport>
     </div>
@@ -2378,7 +2419,9 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
 }
 .reader-left-tools {
   position: fixed;
-  left: 0;
+  /* 贴中间正文区左缘（= 左侧笔记面板右边界）；原来贴视口左缘会被左侧笔记面板挡住。
+     --side-panel-w 由 App.vue 的 .article-layout 定义，无该变量时回退 0。 */
+  left: var(--side-panel-w, 0px);
   top: 50%;
   transform: translateY(-50%);
   /* 必须高于画布 canvas 的 900：橡皮激活时 canvas 变为 pointer-events:auto，
@@ -2534,6 +2577,16 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
 .copy-tb-btn:hover {
   background: #f1f5f9;
   color: #2563eb;
+}
+/* AI 总结按钮：淡紫蓝底色 + 强调色文字，与普通操作区分 */
+.copy-tb-ai {
+  background: #eef3ff;
+  color: #3f5ca0;
+  font-weight: 600;
+}
+.copy-tb-ai:hover {
+  background: #dfe8ff;
+  color: #2f4b93;
 }
 .copy-tb-divider {
   width: 1px;

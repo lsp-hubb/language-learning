@@ -25,6 +25,7 @@ import {
 } from './folderDelete.js'
 import { parseYoudaoResult } from './youdaoParser.js'
 import { buildPrototypeCandidates } from './wordPrototypes.js'
+import { registerAiRoutes } from './ai.js'
 import {
   normalizeTtsText,
   readTtsDiskFile,
@@ -114,6 +115,9 @@ app.use('/api/tts/import-sidecar', audioSidecarImportRouter)
 
 // 笔记整篇可能较大：放宽请求体上限（默认 100kb 会先于数据库限制返回 413）
 app.use(express.json({ limit: '2mb' }))
+
+// ===== 本地 AI（Ollama 流式代理，见 markdown/LOCAL_AI.md）=====
+registerAiRoutes(app)
 
 // 启动时自动迁移：确保 notes / marks 列存在，并把旧库的 notes 从 TEXT 升级为 MEDIUMTEXT
 ;(async () => {

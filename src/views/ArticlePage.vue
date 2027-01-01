@@ -17,6 +17,7 @@ import { useTimer } from '@/composables/useTimer'
 import { useRedLine } from '@/composables/useRedLine'
 import { useWordLookup } from '@/composables/useWordLookup'
 import { useAnnotations } from '@/composables/useAnnotations'
+import { useAiExplain } from '@/composables/useAiExplain'
 import ArticleToolbar from '@/components/ArticleToolbar.vue'
 import ArticleReader from '@/components/ArticleReader.vue'
 import ArticleEditor from '@/components/ArticleEditor.vue'
@@ -310,6 +311,38 @@ async function annotateFromClipboard(type, color) {
   createAnnotation(type, color, !!note, note)
   if (note) closeWordCard()
 }
+
+// ===== AI 释义（右键浮动栏「AI」/ 无选区工具条「解释本句」「总结该段」）=====
+// 结果统一显示在右侧独立「AI 释义」站点的列表中（见 useAiExplain / AiExplainPanel），不再使用浮动卡片
+const { explain: explainWithAi } = useAiExplain()
+function openAiExplain() {
+  const sel = pendingSelection.value || lastSelection.value
+  if (!sel?.text) return
+  const paragraphText = paragraphs.value[sel.paragraphIndex] || ''
+  explainWithAi({ mode: 'explain', text: sel.text, paragraphText })
+  annotToolbarVisible.value = false
+  closeWordCard()
+  cancelHoverLookup()
+}
+// 无选区右键工具条「总结该段」：以 summarize 模式总结整段（中文）
+function openAiSummarize(payload) {
+  const text = String(payload?.text || '').trim()
+  if (!text) return
+  explainWithAi({ mode: 'summarize', text })
+  annotToolbarVisible.value = false
+  closeWordCard()
+  cancelHoverLookup()
+}
+// 无选区右键工具条「解释本句」：发送整段原文作为上下文，以 sentence 模式解释当前悬停句
+function openAiExplainSentence(payload) {
+  const sentence = String(payload?.sentence || '').trim()
+  if (!sentence) return
+  const paragraphText = String(payload?.paragraphText || '').trim()
+  explainWithAi({ mode: 'sentence', text: sentence, paragraphText })
+  annotToolbarVisible.value = false
+  closeWordCard()
+  cancelHoverLookup()
+}
 const annotationBridge = inject('annotationBridge', null)
 const readerRef = ref(null) // 阅读器实例：红线镜像需要读写覆盖层 strokes
 if (annotationBridge) {
@@ -495,28 +528,8 @@ function cancelEdit() {
   isEditing.value = false
 }
 
-// ===== 导航 —— 右侧面板（AI / 笔记 互斥切换）=====
-const showLeftPanel = inject('showSidePanel')
-const panelMode = inject('panelMode')
-
-// 打开并切换到指定面板；已在该面板且面板已展开则收起
-function togglePanel(mode) {
-  if (showLeftPanel.value && panelMode.value === mode) {
-    showLeftPanel.value = false
-  } else {
-    panelMode.value = mode
-    showLeftPanel.value = true
-  }
-}
-
-// 工具栏「AI」开关
-function toggleLink() {
-  togglePanel('link')
-}
-// 工具栏「笔记」开关
-function toggleNote() {
-  togglePanel('note')
-}
+// ===== 导航 =====
+// 笔记面板（左）与 AI 面板（右）由 App 常驻渲染，不再提供开关
 // 选区已在正文存在时，按选区位置立即发起一次划词查词（非悬停）
 function lookupCurrentSelection() {
   const sel = window.getSelection?.()
@@ -556,7 +569,6 @@ function onWordHover(word, x, y) {
 
 async function goBack() {
   cancelHoverLookup()
-  showLeftPanel.value = false
   if (article.value) await store.navigateTo(article.value.folderId)
   router.push('/')
 }
@@ -907,24 +919,6 @@ function onAnnotShortcut(e) {
     if (deleteNextAnnotation()) return
     return
   }
-  const isL =
-    !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyL' || e.key === 'l' || e.key === 'L')
-  // l 键：切换 AI 助手面板（与点击工具栏 AI 按钮等价）
-  if (isL) {
-    e.preventDefault()
-    togglePanel('link')
-    return
-  }
-  // b 键由 ArticleReader 内部处理并 emit('toggleNote')
-  // k 键：切换笔记面板（r 已改为加红线）
-  const isNoteKey =
-    !e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'KeyK' || e.key === 'k' || e.key === 'K')
-  if (isNoteKey) {
-    e.preventDefault()
-    togglePanel('note')
-    return
-  }
-
   // i 键：开关书签索引面板（与点击左侧书签按钮等价）。
   // 要求无修饰键：Ctrl+I 已由 vite-plugin-vue-devtools 用作组件检查器开关。
   const isBookmarkKey =
@@ -1065,12 +1059,7 @@ onUnmounted(() => {
 
 <template>
   <div class="page" :class="{ 'page-fixed': isEditing }">
-    <div
-      class="page-inner"
-      :class="{
-        shifted: showLeftPanel,
-      }"
-    >
+    <div class="page-inner">
       <ArticleToolbar
         :is-editing="isEditing"
         :saving="saving"
@@ -1078,11 +1067,9 @@ onUnmounted(() => {
         :timer-display="timerDisplay"
         :read-stats="readStats"
         :word-count="wordCount"
-        :show-left-panel="showLeftPanel"
         :manual-card-visible="showManualCard"
         :auto-word-enabled="wordLookupEnabled"
         :hover-word-enabled="hoverLookupEnabled"
-        :panel-mode="panelMode"
         :font-size="fontSize"
         :article="article"
         :annotations="annotations"
@@ -1092,8 +1079,6 @@ onUnmounted(() => {
         @cancel-edit="cancelEdit"
         @save-edit="saveEdit"
         @toggle-timer="toggleTimer"
-        @toggle-link="toggleLink"
-        @toggle-note="toggleNote"
         @toggle-manual-word="toggleManualWord"
         @toggle-auto-word="toggleAutoWord"
         @toggle-hover-word="toggleHoverWord"
@@ -1111,7 +1096,6 @@ onUnmounted(() => {
           :content-ready-tick="contentReadyTick"
           :audio-force-tick="audioForceTick"
           :annotations-landscape="annotationsLandscape"
-          :panel-open="showLeftPanel"
           :font-size="fontSize"
           :scroll-top="savedScrollPos"
           :hover-lookup-enabled="hoverLookupEnabled"
@@ -1126,6 +1110,8 @@ onUnmounted(() => {
           @toggle-annotations-landscape="annotationsLandscape = !annotationsLandscape"
           @contextmenu="onReaderContextMenu"
           @read-stats="readStats = $event"
+          @summarize="openAiSummarize"
+          @explain-sentence="openAiExplainSentence"
         />
         <ArticleEditor
           v-else
@@ -1148,6 +1134,7 @@ onUnmounted(() => {
       :position="annotToolbarPos"
       @highlight="annotateFromClipboard('highlight', '#FFEB3B')"
       @underline="annotateFromClipboard('underline', '#e74c3c')"
+      @ai="openAiExplain"
     />
     <WordCard
       :word="selectedWord"
@@ -1291,19 +1278,6 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  transition: margin-right 0.4s ease;
-}
-/* r/l（AI / 笔记面板）展开时，正文均靠左并填满变窄区域（移动样式一致） */
-.page-inner.shifted {
-  align-self: flex-start;
-}
-.page-inner.shifted {
-  width: 54vw;
-}
-.page-inner.shifted :deep(.reader-toolbar),
-.page-inner.shifted :deep(.reader) {
-  max-width: none;
-  width: 100%;
 }
 .page-fixed {
   height: 100vh;

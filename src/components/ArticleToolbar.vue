@@ -11,11 +11,9 @@ const props = defineProps({
   // 正文段落已读统计：{ unread, total }，分母为段尾是 . 的编号段
   readStats: { type: Object, default: () => ({ unread: 0, total: 0 }) },
   wordCount: Number,
-  showLeftPanel: Boolean,
   manualCardVisible: { type: Boolean, default: false },
   autoWordEnabled: { type: Boolean, default: false },
   hoverWordEnabled: { type: Boolean, default: false },
-  panelMode: { type: String, default: 'link' },
   fontSize: { type: Number, default: 16 },
   article: { type: Object, default: null },
   annotations: { type: Array, default: () => [] },
@@ -23,7 +21,7 @@ const props = defineProps({
   annotationsLandscape: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['back', 'startEdit', 'cancelEdit', 'saveEdit', 'toggleTimer', 'toggleLink', 'toggleNote', 'toggleManualWord', 'toggleAutoWord', 'toggleHoverWord', 'changeFontSize'])
+const emit = defineEmits(['back', 'startEdit', 'cancelEdit', 'saveEdit', 'toggleTimer', 'toggleManualWord', 'toggleAutoWord', 'toggleHoverWord', 'changeFontSize'])
 
 function onLookupCommand(command) {
   if (command === 'manual') emit('toggleManualWord')
@@ -123,16 +121,6 @@ function onExportCommand(command) {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <el-button
-          size="small"
-          :type="showLeftPanel && panelMode === 'link' ? 'primary' : ''"
-          @click="emit('toggleLink')"
-        >AI</el-button>
-        <el-button
-          size="small"
-          :type="showLeftPanel && panelMode === 'note' ? 'primary' : ''"
-          @click="emit('toggleNote')"
-        >笔记</el-button>
         <el-dropdown
           trigger="click"
           placement="bottom-end"

@@ -412,8 +412,12 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
     // data-annot-id 在叠加处是「空格分隔的多个 id」，不能用全等比较
     const match = (list) =>
       Array.from(list).find((s) => (s.dataset.annotId || '').split(/\s+/).includes(annotation.id))
-    // 优先在指定范围内定位（如笔记面板），范围内没有（笔记未显示该批注）再回退到全局（正文）
-    let target = match(document.querySelectorAll(scope ? `${scope} .annotated` : '.annotated'))
+    // 正文侧默认只在 .reader-body 内定位：笔记面板（左侧）在 DOM 中排在正文前面，
+    // 全局 .annotated 会先命中笔记里镜像渲染的 span，导致正文新建批注的卡片跑到笔记侧。
+    // 指定范围（笔记侧）时先查该范围，再回退正文与全局。
+    const root = scope || '.reader-body'
+    let target = match(document.querySelectorAll(`${root} .annotated`))
+    if (!target && scope) target = match(document.querySelectorAll('.reader-body .annotated'))
     if (!target && scope) target = match(document.querySelectorAll('.annotated'))
     // 找不到 DOM 直接返回，且不设卡片锁：否则锁会让随后的悬停被吞掉，
     // 表现为「要等锁到期后再悬停才有反应」。

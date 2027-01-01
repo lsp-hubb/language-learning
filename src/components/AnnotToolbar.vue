@@ -3,7 +3,7 @@ defineProps({
   visible: Boolean,
   position: { type: Object, default: () => ({ x: 0, y: 0 }) },
 })
-const emit = defineEmits(['highlight', 'underline'])
+const emit = defineEmits(['highlight', 'underline', 'ai'])
 </script>
 
 <template>
@@ -63,6 +63,10 @@ const emit = defineEmits(['highlight', 'underline'])
           />
         </svg>
       </button>
+      <div class="tb-divider"></div>
+      <button class="tb-btn tb-ai" title="AI 解释" @click="emit('ai')">
+        <span class="tb-ai-text">AI</span>
+      </button>
     </div>
   </Teleport>
 </template>
@@ -103,5 +107,12 @@ const emit = defineEmits(['highlight', 'underline'])
   height: 20px;
   background: #e2e8f0;
   margin: 0 4px;
+}
+.tb-ai-text {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #4b6cb7;
+  font-family: 'Segoe UI', Arial, sans-serif;
 }
 </style>

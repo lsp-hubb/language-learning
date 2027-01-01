@@ -16,7 +16,6 @@ const props = defineProps({
   articleId: { type: String, default: '' },
   // ArticlePage 正文/批注/滚动恢复全部落地后递增，用于重算覆盖层尺寸与段落锚点
   contentReadyTick: { type: Number, default: 0 },
-  panelOpen: { type: Boolean, default: false },
 })
 
 // 统一删除仲裁（ArticlePage provide）：数字 1/2 与 Delete/Backspace 已移除，删红线改用 q 键

@@ -1,7 +1,7 @@
 // 可配置 API 前缀：默认同源 '/api'；生产环境可用 VITE_API_BASE_URL 指向独立后端
-const BASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || '/api'
+export const BASE_URL = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || '/api'
 
-async function request(path, options = {}, timeoutMs = 10000) {
+export async function request(path, options = {}, timeoutMs = 10000) {
   const url = `${BASE_URL}${path}`
   // 默认 10 秒超时（不与调用方传入的 signal 冲突）；大文件夹导入/预检可放宽
   const ctrl = new AbortController()

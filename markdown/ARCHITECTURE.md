@@ -14,10 +14,10 @@
 6. **红线标记（选中标注）** — **永久开启**（`useRedLine.drawMode` 恒为 `true`，无开关按钮、无 Ctrl+R、无关闭按钮），SVG 覆盖层不拦截鼠标，正文可正常选中与批注 hover；**不支持手画**：在正文选中文本后按 `r`，或开启左侧工具条「划词自动添加红线」开关后划词松手，才按固定红色波浪线 + 红色背景（参考 `下划线.html` 的 `.wavy-bg`）在该行下方生成笔迹，选中本身无副作用、选区可跨段落；无样式切换控件，右键回归原手动注释；鼠标悬停红线后按 `q` 即整组删除（与批注共用统一仲裁，红线优先，只删红线不动批注）；渲染改用 SVG 覆盖层（不再有 canvas 元素），笔迹按文章 ID 存入 MySQL，**每加一组 / 删一组都立即入库**（串行写入、失败重试、页面关闭兜底），与批注一样无「未保存」窗口；**已与笔记英文行双向镜像**：正文红线按同一字符锚点投影成行内红底波浪线，笔记英文行选区按 `r` 也写入正文坐标并落库，悬停笔记红线按 `q` 整组删除（笔记侧 `r` 建线也按正文视觉行整组写入；正文跨行红线投影到笔记时按 `groupId` 取同组全部 stroke）
 7. **段落编号提示** — 「第 N 段」常态显示在段落左上角（CSS `counter` + `::before`）；仅**段尾为英文句号 `.`** 的行参与编号（`paragraphIsNumbered` 判定，去尾部空白后 `endsWith('.')`，加 `.para-numbered` 类才 `counter-increment` 并显示），标题等无句号行不编号不计数，首个以 `.` 结尾的行即第 1 段。仅显示层，不改 `paragraphs` 数组下标（批注 / TTS / 已读段 / 笔记定位口径不变），全文朗读仍从数组第 0 行开始
 8. **收藏文章** — 文章卡片右上角 SVG 书签图标，切换收藏状态，数据持久化
-9. **右侧面板（AI / 笔记）** — 右侧悬浮面板（46vw），通过工具栏开关互斥切换显示内容（面板内无标签栏）：
-   - **AI**（`panelMode === 'link'`）：仅元宝 / 豆包两个内嵌 iframe，切换只显隐不重建；已移除千问 / DeepSeek 及对应的外部打开入口与占位分支。当前站点记忆在 `localStorage.sidePanelState`（旧值自动回退元宝）
-   - **笔记**（`panelMode === 'note'`，`NotePanel.vue`）：粘贴结构化笔记（兼容「编号. 英文 / 中文 /（词汇）」与无编号的「英文行 + 中文行」空行分隔对照两种格式），自动解析为「英文 / 中文 / 词汇」卡片；支持追加 / 修改全文、导航栏快速跳转、**单击词汇项切换重点**（变艳红 `#ff1f1f` + 加粗，词汇项统一 `user-select: none` 避免误选文本；导出 PDF 时对应词组同步标红）、**右键单击复制词汇内容**、**卡片收藏** —— **英文区右键或悬停卡片按 Enter**进入「修改」（单卡片重新录入，编辑态悬停卡片范围再次 Enter 即保存（无需聚焦输入框），沿用原有卡片级右键逻辑；英文行右键只扩展选区并弹批注栏，不再走左键的正文反向选中，避免正文 `<mark>` 重建扰动红线 / 批注锚点；正文全局 `mouseup` 同样忽略右键；编辑态在 textarea 下方仍保留词汇列表且重点词原样红色加粗，前导点变「×」，点整行删除单项并同步 `editText`，取消恢复、保存才落库）；**中文区右键**切换该卡片「收藏」（`.fav-star` 星标显示在卡片左上角，点击星标亦可取消；右键只处理收藏，不触发正文反向选中，切换后清除残留文本选区，避免批注 / 高亮看起来偏移），收藏的是**卡片内容的拷贝**（存 `{english, chinese, vocabItems}`，与卡片在列表中的顺序/索引无关，编辑重排后星标仍正确；**单卡片重新录入保存成功后按旧卡片的「英文 + 中文」匹配删除该卡片对应副本 = 取消收藏**（忽略词汇差异以兼容此前 Backspace 删词），星标熄灭、正文收藏句不再加粗，需重新点星标才收藏；旧版遗留的「孤儿副本」（副本英文能匹配到当前笔记卡片**且中文也变了**）由**后端启动一次性迁移 + 前端 `loadFavorites()` 兜底**自净剔除，仅词汇变化（Backspace 删词 / 纯词汇清理）与英文完全对不上的独立副本均保留），按 `articleId` 持久化到服务端 `articles.note_favorites`（MEDIUMTEXT/JSON 数组，经 `GET/PUT /api/articles/:id/note-favorites` 读写，不改动 `notes` 结构与解析逻辑）、**重点标记持久化在数据库 `articles.marks`**（TEXT/JSON，键 `noteIndex__词汇`；经 `GET /api/articles/:id/marks` 读取、`PUT /api/articles/:id/marks` 覆盖写入）、**集中卡片** — 顶部「收藏」按钮（`toggleMarkedPanel`，warning 实心背景、与「修改」同款，文案 = 收藏数量；点击打开时恢复上次退出前的视图，首次为三栏批注集中）以**弹出式全屏卡片**呈现（`.marked-panel`：`position: fixed; left/top: 0`、宽 `100vw`、高 `100vh` 顶满整个网页，内部滚动），头部「批注 N / 重点 N / 句子 N」三个按钮经 `switchMarkedView` 切换视图（三个视图都用 `v-show` 保留 DOM，切换不丢滚动位置与选中态；三按钮统一样式，激活态均用 `primary`，标题固定宽度避免切换时按钮横向跳动）；**收藏集中视图**（`markedView === 'favorites'`）列出 `favoriteList` 中的内容拷贝（英文 / 中文 / Vocabulary，只读），每张卡片可点 `✕` 取消收藏（调 `removeFavorite` 回写服务端）；每次由顶部按钮打开都把 `markedView` 重置为默认视图。**默认视图：三栏批注集中**（`markedView === 'annotations'`）：`annotationItems` 直接取批注桥的同一份 `annotations`（按 `paragraphIndex → startOffset → createdAt` 排序、`articleId` 兜底过滤），`annotationColumns` 以 `Math.ceil(n / 3)` 按列优先切成三列，按正文顺序「从上到下、从左到右」铺开；每格 `.annot-cell` **只显示被标注的原文** `a.text`，用 `annotClasses / annotStyle` 保留黄色高亮 / 红色下划线。**只读**（标题带「只读」标签）：悬停整行经 `onAnnotCellEnter` 立即在该行下方弹出 `AnnotationCard` 的 `readonly` 模式，仅查看 `note`，禁止点击编辑与 Delete 删除；不走批注桥的 `onAnnotMouseEnter/Leave`（那条链路弹出的是可编辑卡片），故不会回写数据。移出 150ms 收起、鼠标可移入卡片滚动查看，关闭按钮 / Esc（`closeMarkedPanel`）/ 切换视图 / 切换文章都会调 `hideAnnotTip()` 收起。**单单词自动发音**：`onAnnotCellEnter` 用与正文 `onAnnotMouseEnter` 相同的规则（`speakableAnnotWord` 去首尾标点，仅单个英文单词、可带连字符、≤30 字符）延迟 200ms 后经 `useWordTts` 预下载英/美音并自动播英式发音；快速划过时旧请求由 `_annotSpeechSeq` 序号守卫拦截，移出 / 关闭卡片清定时器，组件卸载时 composable 回收 Blob URL。**原重点集中视图**（`markedView === 'vocab'`，切换按钮进入）内容由计算属性 `markedItems` 按笔记顺序汇总 `marked` 中为 true 的项，每项带所属笔记编号（灰色徽章，纯数字）；**只读**：不能在此取消重点（重点的增删仍在原笔记卡片中单击词汇进行）；条目允许选中复制文本；无重点时显示空提示。**右侧边栏**（`.marked-sidebar`，与左侧列表各 `flex: 1 1 0` 平分宽度、独立滚动）直接渲染 `activeNote` 对应的**原笔记卡片**（与笔记列表同结构 `.note-card`：英文 + 中文 + Vocabulary 列表，无编号徽章 / 副标题头部，重点项 `vocab-marked` 红色加粗），只读；`toggleMarkedPanel` 打开时若未选笔记默认显示第一张含重点的卡片，单击左侧重点项经 `selectNote` 在右侧边栏显示其所属笔记卡片并高亮该项（`is-active`）；无重点时不渲染
-   - L 键切换 AI 助手面板、k 键切换笔记面板（r 已改为加红线），工具栏「AI」「笔记」按钮等价切换；**默认展开并显示笔记面板**（`showSidePanel = true`、`panelMode = 'note'`，阅读区初始即为 54vw 收缩态）
+9. **三栏文章页（笔记 / 正文 / AI）** — 文章页固定三栏：**左侧笔记面板、中间正文（在剩余空间居中）、右侧 AI 面板**；两块面板常驻展开、不再有工具栏「AI」「笔记」开关与 L / k 快捷键：
+   - **AI（右侧）**：元宝 / 豆包两个内嵌 iframe +「本地」本地模型聊天 +「AI 释义」站点，常驻 DOM 切换只显隐不重建；已移除千问 / DeepSeek 及对应的外部打开入口与占位分支。当前站点记忆在 `localStorage.sidePanelState`（旧值自动回退元宝），下次进入仍保持上次所选站点；正文触发 AI 释义时自动切到「AI 释义」站点
+   - **笔记（左侧）**（`NotePanel.vue`）：粘贴结构化笔记（兼容「编号. 英文 / 中文 /（词汇）」与无编号的「英文行 + 中文行」空行分隔对照两种格式），自动解析为「英文 / 中文 / 词汇」卡片；支持追加 / 修改全文、导航栏快速跳转、**单击词汇项切换重点**（变艳红 `#ff1f1f` + 加粗，词汇项统一 `user-select: none` 避免误选文本；导出 PDF 时对应词组同步标红）、**右键单击复制词汇内容**、**卡片收藏** —— **英文区右键或悬停卡片按 Enter**进入「修改」（单卡片重新录入，编辑态悬停卡片范围再次 Enter 即保存（无需聚焦输入框），沿用原有卡片级右键逻辑；英文行右键只扩展选区并弹批注栏，不再走左键的正文反向选中，避免正文 `<mark>` 重建扰动红线 / 批注锚点；正文全局 `mouseup` 同样忽略右键；编辑态在 textarea 下方仍保留词汇列表且重点词原样红色加粗，前导点变「×」，点整行删除单项并同步 `editText`，取消恢复、保存才落库）；**中文区右键**切换该卡片「收藏」（`.fav-star` 星标显示在卡片左上角，点击星标亦可取消；右键只处理收藏，不触发正文反向选中，切换后清除残留文本选区，避免批注 / 高亮看起来偏移），收藏的是**卡片内容的拷贝**（存 `{english, chinese, vocabItems}`，与卡片在列表中的顺序/索引无关，编辑重排后星标仍正确；**单卡片重新录入保存成功后按旧卡片的「英文 + 中文」匹配删除该卡片对应副本 = 取消收藏**（忽略词汇差异以兼容此前 Backspace 删词），星标熄灭、正文收藏句不再加粗，需重新点星标才收藏；旧版遗留的「孤儿副本」（副本英文能匹配到当前笔记卡片**且中文也变了**）由**后端启动一次性迁移 + 前端 `loadFavorites()` 兜底**自净剔除，仅词汇变化（Backspace 删词 / 纯词汇清理）与英文完全对不上的独立副本均保留），按 `articleId` 持久化到服务端 `articles.note_favorites`（MEDIUMTEXT/JSON 数组，经 `GET/PUT /api/articles/:id/note-favorites` 读写，不改动 `notes` 结构与解析逻辑）、**重点标记持久化在数据库 `articles.marks`**（TEXT/JSON，键 `noteIndex__词汇`；经 `GET /api/articles/:id/marks` 读取、`PUT /api/articles/:id/marks` 覆盖写入）、**集中卡片** — 顶部「收藏」按钮（`toggleMarkedPanel`，warning 实心背景、与「修改」同款，文案 = 收藏数量；点击打开时恢复上次退出前的视图，首次为三栏批注集中）以**弹出式全屏卡片**呈现（`.marked-panel`：`position: fixed; left/top: 0`、宽 `100vw`、高 `100vh` 顶满整个网页，内部滚动），头部「批注 N / 重点 N / 句子 N」三个按钮经 `switchMarkedView` 切换视图（三个视图都用 `v-show` 保留 DOM，切换不丢滚动位置与选中态；三按钮统一样式，激活态均用 `primary`，标题固定宽度避免切换时按钮横向跳动）；**收藏集中视图**（`markedView === 'favorites'`）列出 `favoriteList` 中的内容拷贝（英文 / 中文 / Vocabulary，只读），每张卡片可点 `✕` 取消收藏（调 `removeFavorite` 回写服务端）；每次由顶部按钮打开都把 `markedView` 重置为默认视图。**默认视图：三栏批注集中**（`markedView === 'annotations'`）：`annotationItems` 直接取批注桥的同一份 `annotations`（按 `paragraphIndex → startOffset → createdAt` 排序、`articleId` 兜底过滤），`annotationColumns` 以 `Math.ceil(n / 3)` 按列优先切成三列，按正文顺序「从上到下、从左到右」铺开；每格 `.annot-cell` **只显示被标注的原文** `a.text`，用 `annotClasses / annotStyle` 保留黄色高亮 / 红色下划线。**只读**（标题带「只读」标签）：悬停整行经 `onAnnotCellEnter` 立即在该行下方弹出 `AnnotationCard` 的 `readonly` 模式，仅查看 `note`，禁止点击编辑与 Delete 删除；不走批注桥的 `onAnnotMouseEnter/Leave`（那条链路弹出的是可编辑卡片），故不会回写数据。移出 150ms 收起、鼠标可移入卡片滚动查看，关闭按钮 / Esc（`closeMarkedPanel`）/ 切换视图 / 切换文章都会调 `hideAnnotTip()` 收起。**单单词自动发音**：`onAnnotCellEnter` 用与正文 `onAnnotMouseEnter` 相同的规则（`speakableAnnotWord` 去首尾标点，仅单个英文单词、可带连字符、≤30 字符）延迟 200ms 后经 `useWordTts` 预下载英/美音并自动播英式发音；快速划过时旧请求由 `_annotSpeechSeq` 序号守卫拦截，移出 / 关闭卡片清定时器，组件卸载时 composable 回收 Blob URL。**原重点集中视图**（`markedView === 'vocab'`，切换按钮进入）内容由计算属性 `markedItems` 按笔记顺序汇总 `marked` 中为 true 的项，每项带所属笔记编号（灰色徽章，纯数字）；**只读**：不能在此取消重点（重点的增删仍在原笔记卡片中单击词汇进行）；条目允许选中复制文本；无重点时显示空提示。**右侧边栏**（`.marked-sidebar`，与左侧列表各 `flex: 1 1 0` 平分宽度、独立滚动）直接渲染 `activeNote` 对应的**原笔记卡片**（与笔记列表同结构 `.note-card`：英文 + 中文 + Vocabulary 列表，无编号徽章 / 副标题头部，重点项 `vocab-marked` 红色加粗），只读；`toggleMarkedPanel` 打开时若未选笔记默认显示第一张含重点的卡片，单击左侧重点项经 `selectNote` 在右侧边栏显示其所属笔记卡片并高亮该项（`is-active`）；无重点时不渲染
+   三栏布局：左侧 `NotePanel`（笔记）+ 中间 `router-view`（正文）+ 右侧 AI 面板，两块面板常驻展开，无开关（`App.vue` 的 `.article-layout`）
 10. **局域网共享** — 同一网络下多设备可同时访问，共享文章和批注数据（无验证码）；并支持手机 APK 扫码同步到手机本地离线只读查看（电脑端选全量覆盖或单文件夹合并，见 `MOBILE_SHARE.md`、`MOBILE_SYNC_ALIGNMENT.md`）
 11. **阅读计时器** — 工具栏显示，点击循环切换开始 → 暂停 → 归零
 12. **英文单词数统计** — 工具栏实时显示文章单词数（按空白切分）
@@ -25,6 +25,9 @@
 14. **状态恢复** — 刷新/重启后自动回到上次浏览的文件夹或文章页面
 15. **浮动批注栏开关已移除，仅右键弹出** — 顶部工具栏不再提供「启用/禁用浮动批注栏」的小箭头（▲/▼）按钮。**选中文本不会自动弹出栏**：`onMouseUp` 中仅当 `e.button === 2`（右键）才把 `annotToolbarVisible` 置 true，左键 mouseup 只记录选区（`pendingSelection`）并收起栏。弹出动作**只来自正文右键**：选中文本（含双击选中）后**鼠标右键单击**即 `preventDefault()` 阻止系统菜单、启用 `annotToolbarEnabled` 并经 `onMouseUp` 在光标处显示浮动批注栏；无选区时 `ArticleReader.onBodyContextMenu` 拦截系统菜单，改为弹出独立的复制工具条（`copy-original-toolbar`）：「复制当前段原文」按右键所在 `.para-block` 取 `paragraphSegments` 纯文本，「复制全文原文」按 `\n` 拼接全部段落原文；工具条另有「已读」/「未读」两个按钮，把右键所在段标记为已读 / 未读（存服务端 `articles.read_paragraphs`，经 `PUT /api/articles/:id/read-paragraphs` 整体覆盖，乐观更新失败回滚），已读段在 `.para-block` 右上角以 `::after` 常态显示绿色「已读」字样（`#3cbf1b`，与左上角「第N段」同款 10px 微软雅黑）；只读手动标记、朗读不自动改。`ArticleReader` 的 `readStats` computed（分母 = `paragraphIsNumbered` 为真的段，即段尾 `.` 行）经 `watch` 以 `readStats` 事件上报 `ArticlePage`（`readStats` ref），再传给 `ArticleToolbar` 在计时徽章右侧以纯文字显示「未读 X/Y」（不可点击，分母与段号同口径）。工具条与有选区时的批注栏互斥，点外部 / Esc / 滚动收起，复制走 Clipboard API 并保留 `execCommand` 降级。`onClearSelection` 仅处理左键（右 `mousedown` 不清除选区），确保右键时选区保留。**允许在已有批注（如红色下划线）之上选中单词再叠加另一种批注**：`onMouseUp` 不再因"选区与已有批注重叠"而隐藏工具栏（否则在下划线短语内右键无法弹出浮动栏来标注单词）；同种类型重叠仍由 `createAnnotation` 拦截（`a.type === type` 时才拒绝），不同类型可自由叠加。
     顶部工具栏已移除内嵌的「高亮/下划线」按钮，批注入口只剩正文右键浮动栏（以及 E/W 快捷键）；`annotToolbarEnabled` 在正文右键后置 `true` 且不再自动复位（直到重新进入文章页），与 `annotToolbarVisible` 共同控制浮动栏显隐。16. **阅读区左侧工具栏** — 文章阅读区左缘小半圆钮（▶），**悬停半圆钮 / 按钮组即展开** 5 个功能按钮（书签 / 朗读双语字幕开关 / 划词自动添加红线开关 / 查词后自动发音 / 批注横版；红线标记本身永久开启，开启「划词自动添加红线」后划词松手即加线、再划同一处取消，关闭时仍可按 `r` 手动加线，开关状态存 localStorage；朗读音色改在「音频准备情况」面板内点选），半圆钮纵向悬停命中区上下各外扩 32px（总 128px，视觉高度仍 64px），**点击工具条以外区域收起**（document `mousedown` 监听，点在 `.reader-left-tools` 内不收起），不再依赖点击切换；书签面板头部第一行显示当前文章所在文件夹名称（`ArticlePage.folderName` → `BookmarksPanel` 的 `folderName` prop，文件夹树未加载时按需 `store.loadFolders()`，长名称省略并带 title），打开面板 / 切换文章时当前文章对应的 `.bookmark-item.active` 自动滚动到列表垂直中央（`BookmarksPanel.centerActiveItem`：`nextTick` 后用 `getBoundingClientRect` 计算 `scrollTop`），便于快速定位；点击书签条目跳转文章后**保持面板打开**（连续浏览同文件夹文章），关闭统一由点击面板以外区域（`BookmarksPanel` overlay `@click.self`）或 ✕ 按钮触发 17. **一键启停脚本** — `scripts/start-all.py` / `scripts/stop-all.py` 按端口幂等拉起/停止全部服务
+
+18. **AI 释义（右侧独立「AI 释义」站点）** — 正文选中文本（`applyExpandedSelection` 自动扩展到词边界）后右键浮动批注栏出现「AI」按钮，点击后结果**显示在右侧 AI 面板独立的「AI 释义」站点**（不再使用浮动卡片；`useAiExplain.js` 统一管理记录，触发时 `App.vue` 自动切到「AI 释义」站点，面板为 `AiExplainPanel.vue`）：向后端 `POST /api/ai/chat`（`mode:'explain'`，SSE 流式）发送「选中内容 + 所在段落全文」，由本机 Ollama 模型 `qwen3:14b` 解释选中内容在语境中的意思（单个英文单词额外给出英/美音标与原型），回答用 `src/utils/markdown.js` 安全渲染 Markdown（标题 / 列表 / 表格 / 代码块 / LaTeX 数学公式等）；每条释义及其追问即一次对话（新的释义算新对话），会话列表不占固定列：默认收起，点顶部栏左侧图标按钮展开覆盖式抽屉（`LocalChatSidebar.vue`，`:show-toggle="false"`：按更新时间倒序、标题 `解释/总结/句解：选中内容`、悬停删除，无「新建对话」按钮），点击切换主区显示的释义会话并收起抽屉；每条卡片（`LocalExplainCard.vue`）支持停止、重试、复制、耗时显示、移除与回答后追问（`AiFollowupThread.vue`，`mode:'followup'`，追问挂在所属会话上）；会话（含追问）持久化到 `localStorage['aiExplainConversations']`（最多 30 条会话 / 每条 50 条追问，`activeId` 一并保存），刷新 / 切换文章仍保留、不落库，删除会话或点「清空」即清除；正文无选区右键工具条另有「解释本句」（`mode:'sentence'`）与「总结该段」（`mode:'summarize'`），复用同一记录列表。实现细节见 [LOCAL_AI.md](./LOCAL_AI.md)
+19. **本地模型聊天面板** — 右侧 AI 面板新增「本地」站点（与元宝 / 豆包 / AI 释义并列），`LocalChatPanel.vue` + `useLocalChat.js` 常驻组件实现多轮对话（`POST /api/ai/chat` `mode:'chat'`，历史消息自动携带最近 20 条 / 总字数 ≤ 12000），输入框与消息列表均支持 Markdown（输入可预览渲染、输出用 `renderMarkdown()` 渲染，均支持 KaTeX 数学公式），带连接状态检测 / 重试 / 停止 / 失败重试 / 清空 / 耗时显示，Enter 发送、Shift+Enter 换行，全局一份会话列表持久化到浏览器 `localStorage['localChatConversations']`（最多 30 个会话 / 每会话 200 条消息，自动标题，支持新建 / 历史切换 / 删除，刷新后保留，不落库）；布局为**左侧可折叠会话栏**（`LocalChatSidebar.vue`：新建对话 + 「最近」列表参考元宝，标题区右侧「圈内问号」帮助按钮 `LocalChatHelpTip.vue` 悬停显示用法提示，原消息区空状态提示文案已移入该浮层）+ 右侧聊天区，消息区**居中定宽列**（最大 760px，提问靠右气泡、回答靠左通栏卡片，输入区同宽居中）；输入框左下侧操作区提供「思考」开关（仅聊天，默认关闭，参考元宝底部开关；开启后 `think:true`、`num_predict` 随输出档位放大（8K 档普通 2048 / 思考 4096，16K 档普通 4096 / 思考 8192），思考过程经独立 `thinking` 事件在可折叠块 `LocalChatThinking.vue` 中展示——思考中展开滚动，完成后收起为「已深度思考（用时 X 秒）」，可点击展开 / 收起，不进入回答正文 / 历史 / localStorage）；输入框左下侧另有「输出」8K / 16K 档位胶囊（`LocalChatCtxSwitch.vue`，默认取 `.env` 的 `OLLAMA_NUM_CTX`，请求体 `numCtx` 传 8192 / 16384，决定单次输出上限）；每条助手回答下方提供线条图标操作栏（复制回答 Markdown 原文 / 重新生成——保留上一条提问替换当前回答，生成中禁用）。详见 [LOCAL_AI.md](./LOCAL_AI.md)
 
 ---
 
@@ -83,6 +86,8 @@ Language-learning/
 │   ├── ANNOTATION_MIRROR.md            # 正文 / 笔记英文行批注镜像实现说明
 │   ├── PROTOTYPES.md                   # 原型词查词补充（词形还原 / 相似度 / API / 前端 / 人名过滤 / 标注面板）
 │   ├── GIT_GUIDE.md                    # Git 使用指南
+│   ├── LOCAL_AI.md                     # 本地 AI 接入设计（选中文本问模型，待实现）
+│   ├── AI_PROMPTS.md                   # 本地 AI 当前生效提示词原文（各模式 system / user）
 │   └── PDF_EXPORT.md                   # PDF 导出 + 集中视图 PNG 导出（reportlab + PyMuPDF）
 ├── docs/
 │   ├── MySQL连接配置说明.md             # 数据库配置文档
@@ -99,6 +104,7 @@ Language-learning/
 ├── server/                             # 后端服务
 │   ├── db.js                           # MySQL 连接池
 │   ├── index.js                        # Express API 服务（核心后端，端口 3000）
+│   ├── ai.js                           # 本地 AI 代理（GET /api/ai/status、POST /api/ai/chat SSE 流式 → Ollama 11434）
 │   ├── folderBundle.js                 # 文件夹数据包导出/校验/事务导入/音频边车（P0 + P1 + P3，500 MB 前置解析）
 │   ├── youdaoParser.js                 # 有道 HTML 解析（音标/释义/翻译，含人名过滤）
 │   ├── wordPrototypes.js               # 英文反向原型推断 + 序列相似度排序（移植 YouDaoNew 的 word_prototypes.py / inflection_rules.py）
@@ -113,7 +119,8 @@ Language-learning/
 │   ├── main.js                         # Vue 应用入口
 │   ├── App.vue                         # 根组件（含 CodeGate 验证门）
 │   ├── api/
-│   │   └── index.js                    # 所有 API 请求封装（相对路径 /api）
+│   │   ├── index.js                    # 所有 API 请求封装（相对路径 /api；导出 request / BASE_URL）
+│   │   └── ai.js                       # 本地 AI 接口（fetchAiStatus / chatStream SSE 流式解析）
 │   ├── assets/
 │   │   ├── base.css                    # 全局 CSS Reset
 │   │   └── main.css                    # 导入 base.css
@@ -127,6 +134,8 @@ Language-learning/
 │   │   ├── folderBundle.js             # 文件夹包 JSZip 打包 / 解包 / 前端预检 / 边车处理（P0 + P1 + P3 + P4）
 │   │   ├── feedback.js                 # 统一反馈层：消息提示 / 结果弹窗 / 确认框
 │   │   ├── clipboard.js                # copyText()：Clipboard API + execCommand 降级（两个查词卡片右键复制词条共用）
+│   │   ├── markdown.js                 # 轻量 Markdown → 安全 HTML（AI 卡片渲染，先抽取公式占位再转义替换，白名单标签；支持 $...$、$$...$$、\(...\)、\[...\] 定界符）
+│   │   ├── math.js                     # LaTeX 公式 → HTML（KaTeX renderTex，失败回退转义原文；引入 katex CSS）
 │   │   ├── floatingCardPos.js          # computeFloatingPos()：自动查词卡片与原型词选择面板共用的贴边 / 翻上 / 贴顶定位
 │   │   ├── numberListening.js          # 数字听力训练题库：A 基础八级数级（million/billion/trillion 按最高数级与低位千/百/十/个自由组合，大数读法 bigIntToWords / 积木 blocksForBigInt）+ B 10–20 位连续号码 + C 26 个字母的 10–20 位连续字母 + 238 个固定积木清单（0–99、整百 1–9、整千 1–99、thousand/million/billion/trillion、26 字母 A–Z；只含整数不含小数）+ 千分位展示与判分归一
 │   │   └── __tests__/                  # notePanelReverse.spec.js / selectionText.spec.js
@@ -141,6 +150,7 @@ Language-learning/
 │   │   ├── useTimer.js                 # 阅读计时器
 │   │   ├── useRedLine.js                # 标记层状态 / 颜色
 │   │   ├── useArticleSearch.js          # 全库文章查找（状态 / 防抖 / 去重 / snippet 高亮 / 新标签页跳转），FileExplorer 与文章页 F 栏共用
+│   │   ├── useLocalChat.js              # 本地模型多轮聊天与全局会话列表（localStorage 持久化 / 新建 / 切换 / 删除 / 流式 / 停止 / 重试，右侧 AI 面板「本地」站点用）
 │   │   └── useArticleContextMenu.js    # 文章卡右键菜单 / 删除确认通知共享状态
 │   ├── views/
 │   │   ├── ArticlePage.vue             # 文章阅读/编辑页（编排层：composables + 快捷键 + 面板联动）
@@ -156,7 +166,14 @@ Language-learning/
 │       ├── ArticleReader.vue           # 文章阅读区（段落/批注标记/收藏句加粗/画布/左侧工具侧边栏/音频准备查看器开关/无选区右键原文复制工具条 + 段落已读/未读标记）
 │       ├── AudioStatusPanel.vue        # 音频准备情况查看器（只读查询三音色缓存就绪状态 + 逐段明细 + 一键预热）
 │       ├── ArticleEditor.vue           # 文章编辑器（标题+正文输入框）
-│       ├── AnnotToolbar.vue            # 浮动批注工具栏（高亮/下划线）
+│       ├── AnnotToolbar.vue            # 浮动批注工具栏（高亮/下划线/AI 解释）
+│       ├── LocalExplainCard.vue        # 右侧「AI 释义」站点列表中的单条卡片（解释 / 总结 / 句解，SSE 流式、Markdown + 数学公式渲染、停止/重试/复制/移除、内嵌追问）
+│       ├── AiExplainPanel.vue          # 右侧「AI 释义」站点面板（顶栏 📄 会话列表按钮 / 清空 / 空状态 + 当前会话的 LocalExplainCard；会话列表为覆盖式抽屉 LocalChatSidebar，不占固定列）
+│       ├── AiFollowupThread.vue        # AI 卡片内追问（mode:'followup'，多轮问答、`followups` prop 受控，随所属释义会话持久化，不落库）
+│       ├── LocalChatPanel.vue          # 右侧 AI 面板「本地」聊天（左会话栏 + 右侧居中定宽消息列：提问靠右气泡 / 回答靠左通栏、Markdown + 数学公式输入预览与输出渲染）
+│       ├── LocalChatSidebar.vue        # 本地聊天左侧会话栏（参考元宝：新建对话 + 「最近」列表、当前项高亮、悬停删除、可折叠为窄条）
+│       ├── LocalChatThinking.vue       # 本地聊天思考过程折叠块（思考中展开滚动、输出回答后自动收起，仅展示不入历史/存储）
+│       ├── LocalChatActions.vue        # 助手回答底部操作栏（复制 Markdown 原文 / 重新生成，线条图标参考元宝）
 │       ├── ArticleDialog.vue           # 新建文章对话框
 │       ├── FolderDialog.vue            # 文件夹创建/重命名对话框
 │       ├── FolderImportDialog.vue      # 文件夹包导入对话框（P0 + P1 + P3 + P4；ZIP 自动解包 + 双拖拽区 + 统计卡片）
@@ -360,6 +377,13 @@ VideoDemoPage.vue ──直连──> POST /api/save-export-file（MP4 / 字幕�
 | POST | `/init`   | 初始化数据库建表（folders / articles / annotations / favorites / canvas_strokes / tts_audio_blocks）+ 补 `deleted_at` 列 |
 | GET  | `/health` | 健康检查（执行 `SELECT 1`）                                                                           |
 
+### 本地 AI（Ollama 流式代理，详见 `LOCAL_AI.md`，提示词原文见 `AI_PROMPTS.md`）
+
+| 方法 | 路径 | 说明 |
+| ---- | ---- | ---- |
+| GET | `/ai/status` | 探测 Ollama `/api/tags`，返回 `{available, model, modelExists, models, numCtx}`（始终 200；`numCtx` 为 `.env` 的 `OLLAMA_NUM_CTX` 默认档位） |
+| POST | `/ai/chat` | 代理 Ollama `/api/chat`（`stream:true`, `think` 仅 chat 模式按请求 `think:true` 开启、其它模式 `false`, `keep_alive: OLLAMA_KEEP_ALIVE`, `num_ctx` 取请求合法 `numCtx`（8192 / 16384）否则 `OLLAMA_NUM_CTX`（缺省 8192）, `num_predict` 随档位：8K 档 2048（思考 4096）、16K 档 4096（思考 8192））为 SSE：`delta` / `thinking` / `done` / `error`（`thinking` 仅 chat 开启思考时出现）；单任务锁（忙时 429）、浏览器断开即 abort 上游、空闲 120s 超时；body `{mode: explain\|translate\|custom\|chat\|summarize\|sentence\|followup, text?, instruction?, context?:{paragraphText, paragraphIndex?}, think?, numCtx?, answer?, messages?}`，`chat` 模式与 `followup` 追问模式传 `messages: [{role:'user'\|'assistant', content}]`（多条多轮，保留最近 20 条 / 总字数 ≤ 12000；`followup` 另需 `answer` 原回答，截断 6000 字，后端把原文 + 原回答拼入首条 user 消息）；`sentence` 模式 `text` 为当前悬停句、`context.paragraphText` 为整段原文，按知识点筛选与最大范围覆盖原则解释悬停句；模型由 `.env` 的 `OLLAMA_MODEL`（默认 `qwen3:14b`）与 `OLLAMA_BASE_URL`（默认 `http://127.0.0.1:11434`）控制 |
+
 ### 文件夹（含回收站）
 
 | 方法   | 路径                   | 说明                                           |
@@ -547,20 +571,25 @@ App.vue
      │    │    ├── useTimer           —— 阅读计时器
      │    │    ├── useRedLine          —— 标记层状态 / 颜色
      │    │    └── useArticleContextMenu —— 文章卡右键菜单 / 删除确认通知共享状态
-     │    ├── ArticleToolbar         —— 顶部工具栏（返回/编辑/字号/计时/单词数/查词下拉（手动/自动）/AI/笔记/PDF；Element Plus 按钮与原生 button 混用）
+     │    ├── ArticleToolbar         —— 顶部工具栏（返回/编辑/字号/计时/单词数/查词下拉（手动/自动）/导出 PDF；Element Plus 按钮与原生 button 混用）
      │    │    └── PdfExportButton   —— PDF 导出（直连 5057，状态指示灯：绿=在线/红=未启动/黄闪=检测中）
      │    ├── ArticleReader          —— 文章阅读区（普通文章；白色圆角卡片，段落/批注标记/画布/左侧工具栏/段落编号）
      │    │    └── RedLineOverlay        —— 红线标记 SVG 覆盖层（选中加线 / 悬停删除 + 底部工具条）
      │    ├── ArticleEditor          —— 文章编辑器（contenteditable 正文 + 标题输入）
-     │    ├── AnnotToolbar           —— 浮动批注工具栏（高亮/下划线）
+     │    ├── AnnotToolbar           —— 浮动批注工具栏（高亮/下划线/AI）
+     │    ├── AiFollowupThread      —— AI 释义卡片内追问线程（LocalExplainCard 内嵌）
      │    ├── WordCard               —— 浮动查词卡片（选中查词，自动/悬停发音）
      │    ├── ManualWordCard         —— 手动查词卡片（Ctrl+Shift+Z，联想词，可拖动）
      │    ├── AnnotationCard         —— 浮动批注卡片（查看/编辑，Enter 保存）
      │    └── BookmarksPanel         —— 书签面板（左侧工具栏，同文件夹文章导航）
      │
-     └── 右侧面板（App.vue 层，由工具栏开关决定显示 AI 或笔记）
-          ├── AI iframe（元宝 / 豆包 常驻 DOM、切换只显隐，无外部打开入口）
-          └── NotePanel.vue          —— 结构化笔记（解析生文本 → 英文/中文/词汇卡片）
+     ├── 三栏文章页（App.vue 层，文章路由下渲染，两块面板常驻展开、无开关）
+     │    ├── 左侧：NotePanel.vue —— 结构化笔记（解析生文本 → 英文/中文/词汇卡片）
+     │    ├── 中间：<router-view /> —— 正文（ArticlePage 在剩余空间居中）
+     │    └── 右侧：AI 面板（`SIDE_SITE_DEFS`：元宝 / 豆包 / 本地 / AI 释义，常驻切换只显隐）：
+     │         ├── 元宝 / 豆包 iframe（`iframeSites` 仅渲染有 url 的外部站点）
+     │         ├── LocalChatPanel.vue —— 本地模型聊天（左侧可折叠会话栏 LocalChatSidebar.vue + 居中定宽消息列 + Markdown/公式渲染）
+     │         └── AiExplainPanel.vue —— AI 释义站点（顶部栏会话列表图标按钮展开覆盖式抽屉 LocalChatSidebar + 当前会话的 LocalExplainCard 卡片与追问；每次释义 = 一次对话，持久化 localStorage['aiExplainConversations']；正文触发时自动切到此站点，见 AI 释义章节 / LOCAL_AI.md）
      │
      └── ReviewPage.vue ( /review/:id, 当前标签)
           └── NotePanel reviewMode：收藏全屏面板（批注 / 重点 / 句子三视图，只读）
@@ -598,7 +627,7 @@ App.vue
 - **数据存储（即时入库）**：每篇文章笔迹经 API 保存在 MySQL `canvas_strokes` 表，自动建表。**无防抖**：每次笔迹变更（选中加线 / 悬停删除）都立刻调用 `_commitStrokes()` → `src/utils/strokePersist.js` 的 `createStrokeWriter` 串行写入 `POST /api/canvas-strokes/:articleId`（整幅快照覆盖）。串行是必须的，否则旧的慢请求会后到并抹掉刚画的一笔；`commit()` 克隆快照并冻结 `articleId`，切文章不会串写到新文章。写入失败按退避重试 3 次，仍失败则 `notifyError` 提示并保留 `pending()` 快照；`pagehide` / `visibilitychange(hidden)` / 组件卸载时用 `sendCanvasStrokesBeacon()`（`navigator.sendBeacon`，失败回退 `fetch keepalive`）兜底投递，避免刷新或页面切换丢数据。写入队列设 `MAX_PENDING_PER_ARTICLE = 4`：同一文章尚未开始的排队快照超过 4 个时，用最新整幅快照覆盖最后一个排队项，避免慢网 / 失败重试时全量笔迹快照无限堆积（在途的那一个不动）。
 - **笔迹格式**：`{ type: 'double', origin: 'selection', groupId, style: 'redWavyBg', color, h, x1, y1, x2, y2, t: { pIdx, start, end } }`（`t` 为段落字符区间锚点，渲染 / 重合 / 删除一律按 `_textLineGeom(t)` 定位；`groupId` 把同一次跨行选区的多条线作为整组）。不再有 `a1/a2` 像素锚点、`pen` / `wavy` 手绘线、`type:'rect'` 等旧格式：加载时由 `isCurrentStroke()` 直接过滤并把清理结果覆盖入库。正文 `applySelectionLines()` 与笔记侧 `addRedLineRange()` 均按「触及即整组删除」处理重合，渲染层再对同一视觉行的半透明红底取并集，避免历史重合笔迹把 `rgba(224,108,117,0.15)` 叠成深色。
 - **跨设备共享**：笔迹存入 MySQL，局域网多设备可共享同一红线标记
-- **侧边栏兼容**：画布工具栏随右侧面板开闭平移（`translateX(calc(-50% - 23vw))`）
+- **三栏布局兼容**：文章页为 flex 三栏（`--side-panel-w: clamp(280px, 28vw, 520px)`），左右面板常驻、正文在中栏自适应并居中，覆盖层由 `ResizeObserver` 重算；不再有随面板开合平移的 `translateX` 偏移
 - **划词自动加线**：左侧工具条「划词自动添加红线」开关（`ArticleReader.autoRedLine`，状态存 `localStorage.autoRedLineEnabled`，重启恢复）开启后，正文划词松手由 `onAutoLineMouseUp` 自动调用 `applySelectionLines()`；再次划同一处仍按重合规则整组取消，关闭时只能按 `r` 手动加线。一次性清空全部红线的功能与入口已移除
 - **切换文章（含书签跳转）**：旧文章笔迹早已逐笔入库，切文章只 `await strokeWriter.flush()` 等在途写入结束。用 `_switchSeq` 序号串行化，连续点击 A→B→C 时只有最新一轮能清空状态并收尾，旧回调在 `await` 后校验序号/`_disposed` 立即退出；`_loadStrokes()` 另带 `_loadToken` 丢弃过期加载结果，**不会把旧文章笔迹画到新文章上**
   - **标记层永久开启**：`goToArticle()` 只切文章，无需重置工具态；书签面板仍保持打开
@@ -700,8 +729,6 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
 | E / W                                | 高亮 / 下划线（对当前选区）；无选区直接返回；已有同类型标记重叠时跳过创建（不取消已有标记）；侧栏 / 笔记英文行 / 批注卡片 / 手动查词卡片内让位（不沿用正文陈旧选区）                                                                                                                                                                             | `ArticlePage.onAnnotShortcut`                                         |
 | T                                    | 全局开关划词自动查词（无修饰键，默认关闭；工具栏「查词」下拉的「自动查词」项等价；已有选中内容时开启立即按选区查词，不触发悬停查词）                                                                                                                                                                                                                                                                                  | `ArticlePage.onAnnotShortcut`                                         |
 | Ctrl+Shift+T                         | 全局开关悬停查词（精确匹配，不带 Alt / Meta；工具栏「查词」下拉的「悬停查词」项等价）                                                                                                                                                                                                                                                                                  | `ArticlePage.onAnnotShortcut` ① 前置段                                 |
-| L                                    | 切换 AI 助手面板（与点击 AI 按钮等价）                                                                                                                                                                                                                                                                        | `ArticlePage.onAnnotShortcut`                                         |
-| k                                    | 切换笔记面板（原 r）                                                                                                                                                                                                                                                                                      | `ArticlePage.onAnnotShortcut`                                         |
 | i                                    | 开关书签索引面板（与点击左侧书签按钮等价；Ctrl+I 留给 Vite 组件检查器，故要求无修饰键）                                                                                                                                                                                                                       | `ArticlePage.onAnnotShortcut`                                         |
 | Ctrl+Shift+Z                         | 打开/关闭手动查词卡片（缺省开启，状态持久化、下次进入恢复退出前状态；**输入框内也生效**；工具栏「查词」下拉的「手动查词」项等价）                                                                                                                                                                                                                                     | `ArticlePage.onAnnotShortcut`                                         |
 | Ctrl+I                               | 开关 Vue 组件检查器（`vite-plugin-vue-devtools` 的 `toggleComboKey`，`vite.config.js` 配置）                                                                                                                                                                                                                  | Vite 插件                                                             |
@@ -736,35 +763,33 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
 
 函数内分两段，**只有后段的正文标注类才受侧栏让位影响**：
 
-1. **① 控制类前置段**（T / Ctrl+Shift+Z / Space / L / k / i / q / Esc）：不依赖正文选区，
+1. **① 控制类前置段**（T / Ctrl+Shift+Z / Space / i / q / Esc）：不依赖正文选区，
    **不受「侧栏 / 笔记选区让位」影响**，因此在笔记 / AI 面板内同样可用（详见下方「笔记 / AI 面板内复用」）。
 2. 编辑态（`isEditing`）→ 只处理 Ctrl+Enter / Ctrl+S，其余 return。
 3. `document.activeElement` 为 `INPUT` / `TEXTAREA` → return
    （**Esc 与 Ctrl+Shift+Z 的判断在它之前**，故这两个键在输入框内仍然生效）。
-4. **② 正文标注类（E / W）**：焦点在右侧面板内（`e.target.closest('.side-panel')`）→ return；
+4. **② 正文标注类（E / W）**：焦点在侧面板内（`e.target.closest('.side-panel')`，含左侧笔记 / 右侧 AI 面板）→ return；
    选区落在笔记面板（`.note-root`）内 → 同样 return。这两处让位是笔记面板能正常输入、
    且笔记英文行的 e / w 交由 `NotePanel` 自己监听处理的前提。
 
 > 输入类元素（`INPUT` / `TEXTAREA` / contenteditable）内的按键一般不会被文章快捷键拦截，但 Esc 与 Ctrl+Shift+Z 是例外（见上）。
 > 例外中的例外：单卡片重新录入区（`.card-edit`，仅在 `editingIndex >= 0` 时渲染）内 Esc 由 `NotePanel._escCloseHandler` 消费，文章页在 Esc 分支开头即让位，只取消录入、不退出文章。
 > 「方向键 / PgUp / PgDn / Home / End 翻页」为多页阅读视图时期的旧快捷键，随滚动式阅读已移除。
-> `ArticlePage.vue` 中「b 键由 ArticleReader 处理并 emit('toggleNote')」是**历史残留注释**：`ArticleReader` 已无键盘逻辑、也无该 emit，**b 键当前无任何绑定**。
+> `b` 键当前无任何绑定（`ArticleReader` 无键盘逻辑，`ArticlePage` 的历史残留注释已清理）。
 
-**笔记 / AI 面板内复用（无需切回正文即可开关）**：以下**控制类**快捷键由 `ArticlePage.onAnnotShortcut` 的**① 控制类前置段**统一处理，不参与侧栏 / 笔记选区让位，因此焦点落在右侧面板（`.side-panel`，即笔记或 AI 面板）内时同样生效：
+**笔记 / AI 面板内复用（无需切回正文即可开关）**：以下**控制类**快捷键由 `ArticlePage.onAnnotShortcut` 的**① 控制类前置段**统一处理，不参与侧栏 / 笔记选区让位，因此焦点落在侧面板（`.side-panel`，即左侧笔记或右侧 AI 面板）内时同样生效：
 
 | 快捷键       | 功能                                                 | 处理位置                               |
 | ------------ | ---------------------------------------------------- | -------------------------------------- |
 | T            | 开关自动单词查询（自动查词，要求无修饰键）           | `ArticlePage.onAnnotShortcut` ① 前置段 |
 | Ctrl+Shift+T | 开关悬停查词（精确匹配，不带 Alt / Meta）            | `ArticlePage.onAnnotShortcut` ① 前置段 |
 | Ctrl+Shift+Z | 开关手动查词卡片（缺省开启但状态持久化、下次进入恢复退出前状态；无视输入框，随时可调用） | `ArticlePage.onAnnotShortcut` ① 前置段 |
-| L            | 切换 AI 助手面板                                     | `ArticlePage.onAnnotShortcut` ① 前置段 |
-| k            | 切换笔记面板（在笔记内按即收起自身；原 r）           | `ArticlePage.onAnnotShortcut` ① 前置段 |
 | i            | 开关书签索引面板                                     | `ArticlePage.onAnnotShortcut` ① 前置段 |
 
 > 历史实现曾由 `NotePanel._sideShortcutHandler` 经 `annotationBridge.shortcuts` 接管；因它与 `ArticlePage` 各自判断是否让位，
-> 容易形成「两边都不管」的死角（表现为在笔记里选中英文后按 T / L / k / i 无反应），故已统一回单一 handler。
+> 容易形成「两边都不管」的死角（表现为在笔记里选中英文后按 T / i 无反应），故已统一回单一 handler。
 
-守卫：焦点在 `INPUT` / `TEXTAREA` 内时，单字母（T / L / k / i）与 `Space` 不触发（保护输入）；`Ctrl+Shift+Z` 按正文习惯无视输入框仍生效。笔记英文行内的 `e` / `w` 标注仍由 `NotePanel` 原有监听处理（见下），不受此表影响。
+守卫：焦点在 `INPUT` / `TEXTAREA` 内时，单字母（T / i）与 `Space` 不触发（保护输入）；`Ctrl+Shift+Z` 按正文习惯无视输入框仍生效。笔记英文行内的 `e` / `w` 标注仍由 `NotePanel` 原有监听处理（见下），不受此表影响。
 
 ### 统一反馈层（消息提示 / 结果弹窗 / 确认框）
 
@@ -813,30 +838,29 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
 
 ---
 
-## 右侧面板（AI / 笔记）
+## 三栏文章页（左笔记 / 中正文 / 右 AI）
 
-文章页工具栏右侧 `AI` / `笔记` 按钮，点击展开/收起悬浮面板并决定显示哪个内容，**互斥**切换。面板内**无标签栏**（与参考项目一致），切换完全由工具栏控制：
+文章页（仅 `route.name === 'article'`）由 `App.vue` 渲染为三栏 flex 布局 `.article-layout`（CSS 变量 `--side-panel-w: clamp(280px, 28vw, 520px)`）：
 
-- **面板宽度**：46vw，固定在视口右侧（CSS 类名 `.side-panel`，`right: 0`）
-- **面板内容**（由 `panelMode` 决定，默认 `'note'`）：
-  - **AI**（`panelMode === 'link'`）：两个站点，定义见 `App.vue` 的 `SIDE_SITE_DEFS`
+- **左侧笔记面板**：`<aside class="side-panel side-panel-left">` 内常驻 `NotePanel.vue`（`:visible="true"`），以 `articleId` 为粒度读写笔记；见下方「笔记面板」章节
+- **中间正文**：`<div class="article-center">` 内 `<router-view />` 渲染 `ArticlePage`（工具栏 + `ArticleReader` / `ArticleEditor`），正文在剩余宽度内居中（`ArticlePage` 的 `.page-inner` 不再有 `54vw` 收缩态）
+- **右侧 AI 面板**：`<aside class="side-panel side-panel-right">` 内 AI 面板，四个站点定义见 `App.vue` 的 `SIDE_SITE_DEFS`：
 
-    | 站点 | URL                                   |
-    | ---- | ------------------------------------- |
-    | 元宝 | `yuanbao.tencent.com/chat/naQivTmsDa` |
-    | 豆包 | `doubao.com/chat/`                    |
+  | 站点 | URL / 渲染 |
+  | ---- | ---------- |
+  | 元宝 | iframe `yuanbao.tencent.com/chat/naQivTmsDa` |
+  | 豆包 | iframe `doubao.com/chat/` |
+  | 本地 | `LocalChatPanel.vue` + `LocalChatSidebar.vue`（左侧可折叠会话栏参考元宝 + 居中定宽消息列；本地模型多轮聊天 + 全局会话列表（localStorage 持久化，新建 / 切换 / 删除），支持 Markdown/数学公式输入预览与输出渲染，调 `POST /api/ai/chat` `mode:'chat'`） |
+  | AI 释义 | `AiExplainPanel.vue`（顶栏左侧会话列表按钮展开覆盖式抽屉 `LocalChatSidebar.vue`、不占固定列；顶栏「N 个对话」/ 清空 + 空状态提示 + 当前选中会话的 `LocalExplainCard.vue`；每次释义及其追问为一次对话，持久化到 `localStorage['aiExplainConversations']`；正文触发释义时自动切到此站点） |
 
-    两个 iframe **常驻 DOM**，切换仅 `v-show` 显隐，不重建（避免重新登录）；站点切换用 Element Plus `el-button-group`，当前站点 `type=primary` 高亮。千问 / DeepSeek 已移除，无外部打开入口与占位分支。当前站点记忆在 `localStorage.sidePanelState`
+  元宝 / 豆包 iframe **常驻 DOM**，本地面板与 AI 释义面板同样常驻组件（`v-show`），切换仅显隐、不重建（避免重新登录 / 保留聊天会话）；站点切换用 Element Plus `el-button-group`，当前站点 `type=primary` 高亮。千问 / DeepSeek 已移除，无外部打开入口与占位分支。**当前站点记忆在 `localStorage.sidePanelState`（`local` / `explain` 同样持久化），切换时写入、下次进入仍保持上次所选站点**。正文右键的「AI 解释」与无选区工具条的「✦ 解释本句」（`mode:'sentence'`，发送整段 + 当前悬停句）、「✦ 总结该段」（`mode:'summarize'`）结果**全部显示在右侧独立「AI 释义」站点**（不再有浮动卡片；触发时自动切到「AI 释义」站点，见「AI 释义」与 [LOCAL_AI.md](./LOCAL_AI.md)）
 
-  - **笔记（默认）**（`panelMode === 'note'`，`NotePanel.vue`）：见下方「笔记面板」章节
-
-- **面板样式**：圆角边框 `border-radius: 12px 0 0 12px`、`border: 1px solid #d4c5b0; border-right: none;`、iframe 底部圆角 `border-radius: 0 0 0 12px`
+- **面板样式**：两块 `.side-panel` 均 `height: 100vh` 常驻；左面板圆角 `0 12px 12px 0` + 右向阴影，右面板圆角 `12px 0 0 12px` + 左向阴影；`border: 1px solid #d4c5b0`（左面板 `border-left: none`、右面板 `border-right: none`）
+- **无开关**：原工具栏「AI」「笔记」按钮、L / k 快捷键、`showSidePanel` / `panelMode` provide 与 `togglePanel` 互斥逻辑均已移除，`ArticlePage` 的 `.page-inner.shifted` 收缩样式也已移除；左右面板始终展开
 - **状态注入**：`App.vue` 通过 `provide()` 暴露给文章页：
 
   | key                 | 类型                    | 说明                                                                                                  |
   | ------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
-  | `showSidePanel`     | `Ref<boolean>`          | 面板是否展开                                                                                          |
-  | `panelMode`         | `Ref<'link' \| 'note'>` | 面板显示 AI 还是笔记                                                                                  |
   | `currentArticleId`  | `ComputedRef<string>`   | 当前文章 ID（取自路由参数）                                                                           |
   | `noteSearchText`    | `Ref<string>`           | 正文选中的查找文本                                                                                    |
   | `noteSearchScope`   | `Ref<{noteIndex}\|null>` | 正文划词起点所在笔记卡片下标，由 `ArticleReader` 复用 `sentenceList` 算出；`null` 表示不在任何笔记句内，退回全文查找 |
@@ -850,21 +874,15 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
   | `sentenceState`     | `reactive({ noteIndex, cardLoopNoteIndex, cardLoopNonce })` | 逐句朗读当前句对应的笔记卡片下标（ArticleReader 写、NotePanel 读，滚动定位 + 高亮）；`cardLoopNoteIndex` / `cardLoopNonce` 是笔记卡片「循环播放该句」请求（NotePanel 写目标卡片 + 自增 nonce，ArticleReader watch 后在正文句子序列找对应句循环播，与正文朗读互斥） |
   | `activeSearchMode`  | `Ref<string>`           | 仅记录最后一次联动方向；选区消失时 `App.clearActiveSearch()` **同时清除正文与笔记两侧高亮**并重置为空 |
 
-- **页面收缩**：展开时阅读区自动缩小为 54vw（`.page-inner.shifted`）
-- **过渡动画**：面板展开/收起 CSS Transition（`right 0.4s ease`）
-- **默认状态**：从首页点击文章卡片进入文章页时，面板**复位为展开且显示笔记**（`App.vue` 监听 `isArticlePage` 由 false→true 时置 `showSidePanel=true`、`panelMode='note'`，避免此前关闭过面板后再次进入不展开）；文章页内切换文章（书签跳转）不触发复位、保留当前面板状态。阅读区初始即为 54vw 收缩态
-- **快捷键**：`L` 键开合（逻辑在 `ArticlePage` 中通过 inject 获取）
-- **开关互斥逻辑**：`ArticlePage.togglePanel(mode)` — 已在该面板且展开则收起，否则切换模式并展开
-
 ---
 
 ## 笔记面板（NotePanel.vue）
 
-独立笔记组件，常驻右侧面板（`panelMode === 'note'` 时显示），以 `articleId` 为粒度读写笔记。
+独立笔记组件，常驻**左侧**面板（`App.vue` 三栏布局 `.side-panel-left` 内，`:visible="true"`），以 `articleId` 为粒度读写笔记。
 
-**侧栏内快捷键**：控制类快捷键（T / Ctrl+Shift+Z / Space / L / k / i / Esc）统一由 `ArticlePage.onAnnotShortcut` 的**① 前置段**全局处理，焦点在笔记 / AI 面板（`.side-panel`）内时同样生效，输入框内不触发单字母；依赖正文选区的 E / W 让位给笔记英文行，由 `NotePanel._noteAnnotKeyHandler` 处理（面板内 Enter / Esc 亦由 `NotePanel` 自己接管）。完整映射见上方 [快捷键](#快捷键) 章节。
+**侧栏内快捷键**：控制类快捷键（T / Ctrl+Shift+Z / Space / i / Esc）统一由 `ArticlePage.onAnnotShortcut` 的**① 前置段**全局处理，焦点在笔记 / AI 面板（`.side-panel`）内时同样生效，输入框内不触发单字母；依赖正文选区的 E / W 让位给笔记英文行，由 `NotePanel._noteAnnotKeyHandler` 处理（面板内 Enter / Esc 亦由 `NotePanel` 自己接管）。完整映射见上方 [快捷键](#快捷键) 章节。
 
-历史实现曾由 `NotePanel._sideShortcutHandler` 经 `annotationBridge.shortcuts` 接管，因与 `ArticlePage` 各自判断让位容易形成「两边都不管」的死角（在笔记里选中英文后按 T / L / k / i 无反应），现已统一回单一 handler。
+历史实现曾由 `NotePanel._sideShortcutHandler` 经 `annotationBridge.shortcuts` 接管，因与 `ArticlePage` 各自判断让位容易形成「两边都不管」的死角（在笔记里选中英文后按 T / i 无反应），现已统一回单一 handler。
 
 > 笔记 / 重点走的是**独立接口**、且由 `NotePanel.vue` 直接 `fetch` 调用（不经 `src/api/index.js`）：
 > `GET/PUT /api/articles/:id/notes`、`GET/PUT /api/articles/:id/marks`。
@@ -984,7 +1002,7 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
 
 **顶部常驻操作栏**（`flex: 0 0 auto`，不随内容滚动）：`解析并渲染`（primary）/ `修改`（warning）/ `收藏`（warning 实心，与「修改」同款；`toggleMarkedPanel` 开关集中卡片）/ `关闭`（此前为 `重点 N`（danger）且 `:plain` 反映展开态，已改为固定文案 + 实心背景）
 
-**输入区**：添加/修改笔记的输入框以**独立悬浮卡片**在面板顶部弹出（`position: fixed`，`right:16px; top:56px`，宽度 `calc(46vw - 32px)`），不随笔记列表滚动；textarea 内 Enter 触发解析保存、Shift+Enter 换行。
+**输入区**：添加/修改笔记的输入框以**独立悬浮卡片**在面板顶部弹出（`position: fixed`，`left:16px; top:56px`，宽度 `calc(var(--side-panel-w, clamp(280px, 28vw, 520px)) - 32px)`，与左侧笔记面板等宽），不随笔记列表滚动；textarea 内 Enter 触发解析保存、Shift+Enter 换行。
 
 **全部删除**（`NotePanel.deleteAllNotes`）：输入区 `.btn-row` 的红色「全部删除」按钮，仅在有笔记、有 `articleId` 且非保存中可用。`askConfirm` 危险二次确认（提示将删除全部卡片及其重点标记、已收藏句子副本保留、不可撤销；确认框经 `appendTo` 挂到 `.side-panel` 内，`modalClass=note-confirm-overlay` 让遮罩只覆盖笔记面板、不遮正文）后，`PUT /api/articles/:id/notes {notes:''}` 清空生文本，`PUT /api/articles/:id/marks {marks:{}}` 清除按笔记下标索引的旧重点标记，再复位本地 `notes` / `savedRaw` / 编辑与匹配态、切回添加模式（输入区保持打开便于重新录入），弹成功消息（含删除张数）。笔记清空失败则不删、弹失败消息；标记清除失败时笔记已清空但会提示重试。收藏列表 `note_favorites` 是独立内容拷贝，按既有设计不随之删除。
 
@@ -993,7 +1011,7 @@ NotePanel.vue 顶部「收藏」右侧「下载图片」（复习页在集中视
 | 操作                       | 说明                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 解析并渲染                 | 顶部主按钮 + 输入框内同名主按钮（修改模式为「保存修改」）；输入区未开则打开（添加模式），已开则先逐句校验英文行与原文对应，全部命中才解析并保存（成功弹消息），否则取消导入并弹失败消息                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| 修改                       | 载入数据库生文本，整体覆盖（输入区以顶部弹出卡片打开，宽度保持 `46vw` 右上贴边，弹出层用 `fixed` + `top:56px; bottom:16px; right:16px`（宽度保持 `calc(46vw - 32px)`）；`.raw-input-full` 用 `flex:1` 撑满卡片剩余高度，textarea 不可手动拉伸）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 修改                       | 载入数据库生文本，整体覆盖（输入区以顶部弹出卡片打开，宽度保持与左侧笔记面板等宽，弹出层用 `fixed` + `top:56px; bottom:16px; left:16px`（宽度 `calc(var(--side-panel-w, clamp(280px, 28vw, 520px)) - 32px)`）；`.raw-input-full` 用 `flex:1` 撑满卡片剩余高度，textarea 不可手动拉伸）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | 全部删除                   | 输入区红色按钮；二次确认框置于笔记面板内、遮罩只盖面板；确认后清空当前文章全部笔记及其重点标记（收藏句子副本保留），成功 / 失败均弹消息；有笔记且非保存中才可用 |
 | 关闭                       | 收起输入区                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | 保存后                     | 以保存后的完整生文本重新 `parseRaw()` 渲染，保证展示与存储一致；修改模式保存后自动切回添加模式（输入区保持打开，方便继续追加）。**保存成功**弹成功消息；**校验失败**不渲染 / 不写库、保留输入内容；**保存失败**则回滚预览、保留输入内容与错误提示并弹失败消息                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -1405,7 +1423,9 @@ if (last && last.startsWith('article:')) {
 | `localStorage.lastPage`                        | 最后浏览的页面（`article:<id>` / `folder:<id>`），重启后自动恢复                                                                  |
 | `localStorage.lastFolderId`                    | 最后浏览的文件夹 ID                                                                                                               |
 | `localStorage.fontSize`                        | 阅读字号（12–32，默认 16）                                                                                                        |
-| `localStorage.sidePanelState`                  | 右侧面板当前 AI 站点（`{ site }`）                                                                                                |
+| `localStorage.sidePanelState`                  | AI 面板（右侧）当前站点（`{ site }`：元宝 / 豆包 / 本地 / AI 释义，下次进入保持）                                                         |
+| `localStorage.aiExplainConversations`          | AI 释义会话列表（`{ activeId, records }`：每条 = 一次释义对话（含 `followups` 追问），最多 30 条 / 每条 50 条追问，400ms 防抖写入，刷新 / 切换文章保留） |
+| `localStorage.localChatConversations`          | 本地模型聊天会话列表（`{ activeId, conversations }`，最多 30 个会话 / 每会话 200 条消息）                                          |
 | `localStorage.readerScroll:<articleId>`        | 正文阅读滚动位置（200ms 防抖写入，刷新/重进恢复）                                                                                 |
 | `localStorage.noteScroll:<articleId>`          | 笔记面板滚动位置（刷新/重进恢复）                                                                                                 |
 | `localStorage.noteMarkedView`                  | 集中卡片当前视图（`annotations` / `vocab` / `favorites`），切换视图时写入，打开「收藏」时恢复；白名单校验，首次默认 `annotations` |
