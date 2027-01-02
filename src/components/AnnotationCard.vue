@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue'
+import { computeFloatingPos } from '@/utils/floatingCardPos'
 
 const props = defineProps({
   annotation: { type: Object, default: () => ({}) },
@@ -8,6 +9,8 @@ const props = defineProps({
   startEditing: { type: Boolean, default: false },
   // 只读：集中卡片三栏列表用，仅查看注释，禁止编辑与删除
   readonly: { type: Boolean, default: false },
+  // 翻到上方时避让锚点整行的高度（随正文字号调整）
+  anchorPad: { type: Number, default: 24 },
 })
 
 const emit = defineEmits(['close', 'save', 'delete', 'editStarted', 'editing-changed'])
@@ -51,7 +54,7 @@ watch(() => props.visible, async (val) => {
 watch(() => props.annotation?.note, (val) => {
   if (!isEditing.value) {
     editNote.value = val || ''
-    nextTick(autoSizeTextarea)
+    nextTick(() => { autoSizeTextarea(); adjustPosition() })
   }
 })
 
@@ -70,7 +73,7 @@ watch(isEditing, async (val) => {
 
 // 内容变化即自适应高度，且自身不出现滚动条：
 // 否则 Windows 垂直滚动条会占掉约 15px 宽度，把行尾字符挤到下一行
-watch(editNote, () => nextTick(autoSizeTextarea))
+watch(editNote, () => nextTick(() => { autoSizeTextarea(); adjustPosition() }))
 
 function autoSizeTextarea() {
   const el = textareaRef.value
@@ -80,45 +83,21 @@ function autoSizeTextarea() {
   el.style.height = el.scrollHeight + 'px'
 }
 
+// 与查词卡片 / 原型词面板共用同一套贴边 / 翻上 / 贴顶逻辑：底部放不下就翻到选区上方
 function adjustPosition() {
   if (!cardRef.value) return
-  const vw = window.innerWidth
-  const vh = window.innerHeight
-  const gap = 8
-  const margin = 16
-  const maxW = Math.min(360, vw - margin * 2)
-
-  let x = props.position.x
-  if (x + maxW > vw - margin) x = vw - margin - maxW
-  if (x < margin) x = margin
-
-  let y = props.position.y + gap
-  let placeAbove = false
-  if (y + 200 > vh - margin) {
-    placeAbove = true
-    y = props.position.y - gap
-  }
-  if (y < margin) { placeAbove = false; y = margin }
-
-  adjustedPos.value = { x, y, placeAbove }
-
+  adjustedPos.value = computeFloatingPos(props.position.x, props.position.y, {
+    estHeight: 80,
+    anchorPad: props.anchorPad,
+  })
   nextTick(() => {
     if (!cardRef.value) return
     // 用布局尺寸 offsetWidth/offsetHeight 做边界修正，避免受临时 transform 影响
-    const w = cardRef.value.offsetWidth
-    const h = cardRef.value.offsetHeight
-    const r = { left: adjustedPos.value.x, top: adjustedPos.value.y, width: w, height: h, bottom: adjustedPos.value.y + h }
-
-    if (!adjustedPos.value.placeAbove && r.bottom > vh - margin) {
-      adjustedPos.value = { x: adjustedPos.value.x, y: props.position.y - r.height - gap, placeAbove: true }
-      if (adjustedPos.value.y < margin) adjustedPos.value = { ...adjustedPos.value, y: margin, placeAbove: false }
-    }
-    if (adjustedPos.value.placeAbove && r.bottom > vh - margin) {
-      adjustedPos.value = { ...adjustedPos.value, y: vh - margin - r.height }
-    }
-    if (adjustedPos.value.y < margin) adjustedPos.value = { ...adjustedPos.value, y: margin }
-    if (adjustedPos.value.x + r.width > vw - margin) adjustedPos.value = { ...adjustedPos.value, x: vw - margin - r.width }
-    if (adjustedPos.value.x < margin) adjustedPos.value = { ...adjustedPos.value, x: margin }
+    adjustedPos.value = computeFloatingPos(props.position.x, props.position.y, {
+      width: cardRef.value.offsetWidth,
+      height: cardRef.value.offsetHeight,
+      anchorPad: props.anchorPad,
+    })
   })
 }
 

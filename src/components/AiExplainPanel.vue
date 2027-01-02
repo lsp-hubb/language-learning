@@ -1,11 +1,12 @@
 <script setup>
 // 右侧 AI 面板「AI 释义」站点：每次释义（解释 / 总结 / 句解）及其追问构成一次对话。
-// 会话列表不占用固定列：顶部栏左侧按钮切换抽屉式会话栏（覆盖在主区上，点击会话 / 遮罩收起），
+// 会话列表不占用固定列：顶部栏左侧按钮切换抽屉式会话栏（按文章分组的二级表：一级文章 / 二级对话），
 // 右侧显示当前选中会话的释义卡片。
 import { ref, computed, watch } from 'vue'
 import { useAiExplain } from '@/composables/useAiExplain'
 import LocalChatSidebar from '@/components/LocalChatSidebar.vue'
 import LocalExplainCard from '@/components/LocalExplainCard.vue'
+import { askConfirm } from '@/utils/feedback'
 
 const {
   records: explainRecords,
@@ -15,22 +16,52 @@ const {
   stopRecord,
   retryRecord,
   removeRecord,
+  removeByArticle,
   clearRecords,
   askFollowup,
   stopFollowup,
 } = useAiExplain()
 
 const sidebarOpen = ref(false)
+const rootRef = ref(null)
 const MODE_LABEL = { summarize: '总结', sentence: '句解', explain: '解释' }
 
-const sidebarItems = computed(() =>
-  explainRecords.value.map((rec) => ({
-    id: rec.id,
-    title: `${MODE_LABEL[rec.mode] || '解释'}：${rec.text}`,
-    updatedAt: rec.updatedAt || rec.createdAt,
-    count: 1 + (rec.followups?.length || 0),
-  })),
-)
+// 确认框限制在右侧 AI 面板（.side-panel）内部：遮罩只盖住右侧面板，不覆盖正文与左侧面板
+async function confirmInPanel(options) {
+  const panelEl = rootRef.value?.closest?.('.side-panel') || null
+  return askConfirm({
+    ...options,
+    appendTo: panelEl || undefined,
+    modalClass: panelEl ? 'ep-confirm-overlay' : '',
+    customClass: panelEl ? 'ep-confirm-box' : '',
+  })
+}
+
+// 二级表：一级 = 文章（标题 + 对话数），二级 = 该文章下的释义对话
+const articleGroups = computed(() => {
+  const map = new Map()
+  for (const rec of explainRecords.value) {
+    const key = rec.articleId || '__none__'
+    if (!map.has(key)) {
+      map.set(key, {
+        id: key,
+        title: rec.articleTitle || (rec.articleId ? `文章 ${rec.articleId}` : '未关联文章'),
+        updatedAt: 0,
+        items: [],
+      })
+    }
+    const group = map.get(key)
+    const updatedAt = rec.updatedAt || rec.createdAt || 0
+    group.updatedAt = Math.max(group.updatedAt, updatedAt)
+    group.items.push({
+      id: rec.id,
+      title: `${MODE_LABEL[rec.mode] || '解释'}：${rec.text}`,
+      updatedAt,
+      count: 1 + (rec.followups?.length || 0),
+    })
+  }
+  return [...map.values()]
+})
 
 const current = computed(
   () => explainRecords.value.find((r) => r.id === activeId.value) || explainRecords.value[0] || null,
@@ -59,6 +90,55 @@ function onSelect(id) {
   sidebarOpen.value = false
 }
 
+// 删除单条释义对话（含其全部追问）：先二次确认
+async function onDeleteRecord(id) {
+  const rec = explainRecords.value.find((r) => r.id === id)
+  if (!rec) return
+  const text = rec.text.length > 24 ? `${rec.text.slice(0, 24)}…` : rec.text
+  const ok = await confirmInPanel({
+    title: '删除该释义对话',
+    message: `确定删除「${text}」这次释义及其全部追问吗？`,
+    detail: '此操作不可撤销。',
+    confirmText: '删除',
+    cancelText: '取消',
+    danger: true,
+  })
+  if (!ok) return
+  removeRecord(id)
+}
+
+// 删除一级文章分组下的全部释义对话：先二次确认
+async function onDeleteGroup(groupId) {
+  const group = articleGroups.value.find((g) => g.id === groupId)
+  if (!group || !group.items.length) return
+  const ok = await confirmInPanel({
+    title: '删除该文章的全部释义对话',
+    message: `确定删除「${group.title}」下的全部 ${group.items.length} 个释义对话吗？`,
+    detail: '这些对话中的追问也会一并删除，此操作不可撤销。',
+    confirmText: '全部删除',
+    cancelText: '取消',
+    danger: true,
+  })
+  if (!ok) return
+  removeByArticle(groupId === '__none__' ? '' : groupId)
+}
+
+// 清空全部释义对话：同样先二次确认
+async function onClearAll() {
+  const count = explainRecords.value.length
+  if (!count) return
+  const ok = await confirmInPanel({
+    title: '清空全部 AI 释义对话',
+    message: `确定清空全部 ${count} 个释义对话吗？`,
+    detail: '所有对话及其追问都会被删除，此操作不可撤销。',
+    confirmText: '全部清空',
+    cancelText: '取消',
+    danger: true,
+  })
+  if (!ok) return
+  clearRecords()
+}
+
 function onAsk(question) {
   if (current.value) askFollowup(current.value.id, question)
 }
@@ -69,7 +149,7 @@ function onStopFollowup(followupId) {
 </script>
 
 <template>
-  <div class="explain-panel">
+  <div ref="rootRef" class="explain-panel">
     <div class="ep-main">
       <div class="ep-top">
         <button
@@ -91,7 +171,7 @@ function onStopFollowup(followupId) {
           class="ep-tool"
           title="清空全部 AI 释义对话"
           :disabled="!explainRecords.length"
-          @click="clearRecords"
+          @click="onClearAll"
         >清空</button>
       </div>
 
@@ -106,7 +186,7 @@ function onStopFollowup(followupId) {
             :record="current"
             @stop="stopRecord(current.id)"
             @retry="retryRecord(current.id)"
-            @remove="removeRecord(current.id)"
+            @remove="onDeleteRecord(current.id)"
             @followup="onAsk"
             @stop-followup="onStopFollowup"
           />
@@ -118,7 +198,8 @@ function onStopFollowup(followupId) {
       <div class="ep-mask" @click="sidebarOpen = false"></div>
       <LocalChatSidebar
         class="ep-drawer"
-        :items="sidebarItems"
+        :grouped="true"
+        :groups="articleGroups"
         :active-id="activeId"
         :brand="'AI 释义'"
         :show-new="false"
@@ -126,8 +207,11 @@ function onStopFollowup(followupId) {
         :show-toggle="false"
         :empty-text="'暂无释义对话'"
         :count-unit="'轮问答'"
+        :delete-title="'删除该释义对话'"
+        :group-delete-title="'删除该文章下的全部对话'"
         @select="onSelect"
-        @delete="removeRecord"
+        @delete="onDeleteRecord"
+        @delete-group="onDeleteGroup"
         @toggle="sidebarOpen = false"
       />
     </template>

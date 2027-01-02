@@ -102,9 +102,6 @@ function onKeydown(e) {
   background: #fcfcfd;
 }
 .aif-list {
-  max-height: 200px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -128,7 +125,7 @@ function onKeydown(e) {
   border: none;
   border-radius: 6px;
   background: transparent;
-  font-size: 12px;
+  font-size: 0.92em;
   color: #1e293b;
   text-align: left;
   cursor: pointer;
@@ -166,7 +163,7 @@ function onKeydown(e) {
   white-space: nowrap;
 }
 .aif-a {
-  font-size: 13px;
+  font-size: 1em;
   line-height: 1.65;
   color: #1e293b;
   padding-left: 2px;
@@ -176,7 +173,7 @@ function onKeydown(e) {
   align-items: center;
   gap: 8px;
   color: #64748b;
-  font-size: 12px;
+  font-size: 0.92em;
   padding: 2px 0;
 }
 .aif-spinner {
@@ -192,7 +189,7 @@ function onKeydown(e) {
 }
 .aif-err {
   color: #dc2626;
-  font-size: 12px;
+  font-size: 0.92em;
   padding: 2px 0;
 }
 .aif-meta {
@@ -212,7 +209,7 @@ function onKeydown(e) {
   border: 1px solid #dbe2ee;
   border-radius: 8px;
   padding: 5px 9px;
-  font-size: 12px;
+  font-size: 0.92em;
   line-height: 1.5;
   color: #1e293b;
   background: #fff;
@@ -251,7 +248,7 @@ function onKeydown(e) {
 .aif-md :deep(li) { margin: 2px 0; }
 .aif-md :deep(code) {
   font-family: Consolas, 'Courier New', monospace;
-  font-size: 12px;
+  font-size: 0.92em;
   background: #f1f5f9;
   color: #b91c1c;
   padding: 1px 4px;

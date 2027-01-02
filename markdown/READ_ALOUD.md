@@ -8,21 +8,21 @@
 
 ## 一、功能总览
 
-「逐段朗读」把文章正文用微软 Edge TTS 合成成真实 mp3，前端本地 `<audio>` 播放，并用 Edge 返回的词级时间戳驱动**逐词高亮**（当前词黄底 + 滚动到视图中央）。支持三种音色，默认 Andrew（与旧 Web Speech API 音色一致）。
+「逐段朗读」把文章正文用微软 Edge TTS 合成成真实 mp3，前端本地 `<audio>` 播放，并用 Edge 返回的词级时间戳驱动**逐词高亮**（当前词黄底 + 分页式跟随滚动：越过下方 1/6 线时滚到上方 1/6 位置）。支持三种音色，默认 Andrew（与旧 Web Speech API 音色一致）。
 
 | 特性 | 说明 |
 |------|------|
-| 音色 | 默认 Andrew（`en-US-AndrewNeural`，即微软「Microsoft Andrew Online (Natural)」）；可切换 Emma（`en-US-EmmaMultilingualNeural`）、Ryan（`en-GB-RyanNeural`）。在左侧「音频准备情况」面板点选音色行切换（原工具条循环按钮已移除），选择存 localStorage。默认不自动下载任何音色；在面板点音色行（含当前音色）或「立即准备」才按需准备整篇，缓存 key 含音色互不串味 |
+| 音色 | 默认 Andrew（`en-US-AndrewNeural`，即微软「Microsoft Andrew Online (Natural)」）；可切换 Emma（`en-US-EmmaMultilingualNeural`）、Ryan（`en-GB-RyanNeural`）。在顶部工具栏「工具」抽屉面板内「音频准备情况」面板点选音色行切换（原工具条循环按钮已移除），选择存 localStorage。默认不自动下载任何音色；在面板点音色行（含当前音色）或「立即准备」才按需准备整篇，缓存 key 含音色互不串味 |
 | 播放载体 | 服务端合成 mp3 → 前端 blob → `<audio>` 本地播放（不再是浏览器黑盒 TTS） |
-| 朗读入口 | 标题左侧「循环朗读全文」（快捷键 `A`，读到末尾回第 1 段、再点 / 再按 `A` 停止；读到匹配笔记句联动跳卡片）；段首仅保留「段循环」与「逐句循环」两个按钮（原「朗读本段」按钮已移除）；笔记卡片右上角悬停显现「循环播放该句」按钮（复用逐句循环、须能在正文定位到）。四类入口互斥，任一时刻只一处出声。**三种朗读模式共用一套方向键**：`←` / `→` 上一句 / 下一句，`↑` / `↓` 上一段 / 下一段（全文只改续读起点、保持全文顺序朗读不退出；段循环左右段内切句、上下切段；逐句左右跨段切句、上下切段） |
+| 朗读入口 | 标题左侧「循环朗读全文」（快捷键 `A`，读到末尾回第 1 段、再点 / 再按 `A` 停止；读到匹配笔记句联动跳卡片）；段首仅保留「段循环」与「逐句循环」两个按钮（原「朗读本段」按钮已移除）；笔记卡片右上角悬停显现「循环播放该句」按钮（复用逐句循环、须能在正文定位到）。另有第五类入口：正文选中文本后右键浮动批注栏的 🔊「朗读选中内容」按钮（`ArticlePage.speakSelectedText()` → `ArticleReader.speakSelection()`，复用同一 Edge TTS 实例与音色在线合成选中文本，与上述四类入口互斥、不强清选区）。五类入口互斥，任一时刻只一处出声。**三种朗读模式共用一套方向键**：`←` / `→` 上一句 / 下一句，`↑` / `↓` 上一段 / 下一段（全文只改续读起点、保持全文顺序朗读不退出；段循环左右段内切句、上下切段；逐句左右跨段切句、上下切段） |
 | 高亮 | 逐词黄底 `.reading-current`，与音频进度严格同步；覆盖笔记命中蓝底 |
 | 缓存 | 服务端内存 + 服务端磁盘 + 前端 blob 三级；刷新页面 / 重启后端都不丢 |
 | 提速 | 按用户点选按需准备（默认不后台预热）+ 播放时滑动窗口预取 + Python 单进程并发合成 |
 | 单例 | 切段 / 停止 / 切文章 / 卸载自动停止，任一时刻只有一段在播 |
 | 快速退出 | 朗读中（含暂停 / 合成等待）按 `Esc` 立即停止，不关浮层 / 不退出文章；非朗读时 `Esc` 走原有链路（卡片编辑取消 / 关浮层 / 退出文章） |
 | 逐句朗读 | 笔记英文行经 `findTextInParagraphs` 定位到正文句子，段首「逐句朗读」按钮优先从**选区起点所在句的句首**开始循环（跨句选区只取首句），无选区则从本段第一句开始；`←` / `→` 跨段切句并立即循环新句，`↑` / `↓` 切到相邻的有可朗读笔记句的段并循环其第一句，到头 / 尾回绕。句子序列按正文出现顺序（段 → 段内偏移）排，定位不到的笔记行不参与。切到哪句，右侧笔记面板就把对应笔记卡片滚到视图中央并加绿色描边高亮（停止即撤销；同一句循环重播不重复滚动）。悬停笔记卡片按 `Z` 循环该句、按 `C` 从该句句首切入并回卷段首循环整个段落（二者互斥） |
-| 双语字幕 | 左侧工具条「朗读双语字幕」按钮开 / 关（默认关、localStorage 记住状态）。开启后所有朗读模式在整个网页视口底部显示当前笔记句的英文原句与中文译文（英文在上、中文在下；取笔记卡片英文行 + 中文行，与视频字幕同源；当前词未落在任何笔记句区间即无对应卡片时不显示）。浮层为半透明深底、英文白字 / 中文浅黄字，可拖到网页任意位置（位置存 `readSubtitlePos`），双击复位到底部；停止朗读自动消失，开关关闭即清空、再开按当前词立即恢复 |
-| 准备情况查看 | 左侧工具条「音频准备情况」按钮打开面板，只读展示三音色的内存 / 磁盘 / 生成中 / 未准备段数与逐段明细，点音色行 / 一键触发当前音色预热（默认不自动下载） |
+| 双语字幕 | 顶部工具栏「工具」抽屉面板内「朗读双语字幕」按钮开 / 关（默认关、localStorage 记住状态）。开启后所有朗读模式在整个网页视口底部显示当前笔记句的英文原句与中文译文（英文在上、中文在下；取笔记卡片英文行 + 中文行，与视频字幕同源；当前词未落在任何笔记句区间即无对应卡片时不显示）。浮层为半透明深底、英文白字 / 中文浅黄字，可拖到网页任意位置（位置存 `readSubtitlePos`），双击复位到底部；停止朗读自动消失，开关关闭即清空、再开按当前词立即恢复 |
+| 准备情况查看 | 顶部工具栏「工具」抽屉面板内「音频准备情况」按钮打开面板，只读展示三音色的内存 / 磁盘 / 生成中 / 未准备段数与逐段明细，点音色行 / 一键触发当前音色预热（默认不自动下载） |
 
 ### 与旧实现（Web Speech API）的差别
 
@@ -36,6 +36,7 @@
 
 | 操作 | 行为 | 入口函数 |
 |------|------|----------|
+| 正文选中文本后右键点浮动批注栏 🔊「朗读选中内容」 | 把选区文本送 `POST /api/tts/read` 在线合成并播放一次（复用当前朗读音色，不清选中背景；上限 3000 字，超长截断提示）；与全文 / 段循环 / 逐句 / 卡片循环互斥，合成或播放失败弹错误提示；点击后**不收起批注栏**（方便重播或继续点高亮 / 下划线 / AI），仅关闭词卡与悬停查词 | `ArticlePage.speakSelectedText()` → `ArticleReader.speakSelection()` |
 | 点标题左侧「循环朗读全文」按钮 / 按 `A` | 从第 1 段连续循环朗读，读到末尾自动回到第 1 段；再点 / 再按 `A` 停止。朗读中按钮常亮（方块图标）。与段 / 句 / 卡片循环互斥。**读到落在某条笔记句内的词时联动跳到对应笔记卡片**（与段循环共用 `syncNoteCardByReadingWord`，无匹配则继续读、不影响播放） | `onReadFull()` / `readFullFrom()` / `stopReading()` |
 | 全文朗读中按 `←` / `→` | 上一句 / 下一句，按正文句子序列（`sentenceList`，笔记英文行定位）把续读起点跳到目标句句首；**保持全文模式**继续顺序朗读、末尾仍回卷第 1 段、不退出全文。作废旧会话但不改 `readingAll`。输入框 / textarea / contenteditable 内不拦截 | `onReadingKeydown()` → `switchFullSentence(delta)` → `restartFullFrom()` → `readFullFrom()` |
 | 全文朗读中按 `↑` / `↓` | 上一段 / 下一段，在正文非空段之间切换、**首尾回绕**（第 1 段按 `↑` 到最后一段、末段按 `↓` 回首段），跳过空段；从目标段段首继续全文顺序朗读、不退出全文。输入框 / textarea / contenteditable 内不拦截 | `onReadingKeydown()` → `switchFullParagraph(delta)` → `restartFullFrom()` → `readFullFrom()` |
@@ -61,16 +62,16 @@
 | 拖拽选词期间 | 冻结朗读高亮，避免 `<mark>` 重建打断选区、高亮跳动干扰选词 | `onReaderMouseDown()` / `onReaderMouseUp()` 维护 `draggingSelection` |
 | 切段 / 停止 / 切文章 / 卸载 | 停止播放、清高亮（含逐句状态 `sentenceIdx`） | `stopReading()` / `watch(() => props.articleId, …)` / `onUnmounted()` |
 | 在「音频准备情况」面板点音色行 | 直接切换为 Andrew / Emma / Ryan，**不中断当前朗读：下一个词即生效**（同段文本取新音色缓存，按词偏移对齐后 seek 到下一个词续播；无下一个词则本段保持原声），点当前音色不切播放、只 `warmupAll([id])` 按需准备该音色，选择持久化，缓存命中可直接点播 | `AudioStatusPanel` emit `select-voice` → `ArticleReader.selectVoice(id)` → `setVoice()` |
-| 点左侧工具条「音频准备情况」按钮 | 开 / 关查看器面板：按需查询当前文章三音色的内存 / 磁盘 / 生成中 / 未准备段数、各音色已缓存音频大小与逐段明细（面板查询**只读、不触发合成**）；面板开启时先检测一次，仅用户主动准备中（有在途合成）才每秒自动重测、就绪即停止；未就绪且无在途任务时不自动重试、不下载；点音色行 /「立即准备当前音色」才触发预热，完成后自动刷新；点面板 ✕ 或点面板以外区域均可关闭（外部那次点击照常生效，不被遮罩吞掉） | `toggleAudioStatus()` → `AudioStatusPanel` → `fetchReadTtsStatus()` → `POST /api/tts/read/status` |
+| 点顶部工具栏「工具」抽屉面板内「音频准备情况」按钮 | 开 / 关查看器面板：按需查询当前文章三音色的内存 / 磁盘 / 生成中 / 未准备段数、各音色已缓存音频大小与逐段明细（面板查询**只读、不触发合成**）；面板开启时先检测一次，仅用户主动准备中（有在途合成）才每秒自动重测、就绪即停止；未就绪且无在途任务时不自动重试、不下载；点音色行 /「立即准备当前音色」才触发预热，完成后自动刷新；点面板 ✕ 或点面板以外区域均可关闭（外部那次点击照常生效，不被遮罩吞掉） | `toggleAudioStatus()` → `AudioStatusPanel` → `fetchReadTtsStatus()` → `POST /api/tts/read/status` |
 | 编辑文章并保存 | 仅当**段落文本真的变化**才刷新状态（只改标题 / 仅换行空白不重下），**不再自动预热 / 下载**；用户点音色行 /「立即准备」时未变段落命中缓存不重下，只下载新文本 / 失败段 | `ArticlePage.saveEdit()` 对比段落快照 → 置 `audioForceTick = 1` → `watch` → 只 `stopReading()` + 刷新面板 |
 
-**音频准备情况查看器**（`ArticleReader.toggleAudioStatus()` → `AudioStatusPanel.vue`）：左侧工具条的柱状图按钮开 / 关面板（按钮高亮表示打开态）。关闭有三种方式：再点该按钮、点面板内 ✕、或点面板以外区域（`AudioStatusPanel` 的 document click 监听，`panelEl.contains(e.target)` 排除面板内部；用监听而非全屏 overlay，使面板外的那次点击照常生效；延迟一个宏任务注册避免开面板那次点击误关）。面板在打开 / 点刷新 / 后台预热完成（面板开着）时请求 `POST /api/tts/read/status`，**打开时检测一次，仅 `warming`（用户主动准备中）或有 `pending` 时才以 1 秒间隔自调度下一次并展示进度，未就绪但无在途任务即停止、不触发合成**（复用同一 `refresh()`，`reqId` 保证只应用最新结果；关闭 / 卸载清定时器；`loading` 仅首次查询为真，轮询不再翻转按钮状态），按当前文章与预热完全相同的段落文本 × 三音色，逐段读服务端内存 Map、磁盘 `.json` 存在性与进行中去重（**查询本身只读、绝不触发合成、不回填内存**）。面板不再 `emit('auto-retry')`：未就绪但无 `pending` / `warming` 时不自动重试、不下载，只保留静态状态；用户主动准备时按秒刷新进度，失败需用户再次点音色行 /「立即准备」重试。每个音色展示「已就绪 / 总段数」进度条（绿=内存命中、蓝=磁盘命中、黄=生成中、灰=未准备）与四类计数，并在图例右侧显示该音色当前文章的磁盘缓存音频大小（自动选 B / KB / MB，统计 `.json` 文件字节数，含 base64 音频与词边界），当前音色加「当前」标记、其余音色加「可选」标记；可展开逐段明细看每段三音色的来源徽标（A/E/R）。**点任一音色行即切换朗读音色**（原左侧工具条循环按钮已移除）：`as-voice-pick` 手型光标 + 悬停高亮，`emit('select-voice', v.id)` → `ArticleReader.selectVoice(id)` 调 `setVoice()` 并提示（不中断朗读）；点当前音色直接 return，点可选音色（Emma / Ryan）且未在朗读时额外 `warmupAll([id])` 按需准备整篇。面板内「立即准备当前音色」调 `warmupAll([currentVoiceId])`，其禁用态由父组件 `warming`（真实预热状态）控制，不再随每秒状态查询闪烁，完成后自动刷新统计；**进入文章 / 编辑保存触发的后台预热完成后，面板若开着也会自动刷新一次**（预热后台异步启动，打开面板那一刻的 pending / miss 快照会过期）；切文章 / 正文变化后面板若开着也会自动重新查询，避免显示上一篇文章的统计。刷新由 `warmupAll()` 完成分支统一触发，「立即准备」不重复请求。
+**音频准备情况查看器**（`ArticleReader.toggleAudioStatus()` → `AudioStatusPanel.vue`）：顶部工具栏「工具」抽屉面板内的柱状图按钮开 / 关面板（按钮高亮表示打开态；按钮在 `ArticleToolbar.vue`，状态 `audioStatusVisible` 与 `toggleAudioStatus()` 仍在 `ArticleReader.vue`，经 `defineExpose` + `ArticlePage` 桥接）。关闭有三种方式：再点该按钮、点面板内 ✕、或点面板以外区域（`AudioStatusPanel` 的 document click 监听，`panelEl.contains(e.target)` 排除面板内部；用监听而非全屏 overlay，使面板外的那次点击照常生效；延迟一个宏任务注册避免开面板那次点击误关）。面板在打开 / 点刷新 / 后台预热完成（面板开着）时请求 `POST /api/tts/read/status`，**打开时检测一次，仅 `warming`（用户主动准备中）或有 `pending` 时才以 1 秒间隔自调度下一次并展示进度，未就绪但无在途任务即停止、不触发合成**（复用同一 `refresh()`，`reqId` 保证只应用最新结果；关闭 / 卸载清定时器；`loading` 仅首次查询为真，轮询不再翻转按钮状态），按当前文章与预热完全相同的段落文本 × 三音色，逐段读服务端内存 Map、磁盘 `.json` 存在性与进行中去重（**查询本身只读、绝不触发合成、不回填内存**）。面板不再 `emit('auto-retry')`：未就绪但无 `pending` / `warming` 时不自动重试、不下载，只保留静态状态；用户主动准备时按秒刷新进度，失败需用户再次点音色行 /「立即准备」重试。每个音色展示「已就绪 / 总段数」进度条（绿=内存命中、蓝=磁盘命中、黄=生成中、灰=未准备）与四类计数，并在图例右侧显示该音色当前文章的磁盘缓存音频大小（自动选 B / KB / MB，统计 `.json` 文件字节数，含 base64 音频与词边界），当前音色加「当前」标记、其余音色加「可选」标记；可展开逐段明细看每段三音色的来源徽标（A/E/R）。**点任一音色行即切换朗读音色**（原左侧工具条循环按钮已移除）：`as-voice-pick` 手型光标 + 悬停高亮，`emit('select-voice', v.id)` → `ArticleReader.selectVoice(id)` 调 `setVoice()` 并提示（不中断朗读）；点当前音色直接 return，点可选音色（Emma / Ryan）且未在朗读时额外 `warmupAll([id])` 按需准备整篇。面板内「立即准备当前音色」调 `warmupAll([currentVoiceId])`，其禁用态由父组件 `warming`（真实预热状态）控制，不再随每秒状态查询闪烁，完成后自动刷新统计；**进入文章 / 编辑保存触发的后台预热完成后，面板若开着也会自动刷新一次**（预热后台异步启动，打开面板那一刻的 pending / miss 快照会过期）；切文章 / 正文变化后面板若开着也会自动重新查询，避免显示上一篇文章的统计。刷新由 `warmupAll()` 完成分支统一触发，「立即准备」不重复请求。
 
 **选区起点计算**（`captureReadStart()`）：用 Range 从段首量到选区起点得字符偏移，再用 `buildWordRanges` 对齐到 `\S+` 词区间的词首。点击朗读 / 循环 / 逐句按钮本身不算选词（`mousedown` 命中 `.para-read-btn, .para-loop-btn, .para-sentence-btn` 直接返回），且 `mouseup` 早于 `click`，不能清空刚记录的选区起点。循环模式的子段选区**只在点循环按钮那一刻**由 `captureLoopSelection(i)` 同时量起止偏移并对齐词首 / 词尾（词尾取「起点在 end 之前」的最后一个词，避免选区尾部空格 / 标点把下一个词也算进来；存进 `loopSelRange`），随后立即清掉原生选区；循环中再选文字不会自动改子段，需再点一次循环按钮。
 
 **选中位置跳转朗读（时间戳 seek，非切片）**：`speakParagraph(i, start)` 始终用**整段 `fullText`** 作缓存 key（与预热/预取一致、命中缓存毫秒级），不在 `start` 处切文本——旧实现用 `fullText.slice(start)` 会生成新 key、必然 miss、在线等 ~6 秒，且因提前清选区导致"背景立即消失 + 跳转很慢"。现在 `start`（词首字符偏移）只在已定位好的 `timedWords` 里找覆盖它的词，取其 `timeMs` 交给 `play({startMs})` 在 `loadedmetadata` 后 `audio.currentTime` 跳转（回退 60ms 确保选中词高亮必触发一次）。原生选区的清除也**延后到 `play` 的 `onStart`（真正开播）**：合成/加载等待期间保留选中背景，开播瞬间才消失。自动续播（全文下一段 / 末尾回卷、段循环、逐句循环）传 `preserveSelection:true`，开播时**不清原生选区**；换段高亮也推迟到首个无选区的词再切，避免回卷时抢走用户正在选的内容。循环播放选中子段时复用同一载荷，额外传 `endMs`（选区最后一个词的 `timeMs + durMs`）由 `play()` 的 `tick()` **逐帧**检查到点当作本遍结束（早期用 `audio.ontimeupdate`，约 250ms 才触发一次，会多播到选中范围后的 1~2 个词；选区在末段时因后面没词才听不出来），不另起合成、不增加缓存 key。
 
-**滚动策略**（`scrollReadingWord()`）：仅当当前词不在 `.reader-content` 可视区（留 24px 边距）时才用 `scrollIntoView({block:'center', behavior:'auto'})` 瞬时滚动；视口内完全不动，用户可稳定拖拽选区，避免 smooth 动画导致页面持续漂移。
+**滚动策略**（`scrollReadingWord()`）：当前词落在 `.reader-content` 可视区中间的 `[上 1/6, 下 1/6]` 区间内时完全不滚动，用户可稳定拖拽选区；一旦向下（或向上）越过边缘 1/6 线，瞬时调整 `scrollTop` 把当前词顶部对齐到可视区上方 1/6 位置（分页式跟随，避免 smooth 动画导致页面持续漂移）。
 
 **单例与竞态**（`readEpoch`）：切段 / 停止 / 重读时 `readEpoch++`，`speakParagraph()` 的 async 合成完成后若发现 `epoch !== readEpoch` 就丢弃结果，防止旧的合成覆盖新播放状态。
 
@@ -109,7 +110,7 @@ flowchart LR
 6. **回跳笔记面板**：`playSentence(idx)` 在首次启动 / 切句（即 `sentenceIdx !== idx`）时把 `sentenceList[idx].noteIdx` 写入 App 共享的 `sentenceState.noteIndex`；同一句的 `onDone` 循环重播不再写，避免打断用户在笔记面板里的手动滚动。NotePanel watch 该值后调 `scrollCardToCenter(idx)`，把 `#note-N` 卡片瞬时滚到滚动区中央，并给卡片加 `.note-sentence-current`（绿色描边 + 浅底，与搜索命中的蓝底区分）；`stopReading()` 把下标置 -1 撤销高亮，面板隐藏期间切句则在 `visible` 重新为 true 时再补定位一次。
 7. **笔记卡片「循环播放该句」**：悬停笔记卡片显示右上角循环按钮（`NotePanel.toggleCardLoop(i)`），写 `sentenceState.cardLoopNoteIndex = i` 并自增 `cardLoopNonce`；ArticleReader watch nonce，在 `sentenceList` 中找 `noteIdx === i` 且 `para >= 0` 的句子，先 `stopReading()`（互斥：清段 / 全文 / 逐句、并清 `cardLoopNoteIndex`，watch 里随后恢复目标下标作按钮高亮态），再 `playSentence(idx)` 循环该句。再点当前卡片把 index 置 -1 发请求 → `stopReading()` 停止；定位不到正文的句子提示「该笔记句子在正文中未找到对应位置，无法循环朗读」。正文朗读启动（全文 / 段循环 / 逐句按钮 / 切句）经 `stopReading()` 一并清 `cardLoopNoteIndex`，卡片按钮熄灭。
 8. **悬停笔记卡片按 `C`（从当前句循环该段）**：`NotePanel.toggleCardParaLoop(i)` 写 `sentenceState.cardParaLoopNoteIndex = i` 并自增 `cardParaLoopNonce`（独立于句循环的 nonce）；ArticleReader watch nonce，同样在 `sentenceList` 中找 `noteIdx === i` 且 `para >= 0` 的句子，`stopReading()` 互斥后恢复目标下标并调 `playParagraphFromSentence(idx)`。该函数首遍用 `speakParagraph(s.para, s.start, onDone)` **不设 end**，从句首 seek 切入一直读到段尾；`onDone` 回卷时以 `fromParaStart=true` **回到所在段段首**（offset 0）重播整段，之后每遍都从段首起（复用整段音频缓存、不另合成）。读到落在别的笔记句的词时经 `onWordExtra → syncNoteCardByReadingWord` 联动高亮对应卡片。与 `Z` 句循环互斥：`stopReading()` 同时清两个 cardLoop 下标；再按 `C`（或点正文朗读 / 切段等）即停止。
-9. **双语字幕**（可选，左侧工具条开关）：NotePanel `syncNoteSentences()` 把每条笔记的 `text` / `chinese` 行一起写入共享 `noteSentences`，ArticleReader 的 `sentenceList` 在定位到正文时保留这两个字段。所有朗读模式共用 `speakParagraph` 的 `onWord` → `syncReadSubtitle(i, w)`：当前词 `[i, w.start]` 落在某条笔记句 `[para, start, end)` 区间内就显示该句英文（上）+ 中文（下），否则清空（无对应笔记卡片则该句无字幕），与视频字幕口径一致。字幕条 `v-if="readSubtitleEnabled && (readSubtitleEnglish || readSubtitleText)"`，通过 `Teleport` 挂到 `body`，为固定定位半透明浮层（默认整个网页视口 `bottom:18px` 居中），可在整个视口拖拽把 `{x,y,scope:'viewport'}` 存 `readSubtitlePos`（旧 `{x,y}` 格式自动忽略）、双击复位；开关状态存 `readSubtitleEnabled`。字幕更新在 `onWord` 高亮守卫之前，正文有选区冻结高亮时字幕照常跟随；`stopReading()` / `clearReading()` 清空两行，关闭开关即清空文字、再开按当前词恢复。
+9. **双语字幕**（可选，顶部工具栏「工具」抽屉面板内开关）：NotePanel `syncNoteSentences()` 把每条笔记的 `text` / `chinese` 行一起写入共享 `noteSentences`，ArticleReader 的 `sentenceList` 在定位到正文时保留这两个字段。所有朗读模式共用 `speakParagraph` 的 `onWord` → `syncReadSubtitle(i, w)`：当前词 `[i, w.start]` 落在某条笔记句 `[para, start, end)` 区间内就显示该句英文（上）+ 中文（下），否则清空（无对应笔记卡片则该句无字幕），与视频字幕口径一致。字幕条 `v-if="readSubtitleEnabled && (readSubtitleEnglish || readSubtitleText)"`，通过 `Teleport` 挂到 `body`，为固定定位半透明浮层（默认整个网页视口 `bottom:18px` 居中），可在整个视口拖拽把 `{x,y,scope:'viewport'}` 存 `readSubtitlePos`（旧 `{x,y}` 格式自动忽略）、双击复位；开关状态存 `readSubtitleEnabled`。字幕更新在 `onWord` 高亮守卫之前，正文有选区冻结高亮时字幕照常跟随；`stopReading()` / `clearReading()` 清空两行，关闭开关即清空文字、再开按当前词恢复。
 
 ---
 
@@ -121,7 +122,7 @@ Edge TTS 单段合成约 **6 秒**，其中本地 `import edge_tts` 仅约 0.25 
 
 - 触发：**默认不自动下载**。进入文章（`contentReadyTick`）/ 编辑保存（`audioForceTick`）只刷新状态面板，不再调 `warmupAll()`；只有用户在「音频准备情况」面板点音色行（含当前音色）或「立即准备当前音色」才触发 `warmupAll([voiceId])`。
 - 方式：只准备用户点选的音色。全文按每批 20 段（对齐后端 batch 上限）走 `readAloud.prefetch(items, voice.id)`，不阻塞交互；缓存 key 含音色互不串味。
-- **消息提示（短暂告知、不打扰）**：预热开始**延迟 600ms** 才弹一条**自动关闭**的 info 消息（`duration: 3000`：「正在后台准备朗读音频，进度可在左侧「音频准备情况」面板查看」）；全命中缓存时预热转瞬完成、timer 被 `cancelWarmupStartMsg()` 清掉，**完全不闪提示**。逐段进度 / 缓存来源不再用常驻消息（`duration:0` + 响应式 VNode）展示——**详情一律到「音频准备情况」面板查看**。完成后弹一条**自动关闭**的汇总：全命中缓存（`downloaded === 0 && failed === 0`）弹「朗读音频已就绪 · Andrew（全部命中缓存 36 段）」（2.8s，可选音色则显示对应名称），有新下载弹「…（新下载 X 段，已缓存 Y 段）」（2.8s），有失败弹警告并提示「详情见面板，可点音色行重新准备」（3.2s）。汇总按 `prefetch` 返回 payload 的 `cache` 字段区分来源：`MISS`=本次下载，`HIT/DISK/DEDUP`=已有缓存命中。
+- **消息提示（短暂告知、不打扰）**：预热开始**延迟 600ms** 才弹一条**自动关闭**的 info 消息（`duration: 3000`：「正在后台准备朗读音频，进度可在顶部工具栏「工具」抽屉面板内的「音频准备情况」面板查看」）；全命中缓存时预热转瞬完成、timer 被 `cancelWarmupStartMsg()` 清掉，**完全不闪提示**。逐段进度 / 缓存来源不再用常驻消息（`duration:0` + 响应式 VNode）展示——**详情一律到「音频准备情况」面板查看**。完成后弹一条**自动关闭**的汇总：全命中缓存（`downloaded === 0 && failed === 0`）弹「朗读音频已就绪 · Andrew（全部命中缓存 36 段）」（2.8s，可选音色则显示对应名称），有新下载弹「…（新下载 X 段，已缓存 Y 段）」（2.8s），有失败弹警告并提示「详情见面板，可点音色行重新准备」（3.2s）。汇总按 `prefetch` 返回 payload 的 `cache` 字段区分来源：`MISS`=本次下载，`HIT/DISK/DEDUP`=已有缓存命中。
 - 中断：抽出 `abortWarmup()`（`warmupToken++` + `cancelWarmupStartMsg()` + `abortReadTts()`），在切文章 / 组件卸载时都调用——旧文章预热循环在下一检查点退出、面板「正在准备」提示清掉、**在途 fetch 通过 `AbortController` 取消**，避免离开文章后仍继续下载、写缓存、弹「已就绪」汇总（卸载不再漏中断）。`abortReadTts()` 取消 `useReadAloud.js` 模块级 `activeFetches` 集合里所有在途的 `/tts/read` 与 `/tts/read/batch` 请求；请求被取消后按失败落定，不写前端缓存。因前端取消无法保证后端停算，正文变更 / 删除文章 / 文件夹永久删除时后端额外走 `cleanupTtsCacheWithRecheck()`（立即清 + 25s 延迟补清）兜住孤儿。
 - 效果：用户主动准备后音频落盘，之后点播 / 切段命中缓存秒开；用户可从提示与面板直观看到准备进度与缓存来源。默认不占用带宽，未点选前不下载。
 

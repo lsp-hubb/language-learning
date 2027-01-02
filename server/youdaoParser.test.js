@@ -84,6 +84,17 @@ describe('extractYoudaoDefs', () => {
       { part_of_speech: 'adj.', translation: '（构成复合形容词）由……传播、携带或运送的' },
     ])
   })
+  it('过滤「（Ardu）人名；（意）阿尔杜」格式（英文专名括号 + 分号 + 单国别音译）', () => {
+    const html = `
+      <li class="word-exp"><span class="pos">adj.</span><span class="trans">艰辛的，困难的</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">（Ardu）人名；（意）阿尔杜</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">（英）人名；阿尔杜</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">（Ardu）男子名；（意）阿尔杜</span></li>
+      <li class="word-exp"><span class="pos">n.</span><span class="trans">人名（男子名），（英）阿尔杜</span></li>`
+    expect(extractYoudaoDefs(html)).toEqual([
+      { part_of_speech: 'adj.', translation: '艰辛的，困难的' },
+    ])
+  })
   it('不误删 surname="姓氏" 这类正常释义（仅「姓氏」二字不含音译强特征）', () => {
     const html = `<li class="word-exp"><span class="pos">n.</span><span class="trans">姓，姓氏</span></li>`
     expect(extractYoudaoDefs(html)).toEqual([
@@ -113,5 +124,10 @@ describe('parseYoudaoResult', () => {
     const r = parseYoudaoResult('<p class="trans-content">段落翻译</p>')
     expect(r.definitions).toEqual([])
     expect(r.translation).toBe('段落翻译')
+  })
+  it('回退段落翻译本身是人名释义时也不漏进结果', () => {
+    const r = parseYoudaoResult('<p class="trans-content">（Ardu）人名；（意）阿尔杜</p>')
+    expect(r.definitions).toEqual([])
+    expect(r.translation).toBe('')
   })
 })

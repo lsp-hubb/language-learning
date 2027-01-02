@@ -29,7 +29,8 @@ describe('NotePanel 反向联动（emit 方式）', () => {
 function mountPanel() {
   return mount(NotePanel, {
     global: {
-      stubs: { 'el-button': { template: '<button><slot /></button>' } },
+      // teleport: true → 把集中卡片的 <Teleport to="body"> 就地渲染，便于 wrapper.find 查询
+      stubs: { 'el-button': { template: '<button><slot /></button>' }, teleport: true },
     },
   })
 }

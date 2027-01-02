@@ -3,7 +3,7 @@ defineProps({
   visible: Boolean,
   position: { type: Object, default: () => ({ x: 0, y: 0 }) },
 })
-const emit = defineEmits(['highlight', 'underline', 'ai'])
+const emit = defineEmits(['highlight', 'underline', 'speak', 'ai'])
 </script>
 
 <template>
@@ -13,6 +13,7 @@ const emit = defineEmits(['highlight', 'underline', 'ai'])
       class="annot-toolbar"
       :style="{ left: position.x + 'px', top: position.y + 'px' }"
       @mousedown.prevent.stop
+      @mouseup.prevent.stop
       @click.stop
       @wheel.prevent.stop
     >
@@ -63,6 +64,9 @@ const emit = defineEmits(['highlight', 'underline', 'ai'])
           />
         </svg>
       </button>
+      <button class="tb-btn tb-speak" title="朗读选中内容" @click="emit('speak')">
+        <span class="tb-speak-icon">🔊</span>
+      </button>
       <div class="tb-divider"></div>
       <button class="tb-btn tb-ai" title="AI 解释" @click="emit('ai')">
         <span class="tb-ai-text">AI</span>
@@ -107,6 +111,10 @@ const emit = defineEmits(['highlight', 'underline', 'ai'])
   height: 20px;
   background: #e2e8f0;
   margin: 0 4px;
+}
+.tb-speak-icon {
+  font-size: 16px;
+  line-height: 1;
 }
 .tb-ai-text {
   font-size: 12px;

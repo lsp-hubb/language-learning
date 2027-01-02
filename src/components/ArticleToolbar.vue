@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import PdfExportButton from './PdfExportButton.vue'
 import pdfIcon from './icons/pdf文件.svg'
 
@@ -17,11 +17,33 @@ const props = defineProps({
   fontSize: { type: Number, default: 16 },
   article: { type: Object, default: null },
   annotations: { type: Array, default: () => [] },
-  // 批注章节横版开关（由 ArticlePage 持有，开关按钮在 ArticleReader 左侧工具条）
+  // 批注章节横版开关（由 ArticlePage 持有，开关按钮在顶部工具栏）
   annotationsLandscape: { type: Boolean, default: true },
+  // 原左侧浮动工具条的 6 个开关状态（状态实体仍由 ArticleReader / useWordTts 持有）
+  drawMode: { type: Boolean, default: false },
+  readSubtitleEnabled: { type: Boolean, default: false },
+  audioStatusVisible: { type: Boolean, default: false },
+  autoRedLine: { type: Boolean, default: false },
+  autoPronounce: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['back', 'startEdit', 'cancelEdit', 'saveEdit', 'toggleTimer', 'toggleManualWord', 'toggleAutoWord', 'toggleHoverWord', 'changeFontSize'])
+const emit = defineEmits([
+  'back',
+  'startEdit',
+  'cancelEdit',
+  'saveEdit',
+  'toggleTimer',
+  'toggleManualWord',
+  'toggleAutoWord',
+  'toggleHoverWord',
+  'changeFontSize',
+  'toggleBookmarks',
+  'toggleReadSubtitle',
+  'toggleAudioStatus',
+  'toggleAutoRedLine',
+  'toggleAutoPronounce',
+  'toggleAnnotationsLandscape',
+])
 
 function onLookupCommand(command) {
   if (command === 'manual') emit('toggleManualWord')
@@ -30,6 +52,10 @@ function onLookupCommand(command) {
 }
 
 const pdfExportRef = ref(null)
+// 抽屉按钮高亮：任一阅读工具开关处于开启态即点亮（批注横版默认开启，不计入）
+const toolsActive = computed(
+  () => props.readSubtitleEnabled || props.audioStatusVisible || props.autoRedLine || props.autoPronounce,
+)
 function onExportCommand(command) {
   if (command === 'pdf') pdfExportRef.value?.handleExport()
   else if (command === 'video') {
@@ -64,6 +90,106 @@ function onExportCommand(command) {
           <span class="fs-value">{{ fontSize }}</span>
           <el-button size="small" title="增大字号" @click="emit('changeFontSize', 1)">A+</el-button>
         </span>
+        <span class="toolbar-divider" aria-hidden="true"></span>
+        <!-- 抽屉按钮：点击展开 / 收起阅读工具组（6 个开关按钮），点外部或 Esc 关闭 -->
+        <el-dropdown
+          trigger="click"
+          placement="bottom-start"
+          :hide-on-click="false"
+          :popper-style="{ zIndex: 9600 }"
+        >
+          <el-button
+            size="small"
+            class="tools-trigger"
+            title="阅读工具（书签 / 朗读双语字幕 / 音频准备情况 / 划词自动加线 / 查词后自动发音 / 批注章节横版）"
+            :type="toolsActive ? 'primary' : ''"
+          >
+            <svg class="tools-trigger-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+              <circle cx="9" cy="6" r="2" fill="#fff" />
+              <circle cx="15" cy="12" r="2" fill="#fff" />
+              <circle cx="8" cy="18" r="2" fill="#fff" />
+            </svg>
+            工具
+            <svg class="lookup-caret" viewBox="0 0 10 6" width="9" height="6" aria-hidden="true">
+              <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </el-button>
+          <template #dropdown>
+            <div class="tools-panel">
+              <button class="tb-tool" title="书签" @click="emit('toggleBookmarks')">
+                <img class="tb-tool-icon" src="/list.png" alt="" width="16" height="16" />
+                <span class="tb-tool-label">书签</span>
+              </button>
+              <button
+                class="tb-tool"
+                :class="{ active: readSubtitleEnabled }"
+                :title="`朗读双语字幕：当前${readSubtitleEnabled ? '开启' : '关闭'}，点击切换（仅笔记卡片覆盖的句子显示英文原句 + 中文译文，英文在上，可拖到网页任意位置）`"
+                @click="emit('toggleReadSubtitle')"
+              >
+                <svg class="tb-tool-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="5" width="20" height="14" rx="2" />
+                  <path d="M6 10h8M6 14h5" />
+                  <path d="M17 14h1" />
+                </svg>
+                <span class="tb-tool-label">字幕</span>
+              </button>
+              <button
+                class="tb-tool"
+                :class="{ active: audioStatusVisible }"
+                :title="audioStatusVisible ? '关闭音频准备情况面板' : '查看音频准备情况'"
+                @click="emit('toggleAudioStatus')"
+              >
+                <svg class="tb-tool-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 20V10" />
+                  <path d="M10 20V4" />
+                  <path d="M16 20v-7" />
+                  <path d="M22 20H2" />
+                </svg>
+                <span class="tb-tool-label">音频</span>
+              </button>
+              <button
+                v-if="drawMode"
+                class="tb-tool"
+                :class="{ active: autoRedLine }"
+                :title="`划词自动添加红线：当前${autoRedLine ? '开启' : '关闭'}，点击切换（开启后正文划词松手即自动加线，再次划同一处取消；状态重启后保持）`"
+                @click="emit('toggleAutoRedLine')"
+              >
+                <svg class="tb-tool-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 17c1.5-2 3-2 4.5 0s3 2 4.5 0 3-2 4.5 0 3 2 4.5 0" />
+                  <path d="M8 3v6M6 4h4M6 8h4" />
+                </svg>
+                <span class="tb-tool-label">自动加线</span>
+              </button>
+              <button
+                class="tb-tool"
+                :class="{ active: autoPronounce }"
+                :title="`查词后自动发音：当前${autoPronounce ? '开启' : '关闭'}，点击切换（自动/手动查词通用）`"
+                @click="emit('toggleAutoPronounce')"
+              >
+                <svg class="tb-tool-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+                  <path v-if="autoPronounce" d="M15.5 8.5a5 5 0 0 1 0 7" />
+                  <path v-if="autoPronounce" d="M18.5 5.5a9 9 0 0 1 0 13" />
+                  <path v-if="!autoPronounce" d="m17 9 5 6m0-6-5 6" />
+                </svg>
+                <span class="tb-tool-label">自动发音</span>
+              </button>
+              <button
+                class="tb-tool"
+                :class="{ active: annotationsLandscape }"
+                :title="`批注章节横版排版（PDF）：当前${annotationsLandscape ? '开启' : '关闭'}，点击切换`"
+                @click="emit('toggleAnnotationsLandscape')"
+              >
+                <svg class="tb-tool-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="6" width="20" height="12" rx="2" />
+                  <path d="M6 10h8M6 14h5" />
+                </svg>
+                <span class="tb-tool-label">批注横版</span>
+              </button>
+            </div>
+          </template>
+        </el-dropdown>
       </template>
       <template v-else>
         <el-button size="small" @click="emit('cancelEdit')">Cancel</el-button>
@@ -216,6 +342,62 @@ function onExportCommand(command) {
   min-width: 16px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+/* 顶部栏「阅读工具」抽屉按钮 + 展开面板（原左侧浮动工具条的 6 个开关按钮移入） */
+.toolbar-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: #ebeef5;
+  flex: none;
+}
+.tools-trigger {
+  display: inline-flex;
+  align-items: center;
+}
+.tools-trigger-icon {
+  margin-right: 4px;
+  flex: none;
+}
+.tools-panel {
+  display: grid;
+  grid-template-columns: repeat(3, 68px);
+  gap: 6px;
+  padding: 8px;
+}
+.tb-tool {
+  padding: 5px 2px;
+  border: 1px solid #d4c5b0;
+  border-radius: 8px;
+  background: #fff;
+  color: #606266;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.tb-tool:hover {
+  background: #f0e8d8;
+  border-color: #8b3a2a;
+}
+.tb-tool.active {
+  background: #e6f0ff;
+  color: #409eff;
+  border-color: #409eff;
+}
+.tb-tool-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+.tb-tool-label {
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 .word-count {
   font-size: 12px;

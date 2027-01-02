@@ -44,15 +44,17 @@ const statusText = computed(() => {
 
 const previewHtml = computed(() => renderMarkdown(draft.value || ''))
 
-// 消息内容变化 / 新增时自动滚到底部
-const scrollKey = computed(() =>
-  messages.value.map((m) => `${m.id}:${m.content.length}:${m.error || ''}`).join('|') + `#${messages.value.length}`,
-)
-watch(scrollKey, () => {
+// 仅在新增消息 / 切换会话时自动滚到底部；模型生成（streaming）期间不追踪最新输出，
+// 用户可自由滚动消息区查看任意位置（内容继续追加但不回弹到底部）
+const messageIdsKey = computed(() => `${activeId.value}|${messages.value.map((m) => m.id).join(',')}`)
+function scrollToBottom() {
   nextTick(() => {
     const el = listRef.value
     if (el) el.scrollTop = el.scrollHeight
   })
+}
+watch(messageIdsKey, () => {
+  scrollToBottom()
 })
 
 function onSend() {

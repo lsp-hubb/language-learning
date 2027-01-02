@@ -27,6 +27,9 @@ const MAX_CHAT_MESSAGES = 20
 const MAX_CHAT_CONTENT = 4000
 const MAX_CHAT_TOTAL_CHARS = 12000
 const MAX_FOLLOWUP_ANSWER = 6000
+// 「解释本句」附带的本句红线标记内容：最多 20 条、每条 1000 字
+const MAX_REDLINE_TEXTS = 20
+const MAX_REDLINE_TEXT = 1000
 
 // 单任务锁：同一时刻只允许一个生成请求
 let generating = false
@@ -43,6 +46,19 @@ function isSameModel(a, b) {
 
 function clip(value, max) {
   return String(value ?? '').slice(0, max)
+}
+
+// 归一化「解释本句」的红线标记文本：仅保留非空字符串、去重，限 20 条 / 每条 1000 字
+function normalizeRedlineTexts(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  for (const item of raw) {
+    const s = clip(String(item ?? '').trim(), MAX_REDLINE_TEXT)
+    if (!s || out.includes(s)) continue
+    out.push(s)
+    if (out.length >= MAX_REDLINE_TEXTS) break
+  }
+  return out
 }
 
 function buildSystemPrompt(mode) {
@@ -136,7 +152,7 @@ function buildExplainTask({ singleWord }) {
   return lines.join('\n')
 }
 
-function buildUserPrompt({ text, paragraphText, instruction, mode }) {
+function buildUserPrompt({ text, paragraphText, instruction, mode, redlineTexts = [] }) {
   if (mode === 'translate') {
     const paraPart = paragraphText ? `所在段落（完整上下文）：\n${paragraphText}\n\n` : ''
     return `${paraPart}需要翻译的内容：\n${text}\n\n任务：请将以上内容翻译成自然、准确的中文，只输出译文；专有名词可保留原文；仅在存在确实影响理解的重要歧义时在译文后简要注明。使用 Markdown 输出。`
@@ -156,9 +172,15 @@ function buildUserPrompt({ text, paragraphText, instruction, mode }) {
   }
   if (mode === 'sentence') {
     const paraPart = paragraphText ? `所在段落（完整上下文）：\n${paragraphText}\n\n` : ''
-    return [
-      `${paraPart}当前悬停句：\n${text}`,
-      '',
+    const lines = [`${paraPart}当前悬停句：\n${text}`, '']
+    if (redlineTexts.length) {
+      lines.push(
+        '读者已用红线标出本句中的以下内容：',
+        ...redlineTexts.map((t) => `- ${t}`),
+        '',
+      )
+    }
+    lines.push(
       '请结合所在段落，对当前悬停句进行解释，按照以下结构组织回答：',
       '',
       '**1. 句意翻译**',
@@ -169,9 +191,19 @@ function buildUserPrompt({ text, paragraphText, instruction, mode }) {
       '',
       '**3. 句子结构（复杂句时）**',
       '如句子较复杂，拆解核心主干、修饰关系、从句与逻辑连接，说明各部分如何共同表达句意；简单句可省略。',
+    )
+    if (redlineTexts.length) {
+      lines.push(
+        '',
+        '**4. 红线标记内容**',
+        '针对上面列出的每一处红线标记内容，逐一解释其在句中的含义、用法或语法作用；如已在「知识点提取」中说明，可在本栏简要复述或注明对应条目，但不得遗漏任何一处红线标记内容。',
+      )
+    }
+    lines.push(
       '',
       '要求：遵循最大范围覆盖原则，优先保证知识点的完整性与学习价值，但不解释毫无学习价值的基础语法和孤立的简单词汇；解释简明扼要，不进行无关扩展；不重复原文，不编造原文没有的内容。',
-    ].join('\n')
+    )
+    return lines.join('\n')
   }
   // explain / custom
   const paraPart = paragraphText ? `所在段落（完整上下文）：\n${paragraphText}\n\n` : ''
@@ -183,10 +215,10 @@ function buildUserPrompt({ text, paragraphText, instruction, mode }) {
   return base
 }
 
-function buildMessages({ mode, text, paragraphText, instruction }) {
+function buildMessages({ mode, text, paragraphText, instruction, redlineTexts }) {
   return [
     { role: 'system', content: buildSystemPrompt(mode) },
-    { role: 'user', content: buildUserPrompt({ text, paragraphText, instruction, mode }) },
+    { role: 'user', content: buildUserPrompt({ text, paragraphText, instruction, mode, redlineTexts }) },
   ]
 }
 
@@ -292,6 +324,7 @@ export function registerAiRoutes(app) {
     let messages
     let paragraphText = ''
     let instruction = ''
+    let redlineTexts = []
     if (isFollowup) {
       const history = normalizeChatMessages(body.messages)
       if (!history || history[history.length - 1].role !== 'user') {
@@ -323,7 +356,9 @@ export function registerAiRoutes(app) {
         return res.status(400).json({ status: 'error', message: '缺少自定义问题' })
       }
       paragraphText = clip(body.context?.paragraphText, MAX_CONTEXT_TEXT).trim()
-      messages = buildMessages({ mode, text: clip(text, MAX_TEXT), paragraphText, instruction })
+      // 「解释本句」可附带本句中被红线标记的内容（其它模式忽略该字段）
+      redlineTexts = mode === 'sentence' ? normalizeRedlineTexts(body.redlineTexts) : []
+      messages = buildMessages({ mode, text: clip(text, MAX_TEXT), paragraphText, instruction, redlineTexts })
     }
 
     if (generating) {

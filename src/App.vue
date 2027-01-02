@@ -256,6 +256,7 @@ function onVerified() {
   overflow: hidden;
 }
 .side-panel {
+  position: relative;
   flex: 0 0 var(--side-panel-w);
   width: var(--side-panel-w);
   height: 100vh;

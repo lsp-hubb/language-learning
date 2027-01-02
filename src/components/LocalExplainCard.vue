@@ -3,12 +3,17 @@
 import { ref, computed, onUnmounted } from 'vue'
 import { renderMarkdown } from '@/utils/markdown'
 import { copyText } from '@/utils/clipboard'
+import { useFontSize } from '@/composables/useFontSize'
 import AiFollowupThread from '@/components/AiFollowupThread.vue'
 
 const props = defineProps({
   record: { type: Object, required: true },
 })
 const emit = defineEmits(['stop', 'retry', 'remove', 'followup', 'stop-followup'])
+
+// 卡片文字字号跟随正文工具栏 A− / A+ 设置（与正文完全同号），其余文字按 em 等比缩放
+const { fontSize } = useFontSize()
+const cardStyle = computed(() => ({ '--le-fs': `${fontSize.value}px` }))
 
 const copied = ref(false)
 // 引用区（选中内容 / 段落原文）默认折叠为单行，点击展开 / 收起
@@ -41,7 +46,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="le-card">
+  <div class="le-card" :style="cardStyle">
     <div class="le-head">
       <span class="le-title">{{ headerTitle }}</span>
       <span class="le-sub">本地模型</span>
@@ -111,7 +116,7 @@ onUnmounted(() => {
   border-radius: 12px;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
   color: #1e293b;
-  font-size: 13px;
+  font-size: var(--le-fs, 16px);
   overflow: hidden;
 }
 .le-head {
@@ -123,7 +128,7 @@ onUnmounted(() => {
   background: #f8fafc;
   flex: 0 0 auto;
 }
-.le-title { font-weight: 700; font-size: 13px; color: #334155; }
+.le-title { font-weight: 700; font-size: 1em; color: #334155; }
 .le-sub {
   font-size: 11px;
   color: #64748b;
@@ -157,7 +162,7 @@ onUnmounted(() => {
   flex: 0 0 auto;
   background: #fffbeb;
   border-bottom: 1px solid #fde68a;
-  font-size: 12px;
+  font-size: 0.92em;
   color: #92400e;
 }
 .le-quote-toggle {
@@ -199,18 +204,15 @@ onUnmounted(() => {
 .le-quote.open .le-quote-arrow { transform: rotate(180deg); }
 .le-quote-body {
   padding: 0 12px 8px;
-  max-height: 70px;
-  overflow-y: auto;
   overflow-wrap: break-word;
   line-height: 1.5;
   white-space: pre-wrap;
   user-select: text;
 }
+/* 回答正文不限制高度：随内容自然展开，由外层列表滚动 */
 .le-body {
   flex: 1 1 auto;
   min-height: 48px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   padding: 10px 12px;
   line-height: 1.65;
 }
@@ -220,7 +222,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   color: #64748b;
-  font-size: 12px;
+  font-size: 0.92em;
   padding: 6px 0;
 }
 .le-spinner {
@@ -237,7 +239,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 10px;
   color: #dc2626;
-  font-size: 12px;
+  font-size: 0.92em;
   padding: 4px 0;
 }
 .le-retry {
@@ -287,12 +289,12 @@ onUnmounted(() => {
   line-height: 1.4;
   color: #0f172a;
 }
-.le-md :deep(h1) { font-size: 16px; }
-.le-md :deep(h2) { font-size: 15px; }
-.le-md :deep(h3) { font-size: 14px; }
+.le-md :deep(h1) { font-size: 1.23em; }
+.le-md :deep(h2) { font-size: 1.15em; }
+.le-md :deep(h3) { font-size: 1.08em; }
 .le-md :deep(h4),
 .le-md :deep(h5),
-.le-md :deep(h6) { font-size: 13px; }
+.le-md :deep(h6) { font-size: 1em; }
 .le-md :deep(strong) { font-weight: 700; color: #0f172a; }
 .le-md :deep(em) { font-style: italic; }
 .le-md :deep(del) { text-decoration: line-through; color: #94a3b8; }
@@ -301,7 +303,7 @@ onUnmounted(() => {
 .le-md :deep(li) { margin: 2px 0; }
 .le-md :deep(code) {
   font-family: Consolas, 'Courier New', monospace;
-  font-size: 12px;
+  font-size: 0.92em;
   background: #f1f5f9;
   color: #b91c1c;
   padding: 1px 4px;
@@ -314,13 +316,14 @@ onUnmounted(() => {
   color: #e2e8f0;
   border-radius: 8px;
   overflow-x: auto;
+  font-size: 0.92em;
   line-height: 1.5;
 }
 .le-md :deep(pre code) {
   background: transparent;
   color: inherit;
   padding: 0;
-  font-size: 12px;
+  font-size: 1em;
 }
 .le-md :deep(blockquote) {
   margin: 6px 0;
@@ -334,7 +337,7 @@ onUnmounted(() => {
   border-collapse: collapse;
   width: 100%;
   margin: 6px 0 8px;
-  font-size: 12px;
+  font-size: 0.92em;
 }
 .le-md :deep(th),
 .le-md :deep(td) {

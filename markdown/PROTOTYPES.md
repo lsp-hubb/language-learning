@@ -113,7 +113,7 @@
 
 - `SINGLE_WORD_RE = /^[a-z]+(?:-[a-z]+)?$/`：仅单个单词参与。判词用的 `normalizedSel` 与查词侧 `lookupForAnnotation` 同样剥掉非 `[a-z\s-]` 字符（`intact.` → `intact`），否则带句点的选区会被误判为非单词、不弹面板。
 - E/W 创建批注时挂起 `protoPickWait = { annId, word, baseX, baseY }`，等查词结果返回；`maybeOpenPrototypePicker()` 只取与本次标注词一致的结果，命中原型词则弹面板 (`[result, ...result.prototypes]`)，并取消普通自动填充。
-- 面板定位与自动查词卡片共用 `src/utils/floatingCardPos.js` 的 `computeFloatingPos()`（贴边 / 下方放不下翻上方 / 贴顶）：基准点 `baseX/baseY` 在 `createAnnotation()` 清空选区前从选区矩形取好（与自动查词卡片同源的选词位置），首帧用估算高度、渲染后用真实尺寸二次校正。
+- 面板定位与自动查词卡片 / 批注详情卡片共用 `src/utils/floatingCardPos.js` 的 `computeFloatingPos()`（贴边 / **底部放不下一律翻到选区上方** / 上方也不够则贴顶且仍保持 `placeAbove` 箭头朝下，绝不退回底部被裁切；翻上时按 `anchorPad ≈ 1.6×字号` 额外让出锚点整行，不压住被标注单词）：基准点 `baseX/baseY` 在 `createAnnotation()` 清空选区前从选区矩形取好（与自动查词卡片同源的选词位置），首帧用估算高度、渲染后用真实尺寸二次校正。
 - 查词结果可能早于批注 id 返回，故 `createAnnotation()` 返回新批注 id，并在 Promise 完成后主动再判一次，解决竞态。
 - 面板出现时立即 `closeWordCard()` + `closeAnnotationCard()` 收起自动查词卡片与批注卡片；`useAnnotations` 的 `shouldShowCard` 门控阻止 `createAnnotation()` 的延迟弹批注卡片抢在面板上。
 - 取消本次标注：面板 `pending` 为 true（等待点选）时，点面板外任意处（document `mousedown` 捕获阶段 `onProtoPickOutside`）、点面板 ✕、按 Esc 三者一致，均走 `cancelPrototypePick()` 删除 E/W 刚建的空批注（正文 + 数据库，当作这次标注没发生）；点选注入前先清 `pending`，避免注入后点面板外误删。点选条目走 `injectPrototypePick()` → `buildNoteFromLookup()` 注入批注，随后延时 100ms（等 note 更新触发正文 `.annotated` DOM 重渲染后再按 `data-annot-id` 定位，必要时兜底重试一次）恢复批注卡片显示刚注入的释义，自动查词卡片保持关闭；Esc 优先关闭面板。
@@ -129,13 +129,15 @@
 - 译文含「（人名）」；
 - 音译名强特征：`X语姓氏`（如「英语姓氏」）、`用作男/女/人名`（如「也用作男子名」）、`通常写作 Xxx，首字母大写`；
 - 带冒号的人名 / 姓氏标签：`人名：` 或 `姓氏：`（如 `n. （英）人名：Shirk，舍克`）；
-- 新版大写 / 无冒号标签与多国别音译：`（Borne，大写）` 括号提示、`人名（姓氏）` / `姓氏（人名）`，或「人名 / 姓氏 / 大写」与多国别音译 `（德、西、法）博尔内` 同现（如 `n. （Borne，大写）人名（姓氏），（德、西、法）博尔内`）。
+- 新版大写 / 无冒号标签与多国别音译：`（Borne，大写）` 括号提示、`人名（姓氏）` / `姓氏（人名）` / `人名（男子名）`，或「人名 / 姓氏 / 大写」与多国别音译 `（德、西、法）博尔内` 同现（如 `n. （Borne，大写）人名（姓氏），（德、西、法）博尔内`）；
+- 英文专名括号或单国别音译 + 分号：`（Ardu）人名；（意）阿尔杜`（对应 `arduous` 的原型候选 `ardu`，旧规则只认 `人名：` 冒号与多国别音译，故漏网）、`（英）人名；阿尔杜`、`（Ardu）男子名；（意）阿尔杜`、`人名；（意）阿尔杜`。
+- 此外 `parseYoudaoResult()` 对无释义时的 `translation` 段落回退也执行同套人名过滤，`extractYoudaoDefs()` 剥离 `span.trans` 内嵌标签并跳过空译文，防止仅人名释义借回退通道漏进原型词区。
 
-刻意**不单独匹配「姓氏」二字**，也不匹配无冒号的「姓氏」标签，避免误删 `surname = "姓，姓氏"` 这类正常释义。过滤后若目标词只剩音标，前端按「仅人名意思」规则隐藏词条。
+刻意**不单独匹配「姓氏」二字**，也不匹配无冒号的「姓氏」标签（`人名/姓氏 + 分号或逗号 + 音译` 才有音译强特征），避免误删 `surname = "姓，姓氏"` 这类正常释义。过滤后若目标词只剩音标，前端按「仅人名意思」规则隐藏词条。
 
 ## 六、测试与验证
 
-- 单测：`npx vitest run server/wordPrototypes.test.js`（18 项）、`server/youdaoParser.test.js`（14 项，含人名过滤）。
+- 单测：`npx vitest run server/wordPrototypes.test.js`（18 项）、`server/youdaoParser.test.js`（16 项，含人名过滤与 `（Ardu）人名；（意）阿尔杜` 用例）。
 - 语法：`node --check server/wordPrototypes.js`、`node --check server/index.js`。
 - 构建：`npm run build`。
-- 手动自测（需重启后端）：查 `industries` 确认 `industry` 排在 `industrie` 前；查 `traversing` 确认原型词区无 `travers`；查 `travers` 确认目标词条目隐藏但原型词区保留；右键复制 / 悬停音标发音 / E/W 选择面板。
+- 手动自测（需重启后端）：查 `industries` 确认 `industry` 排在 `industrie` 前；查 `traversing` 确认原型词区无 `travers`；查 `arduous` 确认原型词区无 `ardu`（`n. （Ardu）人名；（意）阿尔杜` 已过滤）；查 `travers` 确认目标词条目隐藏但原型词区保留；右键复制 / 悬停音标发音 / E/W 选择面板。

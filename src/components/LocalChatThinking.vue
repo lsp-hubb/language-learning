@@ -1,7 +1,8 @@
 <script setup>
 // 本地聊天的思考过程折叠块（参考元宝 / 深度思考样式）：
-// 思考中展开并滚动，回答开始输出或生成结束后自动收起，点击标题可手动展开 / 收起回看
-import { computed, ref, watch, nextTick } from 'vue'
+// 思考中展开、回答开始输出或生成结束后自动收起，点击标题可手动展开 / 收起回看；
+// 思考内容生成时不自动跟随滚动到底部（保持用户当前阅读位置，不追踪最新输出）
+import { computed, ref, watch } from 'vue'
 
 const props = defineProps({
   thinking: { type: String, default: '' },
@@ -35,16 +36,6 @@ watch(
   () => props.streaming,
   (now, prev) => {
     if (prev && !now) open.value = false
-  },
-)
-watch(
-  () => props.thinking,
-  () => {
-    if (!open.value) return
-    nextTick(() => {
-      const el = bodyRef.value
-      if (el) el.scrollTop = el.scrollHeight
-    })
   },
 )
 </script>

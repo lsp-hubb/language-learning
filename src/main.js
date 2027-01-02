@@ -22,6 +22,9 @@ const app = createApp({
 
 app.use(createPinia())
 app.use(router)
-app.use(ElementPlus, { locale: zhCn })
+// Element Plus 浮层（ElMessage 左上角消息 / ElMessageBox 确认框 / 下拉菜单）默认 z-index 起点 2000，
+// 文章页两侧常驻侧栏 .side-panel 为 z-index:9000，会把左上角消息提示等整块盖住；
+// 这里把 Element Plus 全局 z-index 起点提到 10000（高于侧栏与批注/查词交互层 9997~9999）。
+app.use(ElementPlus, { locale: zhCn, zIndex: 10000 })
 
 app.mount('#app')

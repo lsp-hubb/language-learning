@@ -293,11 +293,18 @@ function _blocks() {
   if (!container) return []
   return Array.from(container.querySelectorAll('.reader-title, .para-block'))
 }
+// 文本测量根：.para-block 只取正文段落 .article-para，排除段下中文翻译区 .para-translation
+// （翻译区仅阅读、不参与红线锚点 / 选区加线）；.reader-title 等无 .article-para 的块取块自身。
+function _textRoot(block) {
+  return block?.querySelector?.('.article-para') || block
+}
 // ===== 文本区间锚点：像批注一样按「段落 + 字符起止」记忆位置 =====
 // 每次渲染用 Range 重新量出该行矩形，字号 / 换行 / 侧栏变化都能跟随；不再保留像素锚点。
 function _offsetInBlock(block, node, offset) {
+  const root = _textRoot(block)
+  if (!root || (!root.contains(node) && root !== node)) return null
   const pre = document.createRange()
-  pre.selectNodeContents(block)
+  pre.selectNodeContents(root)
   try {
     pre.setEnd(node, offset)
     return pre.toString().length
@@ -312,20 +319,21 @@ function _selectionCharRects(range, blocks, cr) {
   if (range.toString().length > 2000) return chars
   for (let pIdx = 0; pIdx < blocks.length; pIdx++) {
     const block = blocks[pIdx]
-    if (!range.intersectsNode(block)) continue
-    const total = block.textContent.length
+    const root = _textRoot(block)
+    if (!root || !range.intersectsNode(root)) continue
+    const total = root.textContent.length
     let s = 0
     let e = total
-    if (block === range.startContainer || block.contains(range.startContainer)) {
+    if (root === range.startContainer || root.contains(range.startContainer)) {
       const v = _offsetInBlock(block, range.startContainer, range.startOffset)
       if (v != null) s = v
     }
-    if (block === range.endContainer || block.contains(range.endContainer)) {
+    if (root === range.endContainer || root.contains(range.endContainer)) {
       const v = _offsetInBlock(block, range.endContainer, range.endOffset)
       if (v != null) e = v
     }
     if (e <= s) continue
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false)
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false)
     const charRange = document.createRange()
     let node
     let nodeStart = 0
@@ -375,7 +383,7 @@ function _textLineGeom(t) {
   if (!t || !c || t.start == null || t.end == null) return null
   const block = _blocks()[t.pIdx]
   if (!block) return null
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false)
+  const walker = document.createTreeWalker(_textRoot(block), NodeFilter.SHOW_TEXT, null, false)
   let node
   let nodeStart = 0
   let startNode
@@ -527,6 +535,12 @@ function collectSelectionLines() {
   const root = range.commonAncestorContainer
   const rootEl = root?.nodeType === 1 ? root : root?.parentElement
   if (!rootEl?.closest('.reader-content') || rootEl.closest('.side-panel, .note-root')) return
+  // 段下中文翻译区仅阅读：选区起止 / 公共祖先落在翻译区内时不参与红线加线（r 键 / 自动加线）
+  const inTranslation = (n) => {
+    const el = n?.nodeType === 1 ? n : n?.parentElement
+    return !!(el?.closest?.('.para-translation'))
+  }
+  if (inTranslation(range.startContainer) || inTranslation(range.endContainer)) return
 
   const cr = c.getBoundingClientRect()
   const blocks = _blocks()
@@ -738,7 +752,7 @@ function onAutoLineMouseUp(e) {
 function _rangeForTextAnchor(t) {
   const block = _blocks()[t.pIdx]
   if (!block) return null
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false)
+  const walker = document.createTreeWalker(_textRoot(block), NodeFilter.SHOW_TEXT, null, false)
   let node
   let nodeStart = 0
   let startNode

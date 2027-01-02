@@ -23,13 +23,18 @@ function makeId(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
 }
 
-function makeRecord({ mode = 'explain', text, paragraphText = '' } = {}) {
+function makeRecord({ mode = 'explain', text, paragraphText = '', articleId = '', articleTitle = '', redlineTexts = [] } = {}) {
   const now = Date.now()
   return {
     id: makeId('exp'),
     mode,
     text: String(text || '').trim(),
     paragraphText: String(paragraphText || ''),
+    // 所属文章（会话栏按文章分组：一级文章、二级对话）
+    articleId: String(articleId || ''),
+    articleTitle: String(articleTitle || ''),
+    // 「解释本句」时本句中被红线标记的内容（随记录持久化，重试时一并重发）
+    redlineTexts: sanitizeRedlineTexts(redlineTexts),
     answer: '',
     error: '',
     stopped: false,
@@ -43,11 +48,28 @@ function makeRecord({ mode = 'explain', text, paragraphText = '' } = {}) {
 }
 
 function requestPayload(rec) {
-  return {
+  const payload = {
     mode: rec.mode === 'summarize' ? 'summarize' : rec.mode === 'sentence' ? 'sentence' : 'explain',
     text: rec.text,
     context: { paragraphText: rec.paragraphText || '' },
   }
+  if (rec.mode === 'sentence' && Array.isArray(rec.redlineTexts) && rec.redlineTexts.length) {
+    payload.redlineTexts = rec.redlineTexts
+  }
+  return payload
+}
+
+// 红线标记文本列表：仅保留非空字符串，最多 20 条、每条 1000 字（与后端上限一致）
+function sanitizeRedlineTexts(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  for (const item of raw) {
+    const s = String(item ?? '').trim().slice(0, 1000)
+    if (!s || out.includes(s)) continue
+    out.push(s)
+    if (out.length >= 20) break
+  }
+  return out
 }
 
 // 仅把已正常完成的追问轮次带入上下文（失败、停止、生成中的不参与）
@@ -81,11 +103,20 @@ function sanitizeFollowups(raw) {
 }
 
 function sanitizeRecord(raw) {
-  const base = makeRecord({ mode: raw.mode, text: raw.text, paragraphText: raw.paragraphText })
+  const base = makeRecord({
+    mode: raw.mode,
+    text: raw.text,
+    paragraphText: raw.paragraphText,
+    articleId: raw.articleId,
+    articleTitle: raw.articleTitle,
+  })
   return {
     ...base,
     id: typeof raw.id === 'string' && raw.id ? raw.id : base.id,
     mode: raw.mode === 'summarize' ? 'summarize' : raw.mode === 'sentence' ? 'sentence' : 'explain',
+    articleId: typeof raw.articleId === 'string' ? raw.articleId : '',
+    articleTitle: typeof raw.articleTitle === 'string' ? raw.articleTitle : '',
+    redlineTexts: sanitizeRedlineTexts(raw.redlineTexts),
     answer: typeof raw.answer === 'string' ? raw.answer : '',
     error: typeof raw.error === 'string' ? raw.error : '',
     stopped: !!raw.stopped,
@@ -133,6 +164,9 @@ function cleanForSave() {
       mode: r.mode,
       text: r.text,
       paragraphText: r.paragraphText || '',
+      articleId: r.articleId || '',
+      articleTitle: r.articleTitle || '',
+      redlineTexts: sanitizeRedlineTexts(r.redlineTexts),
       answer: r.answer || '',
       error: r.error || '',
       stopped: !!r.stopped,
@@ -221,10 +255,10 @@ async function run(rec) {
 }
 
 // 新建一条释义会话并立即请求；返回该记录的响应式代理
-function explain({ mode = 'explain', text, paragraphText = '' } = {}) {
+function explain({ mode = 'explain', text, paragraphText = '', articleId = '', articleTitle = '', redlineTexts = [] } = {}) {
   const clean = String(text || '').trim()
   if (!clean) return null
-  records.value.unshift(makeRecord({ mode, text: clean, paragraphText }))
+  records.value.unshift(makeRecord({ mode, text: clean, paragraphText, articleId, articleTitle, redlineTexts }))
   activeNonce.value++
   // 取数组内响应式代理对象，后续增量修改才能触发视图更新
   const live = records.value[0]
@@ -350,10 +384,8 @@ function stopFollowup(recordId, followupId) {
   scheduleSave()
 }
 
-function removeRecord(id) {
-  const idx = records.value.findIndex((r) => r.id === id)
-  if (idx < 0) return
-  const rec = records.value[idx]
+// 中止某条会话的主回答与其全部追问（删除 / 分组删除共用）
+function abortRecord(rec) {
   for (const f of rec.followups || []) {
     const key = `${rec.id}::${f.id}`
     const ctrl = controllers.get(key)
@@ -361,13 +393,47 @@ function removeRecord(id) {
       ctrl.abort()
       controllers.delete(key)
     }
+    if (f.streaming) {
+      f.streaming = false
+      f.stopped = true
+    }
   }
-  stopRecord(id)
+  const ctrl = controllers.get(rec.id)
+  if (ctrl) {
+    rec.token++
+    ctrl.abort()
+    controllers.delete(rec.id)
+  }
+  if (rec.streaming) {
+    rec.streaming = false
+    rec.stopped = true
+  }
+}
+
+function removeRecord(id) {
+  const idx = records.value.findIndex((r) => r.id === id)
+  if (idx < 0) return
+  const rec = records.value[idx]
+  abortRecord(rec)
   records.value.splice(idx, 1)
   if (activeId.value === id) {
     activeId.value = sortByUpdatedDesc(records.value)[0]?.id || ''
   }
   scheduleSave()
+}
+
+// 按文章整组删除（会话栏一级文章行上的删除）：articleId 传空串表示「未关联文章」组
+function removeByArticle(articleId) {
+  const key = String(articleId || '')
+  const targets = records.value.filter((r) => (r.articleId || '') === key)
+  if (!targets.length) return 0
+  for (const rec of targets) abortRecord(rec)
+  records.value = records.value.filter((r) => (r.articleId || '') !== key)
+  if (!records.value.some((r) => r.id === activeId.value)) {
+    activeId.value = sortByUpdatedDesc(records.value)[0]?.id || ''
+  }
+  scheduleSave()
+  return targets.length
 }
 
 function clearRecords() {
@@ -406,6 +472,7 @@ export function useAiExplain() {
     stopRecord,
     retryRecord,
     removeRecord,
+    removeByArticle,
     clearRecords,
     askFollowup,
     stopFollowup,

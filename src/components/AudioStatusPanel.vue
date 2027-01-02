@@ -203,13 +203,15 @@ function formatSize(bytes) {
 <style scoped>
 .audio-status-panel {
   position: fixed;
-  left: 72px;
+  /* 贴左侧笔记面板右缘（--side-panel-w 由 App.vue .article-layout 定义）；原来固定 left:72px，
+     三栏常驻布局下会被左侧笔记面板整块盖住。z-index 同时提到侧栏(9000)之上，窄屏也不被遮挡 */
+  left: calc(var(--side-panel-w, 0px) + 72px);
   top: 50%;
   transform: translateY(-50%);
   width: 360px;
   max-height: 80vh;
   overflow-y: auto;
-  z-index: 1100;
+  z-index: 9600;
   padding: 14px 16px 16px;
   background: #fffdf8;
   border: 1px solid #d4c5b0;

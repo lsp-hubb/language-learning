@@ -14,8 +14,10 @@ import { scrollToReaderHit } from '@/utils/selectionText'
 import { useArticleSearch, highlightedSnippet, normalizeQuery } from '@/composables/useArticleSearch'
 import { notifyError } from '@/utils/feedback'
 import { useTimer } from '@/composables/useTimer'
+import { useFontSize } from '@/composables/useFontSize'
 import { useRedLine } from '@/composables/useRedLine'
 import { useWordLookup } from '@/composables/useWordLookup'
+import { autoPronounce } from '@/composables/useWordTts'
 import { useAnnotations } from '@/composables/useAnnotations'
 import { useAiExplain } from '@/composables/useAiExplain'
 import ArticleToolbar from '@/components/ArticleToolbar.vue'
@@ -105,8 +107,7 @@ const contentReadyTick = ref(0)
 // 只改标题、或仅换行 / 空白差异不触发。进入编辑时归零——编辑期间阅读器被卸载，
 // 取消编辑后重新挂载时会读到最新值，归零可避免把上次保存的标记误用到本次。
 const audioForceTick = ref(0)
-// 批注章节横版（仅影响 PDF 中「批注」一节）：开关在 ArticleReader 左侧工具条，
-// 值传给 ArticleToolbar 内的 PdfExportButton
+// 批注章节横版（仅影响 PDF 中「批注」一节）：开关在顶部工具栏，值同时传给 PdfExportButton
 const annotationsLandscape = ref(true)
 
 const paragraphs = computed(() => {
@@ -163,6 +164,10 @@ const {
   closeHoverCard,
 } = useWordLookup()
 const { timerDisplay, toggleTimer } = useTimer()
+// 阅读字号：正文工具栏 A− / A+（持久化 localStorage['fontSize']，与 AI 释义卡片共享同一设置）
+const { fontSize, changeFontSize } = useFontSize()
+// 浮动卡片翻到上方时避让选词/标注所在整行（约 1.6 倍字号）
+const cardAnchorPad = computed(() => Math.round(fontSize.value * 1.6))
 const {
   annotations,
   annotToolbarVisible,
@@ -315,12 +320,25 @@ async function annotateFromClipboard(type, color) {
 // ===== AI 释义（右键浮动栏「AI」/ 无选区工具条「解释本句」「总结该段」）=====
 // 结果统一显示在右侧独立「AI 释义」站点的列表中（见 useAiExplain / AiExplainPanel），不再使用浮动卡片
 const { explain: explainWithAi } = useAiExplain()
+// 释义会话按文章分组（会话栏一级文章、二级对话），带上当前文章 id 与标题快照
+function aiArticleRef() {
+  return { articleId: String(route.params.id || ''), articleTitle: article.value?.title || '' }
+}
 function openAiExplain() {
   const sel = pendingSelection.value || lastSelection.value
   if (!sel?.text) return
   const paragraphText = paragraphs.value[sel.paragraphIndex] || ''
-  explainWithAi({ mode: 'explain', text: sel.text, paragraphText })
+  explainWithAi({ mode: 'explain', text: sel.text, paragraphText, ...aiArticleRef() })
   annotToolbarVisible.value = false
+  closeWordCard()
+  cancelHoverLookup()
+}
+// 批注栏 🔊「朗读选中内容」：复用 ArticleReader 的 Edge TTS 实例在线合成并播放当前选区；
+// 与高亮/下划线/AI 不同，点发音不收起批注栏，方便继续播或点其它按钮
+function speakSelectedText() {
+  const sel = pendingSelection.value || lastSelection.value
+  if (!sel?.text?.trim()) return
+  readerRef.value?.speakSelection?.(sel.text)
   closeWordCard()
   cancelHoverLookup()
 }
@@ -328,25 +346,51 @@ function openAiExplain() {
 function openAiSummarize(payload) {
   const text = String(payload?.text || '').trim()
   if (!text) return
-  explainWithAi({ mode: 'summarize', text })
+  explainWithAi({ mode: 'summarize', text, ...aiArticleRef() })
   annotToolbarVisible.value = false
   closeWordCard()
   cancelHoverLookup()
 }
 // 无选区右键工具条「解释本句」：发送整段原文作为上下文，以 sentence 模式解释当前悬停句
+// （本句中被红线标记的内容由 ArticleReader 收集后随 redlineTexts 一并发送给 AI 解释）
 function openAiExplainSentence(payload) {
   const sentence = String(payload?.sentence || '').trim()
   if (!sentence) return
   const paragraphText = String(payload?.paragraphText || '').trim()
-  explainWithAi({ mode: 'sentence', text: sentence, paragraphText })
+  const redlineTexts = Array.isArray(payload?.redlineTexts)
+    ? payload.redlineTexts.map((s) => String(s || '').trim()).filter(Boolean)
+    : []
+  explainWithAi({ mode: 'sentence', text: sentence, paragraphText, redlineTexts, ...aiArticleRef() })
   annotToolbarVisible.value = false
   closeWordCard()
   cancelHoverLookup()
 }
 const annotationBridge = inject('annotationBridge', null)
 const readerRef = ref(null) // 阅读器实例：红线镜像需要读写覆盖层 strokes
+
+// 原阅读区左侧工具条的 6 个按钮已移入顶部工具栏；开关实体仍在 ArticleReader / useWordTts，
+// 这里只做状态桥接（computed 读 expose 的 ref，方法转发到 readerRef）
+const readSubtitleEnabled = computed(() => !!readerRef.value?.readSubtitleEnabled)
+const audioStatusVisible = computed(() => !!readerRef.value?.audioStatusVisible)
+const autoRedLine = computed(() => !!readerRef.value?.autoRedLine)
+function toggleReadSubtitle() {
+  readerRef.value?.toggleReadSubtitle?.()
+}
+function toggleAudioStatus() {
+  readerRef.value?.toggleAudioStatus?.()
+}
+function toggleAutoRedLine() {
+  readerRef.value?.toggleAutoRedLine?.()
+}
+function toggleAutoPronounce() {
+  autoPronounce.value = !autoPronounce.value
+}
+// 就地更新桥接对象（而非每次重建引用）：HMR 热更新时旧实例卸载不会把新实例的桥接清空，
+// NotePanel 的镜像批注与红线也不会因此短暂消失
+let bridge = null
 if (annotationBridge) {
-  annotationBridge.value = {
+  bridge = annotationBridge.value || (annotationBridge.value = {})
+  Object.assign(bridge, {
     annotations,
     recentAnnotId,
     paragraphs,
@@ -381,6 +425,25 @@ if (annotationBridge) {
       if (!pos) pos = findTextInParagraphs(text)
       return annotateAt(pos, type, color, autoFill, note, noteAnchor)
     },
+    // 笔记区词汇项右键：先复制词汇，再由 NotePanel 调本方法在鼠标位置打开正文批注工具栏；
+    // 仅当正文内有选区（锚点 / 焦点都在 .reader-body 内）且能换算成段落偏移时打开，返回是否成功。
+    openBodyAnnotToolbar(x, y) {
+      const sel = window.getSelection?.()
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return false
+      const inReader = (n) => {
+        const el = n?.nodeType === 1 ? n : n?.parentElement
+        return !!(el?.closest?.('.reader-body'))
+      }
+      if (!inReader(sel.anchorNode) || !inReader(sel.focusNode)) return false
+      const offsets = getSelectionOffsets(paragraphs)
+      if (!offsets || !offsets.text || offsets.text.length < 1) return false
+      pendingSelection.value = offsets
+      lastSelection.value = offsets
+      annotToolbarPos.value = { x: Math.round(x), y: Math.round(y) - 24 }
+      annotToolbarEnabled.value = true
+      annotToolbarVisible.value = true
+      return true
+    },
     // 供笔记侧在指定坐标弹出批注卡片（笔记面板里那个词的下方）
     showCardAt(annotation, x, y, autoFill = false) {
       // 锁定：否则鼠标停在英文行上会在 200ms 后把卡片切回主批注
@@ -407,20 +470,14 @@ if (annotationBridge) {
     redlines: computed(() => readerRef.value?.redlines || []),
     addRedLineRange: (pos) => readerRef.value?.addRedLineRange?.(pos) || false,
     deleteRedLineGroup: (groupId) => readerRef.value?.deleteRedLineGroup?.(groupId) || false,
-  }
+  })
 }
 onUnmounted(() => {
-  if (annotationBridge) annotationBridge.value = null
+  if (annotationBridge && annotationBridge.value === bridge) annotationBridge.value = null
 })
 
 // ===== PDF 导出用的文章视图 =====
 // 导出按钮直接使用当前 article；正文归一在 PdfExportButton 里与阅读器对齐。
-
-const fontSize = ref(+(localStorage.getItem('fontSize') || 16))
-function changeFontSize(delta) {
-  fontSize.value = Math.max(12, Math.min(32, fontSize.value + delta))
-  localStorage.setItem('fontSize', fontSize.value)
-}
 
 // ===== 编辑状态 =====
 const isEditing = ref(false)
@@ -625,7 +682,7 @@ function maybeOpenPrototypePicker() {
   protoPickWait = null
   if (!result.prototypes?.length || !SINGLE_WORD_RE.test(result.word.toLowerCase())) return false
   // 与自动查词卡片同一套定位：基准点为选词位置（标注时已保存），首帧估算、渲染后按真实尺寸精算
-  const pos = computeFloatingPos(baseX, baseY, { maxWidth: 320 })
+  const pos = computeFloatingPos(baseX, baseY, { maxWidth: 320, anchorPad: cardAnchorPad.value })
   protoPick.value = {
     visible: true,
     pending: true,
@@ -642,7 +699,11 @@ function maybeOpenPrototypePicker() {
   nextTick(() => {
     if (!protoPickRef.value || !protoPick.value.visible) return
     const r = protoPickRef.value.getBoundingClientRect()
-    const exact = computeFloatingPos(baseX, baseY, { width: r.width, height: r.height })
+    const exact = computeFloatingPos(baseX, baseY, {
+      width: r.width,
+      height: r.height,
+      anchorPad: cardAnchorPad.value,
+    })
     protoPick.value = { ...protoPick.value, x: exact.x, y: exact.y }
   })
   return true
@@ -1074,6 +1135,11 @@ onUnmounted(() => {
         :article="article"
         :annotations="annotations"
         :annotations-landscape="annotationsLandscape"
+        :draw-mode="drawMode"
+        :read-subtitle-enabled="readSubtitleEnabled"
+        :audio-status-visible="audioStatusVisible"
+        :auto-red-line="autoRedLine"
+        :auto-pronounce="autoPronounce"
         @back="goBack"
         @start-edit="startEdit"
         @cancel-edit="cancelEdit"
@@ -1083,6 +1149,12 @@ onUnmounted(() => {
         @toggle-auto-word="toggleAutoWord"
         @toggle-hover-word="toggleHoverWord"
         @change-font-size="changeFontSize"
+        @toggle-bookmarks="toggleBookmarks"
+        @toggle-read-subtitle="toggleReadSubtitle"
+        @toggle-audio-status="toggleAudioStatus"
+        @toggle-auto-red-line="toggleAutoRedLine"
+        @toggle-auto-pronounce="toggleAutoPronounce"
+        @toggle-annotations-landscape="annotationsLandscape = !annotationsLandscape"
       />
       <template v-if="article">
         <ArticleReader
@@ -1095,7 +1167,6 @@ onUnmounted(() => {
           :article-id="route.params.id"
           :content-ready-tick="contentReadyTick"
           :audio-force-tick="audioForceTick"
-          :annotations-landscape="annotationsLandscape"
           :font-size="fontSize"
           :scroll-top="savedScrollPos"
           :hover-lookup-enabled="hoverLookupEnabled"
@@ -1106,8 +1177,6 @@ onUnmounted(() => {
           @annot-mouse-leave="onAnnotMouseLeave"
           @annot-click="onAnnotClick"
           @scroll-away="onReaderScrollAway"
-          @toggle-bookmarks="toggleBookmarks"
-          @toggle-annotations-landscape="annotationsLandscape = !annotationsLandscape"
           @contextmenu="onReaderContextMenu"
           @read-stats="readStats = $event"
           @summarize="openAiSummarize"
@@ -1134,6 +1203,7 @@ onUnmounted(() => {
       :position="annotToolbarPos"
       @highlight="annotateFromClipboard('highlight', '#FFEB3B')"
       @underline="annotateFromClipboard('underline', '#e74c3c')"
+      @speak="speakSelectedText"
       @ai="openAiExplain"
     />
     <WordCard
@@ -1141,6 +1211,7 @@ onUnmounted(() => {
       :result="wordResult"
       :visible="showWordCard"
       :position="wordCardPos"
+      :anchor-pad="cardAnchorPad"
       :retry="retryLookup"
       @close="closeWordCard"
       @retry="retryLookup"
@@ -1151,6 +1222,7 @@ onUnmounted(() => {
       :result="hoverResult"
       :visible="showHoverCard"
       :position="hoverCardPos"
+      :anchor-pad="cardAnchorPad"
       :auto-play="false"
       @close="closeHoverCard"
       @card-mouse-enter="onHoverCardEnter"
@@ -1166,6 +1238,7 @@ onUnmounted(() => {
       :annotation="activeAnnotation || {}"
       :visible="annotCardVisible"
       :position="annotCardPos"
+      :anchor-pad="cardAnchorPad"
       :start-editing="immediateEdit"
       @close="closeAnnotationCard"
       @save="saveAnnotationNote"

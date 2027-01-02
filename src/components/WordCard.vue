@@ -13,6 +13,8 @@ const props = defineProps({
   retry: { type: Function, default: null },
   // 悬停查词复用本卡片但禁止自动发音，避免鼠标扫过时频繁出声
   autoPlay: { type: Boolean, default: true },
+  // 翻到上方时避让锚点整行的高度（随正文字号调整）
+  anchorPad: { type: Number, default: 24 },
 })
 
 const emit = defineEmits(['close', 'retry', 'cardMouseEnter', 'cardMouseLeave'])
@@ -46,7 +48,7 @@ watch(() => props.result, () => {
 function adjustPosition() {
   if (!cardRef.value) return
   // 首帧用估算高度定位
-  adjustedPos.value = computeFloatingPos(props.position.x, props.position.y)
+  adjustedPos.value = computeFloatingPos(props.position.x, props.position.y, { anchorPad: props.anchorPad })
   // 二次校正：拿到卡片真实宽高后精算（贴边 / 翻上 / 贴顶）
   nextTick(() => {
     if (!cardRef.value) return
@@ -54,6 +56,7 @@ function adjustPosition() {
     adjustedPos.value = computeFloatingPos(props.position.x, props.position.y, {
       width: r.width,
       height: r.height,
+      anchorPad: props.anchorPad,
     })
   })
 }

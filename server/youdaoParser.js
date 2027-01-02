@@ -92,32 +92,37 @@ export function extractYoudaoPhonetic(html = '') {
   return result
 }
 
-// 人名条目判定：有道把人名 / 姓氏译名混进普通词性（如「【名】 （Dull）（罗、匈）杜尔…（英）达尔（人名）」，
-// 或「n. 特拉弗斯（英语姓氏，也用作男子名；通常写作 Travers，首字母大写）」，
-// 或新版「n. （英）人名：Shirk，舍克」/「n. （Borne，大写）人名（姓氏），（德、西、法）博尔内」）。
-// 满足任一即剔除：词性含「【名】」、译文含「（人名）」，或音译名强特征（「X语姓氏」/「也用作男/女子名」/
-// 「通常写作 Xxx，首字母大写」/「（Xxx，大写）」/「人名（姓氏）」/「人名：」或「姓氏：」标签 /
-// 多国别音译与人名提示同现）。不单独匹配「姓氏」，以免误删 surname="姓氏" 这类正常释义。
+// 人名条目判定：有道把人名 / 姓氏译名混进普通词性，常见格式：
+// - 「【名】 （Dull）（罗、匈）杜尔…（英）达尔（人名）」
+// - 「n. 特拉弗斯（英语姓氏，也用作男子名；通常写作 Travers，首字母大写）」
+// - 「n. （英）人名：Shirk，舍克」/「n. （Borne，大写）人名（姓氏），（德、西、法）博尔内」
+// - 「n. （Ardu）人名；（意）阿尔杜」/「n. （英）人名；阿尔杜」（英文专名括号或单国别音译 + 分号）
+// 满足任一强特征即剔除。刻意不单独匹配「姓氏」二字，以免误删 surname="姓，姓氏" 这类正常释义。
+const PERSON_NAME_PATTERNS = [
+  /[\u4e00-\u9fa5]语姓氏/, // 英语姓氏
+  /用作(?:男|女|人)子?名/, // 也用作男子名
+  /通常写作\s*[A-Za-z][A-Za-z\s]*[，,]\s*首字母大写/,
+  /(?:人名|姓氏)\s*[:：]/, // 人名：/ 姓氏：标签
+  // 括号内英文专名 + 大写提示，如「（Borne，大写）」
+  /[（(]\s*[A-Za-z][A-Za-z\s'-]*\s*[，,]\s*(?:首)?(?:字母)?大写\s*[）)]/,
+  // 括号内英文专名紧接人名 / 姓氏标签，如「（Ardu）人名；（意）阿尔杜」
+  /[（(]\s*[A-Za-z][A-Za-z\s'-]*\s*[）)]\s*(?:人名|姓氏|男子名|女子名|男名|女名)/,
+  // 人名（姓氏）/ 人名（男子名）/ 姓氏（人名）等括号补充说明
+  /(?:人名|姓氏)\s*[（(]\s*(?:人名|姓氏|男子名|女子名|男名|女名|姓|名)\s*[）)]/,
+  // 国别括号紧接人名 / 姓氏 + 标点（含分号），如「（英）人名；阿尔杜」
+  /[（(]\s*[\u4e00-\u9fa5]{1,2}\s*[）)]\s*(?:人名|姓氏)\s*[:：;；,，]/,
+  // 「人名 / 姓氏；<音译>」或「人名 / 姓氏，<音译>」（音译可带单国别括号，如「；（意）阿尔杜」）
+  /(?:人名|姓氏)\s*[;；,，]\s*(?:[（(]\s*[\u4e00-\u9fa5]{1,2}\s*[）)]\s*)?[\u4e00-\u9fa5]{2,}/,
+]
+// 多国别音译（如「（德、西、法）博尔内」）与人名 / 姓氏 / 大写提示同现
+const MULTI_COUNTRY_TRANSLIT =
+  /[（(](?:[\u4e00-\u9fa5]{1,2}[、,，])+[\u4e00-\u9fa5]{1,2}[）)]\s*[\u4e00-\u9fa5]{2,}/
+
 function isPersonNameDef(partOfSpeech, translation) {
-  if (partOfSpeech.includes('【名】') || translation.includes('（人名）')) return true
-  if (/[\u4e00-\u9fa5]语姓氏/.test(translation)) return true
-  if (/用作(?:男|女|人)子?名/.test(translation)) return true
-  if (/通常写作\s*[A-Za-z][A-Za-z\s]*[，,]\s*首字母大写/.test(translation)) return true
-  // 新版格式「（英）人名：Shirk，舍克」：带冒号的「人名 / 姓氏」标签，不误伤「姓，姓氏」
-  if (/(?:人名|姓氏)\s*[:：]/.test(translation)) return true
-  // 新版格式「（Borne，大写）人名（姓氏），（德、西、法）博尔内」：括号内英文专名 + 大写提示
-  if (/[（(]\s*[A-Za-z][A-Za-z\s'-]*\s*[，,]\s*(?:首)?(?:字母)?大写\s*[）)]/.test(translation)) return true
-  // 无冒号但带括号补充的「人名（姓氏）」标签
-  if (/(?:人名|姓氏)\s*[（(]\s*(?:人名|姓氏)[）)]/.test(translation)) return true
-  // 多国别音译（如「（德、西、法）博尔内」）与人名 / 姓氏 / 大写提示同现
-  if (
-    /(?:人名|姓氏|大写)/.test(translation) &&
-    /[（(](?:[\u4e00-\u9fa5]{1,2}[、,，])+[\u4e00-\u9fa5]{1,2}[）)]\s*[\u4e00-\u9fa5]{2,}/.test(
-      translation,
-    )
-  ) {
-    return true
-  }
+  if (partOfSpeech.includes('【名】') || partOfSpeech.includes('人名')) return true
+  if (translation.includes('（人名）') || translation.includes('(人名)')) return true
+  if (PERSON_NAME_PATTERNS.some((re) => re.test(translation))) return true
+  if (/(?:人名|姓氏|大写)/.test(translation) && MULTI_COUNTRY_TRANSLIT.test(translation)) return true
   return false
 }
 
@@ -128,11 +133,15 @@ export function extractYoudaoDefs(html = '') {
   while ((block = blockRe.exec(html)) !== null) {
     const content = block[1]
     const posMatch = /<span[^>]*class="pos"[^>]*>([^<]*)<\/span>/i.exec(content)
-    const transMatch = /<span[^>]*class="trans"[^>]*>([^<]*)<\/span>/i.exec(content)
+    const transMatch = /<span[^>]*class="trans"[^>]*>([\s\S]*?)<\/span>/i.exec(content)
     if (transMatch) {
-      const partOfSpeech = decodeHtmlEntities(posMatch ? posMatch[1].trim() : '')
-      const translation = decodeHtmlEntities(transMatch[1].trim())
-      if (isPersonNameDef(partOfSpeech, translation)) continue
+      const partOfSpeech = decodeHtmlEntities(
+        String(posMatch ? posMatch[1] : '').replace(/<[^>]+>/g, '').trim(),
+      )
+      const translation = decodeHtmlEntities(
+        String(transMatch[1]).replace(/<[^>]+>/g, '').trim(),
+      )
+      if (!translation || isPersonNameDef(partOfSpeech, translation)) continue
       defs.push({ part_of_speech: partOfSpeech, translation })
     }
   }
@@ -149,6 +158,8 @@ export function extractYoudaoTranslation(html = '') {
 export function parseYoudaoResult(html = '') {
   const { uk, us } = extractYoudaoPhonetic(html)
   const definitions = extractYoudaoDefs(html)
-  const translation = definitions.length ? '' : extractYoudaoTranslation(html)
+  // 回退段落翻译同样要过人名过滤，避免仅人名释义通过 translation 漏进原型词区
+  const rawTranslation = definitions.length ? '' : extractYoudaoTranslation(html)
+  const translation = rawTranslation && !isPersonNameDef('', rawTranslation) ? rawTranslation : ''
   return { phonetic_uk: uk, phonetic_us: us, definitions, translation }
 }

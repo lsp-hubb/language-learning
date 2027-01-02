@@ -65,7 +65,9 @@ function onSelect(id) {
   top: 0;
   width: 100vw;
   height: 100vh;
-  z-index: 8000;
+  /* 必须高于两侧常驻侧栏（App.vue .side-panel z-index:9000）：面板从视口左缘滑出，
+     层级过低会被左侧笔记面板整块盖住（看起来像书签按钮 / i 快捷键失效） */
+  z-index: 9600;
   pointer-events: none;
 }
 .bookmarks-overlay.visible {
@@ -83,7 +85,7 @@ function onSelect(id) {
   display: flex;
   flex-direction: column;
   transition: left 0.35s ease;
-  z-index: 8001;
+  z-index: 9601;
 }
 .bookmarks-overlay.visible .bookmarks-panel {
   left: 0;

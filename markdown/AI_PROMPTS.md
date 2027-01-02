@@ -3,12 +3,12 @@
 > 本文档记录**当前代码中实际发送给本地模型的所有提示词原文**，方便直接对照修改；实现与调用链路见 [LOCAL_AI.md](./LOCAL_AI.md)。
 >
 > 修改位置（`server/ai.js`，修改后重启后端，可执行 `python scripts/restart-backend.py`）：
-> - `buildSystemPrompt(mode)`：第 48-102 行（`translate` / `summarize` / `sentence` / 其余按 `explain`）
-> - `isSingleEnglishWord(text)`：第 104-111 行（决定是否追加单个英文单词补充要求）
-> - `buildExplainTask({ singleWord })`：第 113-137 行（`explain` / `custom` 共用带读结构）
-> - `buildUserPrompt({ text, paragraphText, instruction, mode })`：第 139-184 行（含 `sentence` 模式 user 模板）
-> - `buildChatSystemPrompt()`：第 194-202 行（`chat` 多轮聊天）
-> - `buildFollowupSystemPrompt()` / `buildFollowupMessages()`：第 204-211 / 213-226 行（卡片内追问）
+> - `buildSystemPrompt(mode)`：第 64-118 行（`translate` / `summarize` / `sentence` / 其余按 `explain`）
+> - `isSingleEnglishWord(text)`：第 120-127 行（决定是否追加单个英文单词补充要求）
+> - `buildExplainTask({ singleWord })`：第 129-153 行（`explain` / `custom` 共用带读结构）
+> - `buildUserPrompt({ text, paragraphText, instruction, mode, redlineTexts })`：第 155-216 行（含 `sentence` 模式 user 模板与可选红线标记片段；`normalizeRedlineTexts` 第 52-62 行）
+> - `buildChatSystemPrompt()`：第 226-234 行（`chat` 多轮聊天）
+> - `buildFollowupSystemPrompt()` / `buildFollowupMessages()`：第 236-243 / 245-257 行（卡片内追问）
 >
 > 位置行号可能随代码改动漂移，以函数名为准。数组项在代码中均以 `\n` 拼接；`<text>` / `<paragraphText>` / `<instruction>` 为实际传入值。
 > 通用说明：system 为显式任务型中文提示（对默认模型 `qwen3:14b` 生效；若切回 `qwen3-14b-writer` 会覆盖其英文写作人设，保证回答为中文、紧扣语境）。
@@ -78,7 +78,7 @@
 
 ## 3. `sentence` 模式（正文右键「✦ 解释本句」，解释当前悬停句）
 
-> 前端：正文无选区右键工具条点「✦ 解释本句」→ `ArticleReader` 用当前悬停/右键处的单词锚点按句末标点定位所在句，把**整段原文**作为 `context.paragraphText`、**当前悬停句**作为 `text` 发送；卡片标题「AI 句解」、引用区标签「悬停句」。
+> 前端：正文无选区右键工具条点「✦ 解释本句」→ `ArticleReader` 用当前悬停/右键处的单词锚点按句末标点定位所在句，把**整段原文**作为 `context.paragraphText`、**当前悬停句**作为 `text` 发送；同时把本句中**被红线标记的内容**（按段落红线区间与句子区间求交、合并重叠后截取，去重）放入 `redlineTexts` 数组一并发送，让 AI 在「红线标记内容」栏目逐一解释；卡片标题「AI 句解」、引用区标签「悬停句」。
 
 **system**（多行以 `\n` 拼接；含知识点提取范围、筛选原则与最大范围覆盖核心原则）：
 
@@ -107,7 +107,7 @@
 忠于原文：区分原文明确表达的内容与基于上下文的推断；不确定时明确说明，不得编造。
 ```
 
-**user**（`paragraphText` 为空时省略第一段；不追加单个单词补充要求）：
+**user**（`paragraphText` 为空时省略第一段；不追加单个单词补充要求；仅当 `redlineTexts` 非空时插入红线两个片段，最多 20 条 / 每条 1000 字）：
 
 ```
 所在段落（完整上下文）：
@@ -115,6 +115,10 @@
 
 当前悬停句：
 <text>
+
+读者已用红线标出本句中的以下内容：
+- <redlineTexts[0]>
+- <redlineTexts[1]>
 
 请结合所在段落，对当前悬停句进行解释，按照以下结构组织回答：
 
@@ -127,8 +131,13 @@
 **3. 句子结构（复杂句时）**
 如句子较复杂，拆解核心主干、修饰关系、从句与逻辑连接，说明各部分如何共同表达句意；简单句可省略。
 
+**4. 红线标记内容**
+针对上面列出的每一处红线标记内容，逐一解释其在句中的含义、用法或语法作用；如已在「知识点提取」中说明，可在本栏简要复述或注明对应条目，但不得遗漏任何一处红线标记内容。
+
 要求：遵循最大范围覆盖原则，优先保证知识点的完整性与学习价值，但不解释毫无学习价值的基础语法和孤立的简单词汇；解释简明扼要，不进行无关扩展；不重复原文，不编造原文没有的内容。
 ```
+
+> 红线片段说明：`读者已用红线标出本句中的以下内容：` 与 `**4. 红线标记内容**` 两段仅在请求带有效 `redlineTexts` 时出现；没有红线标记时 user 提示词与旧版完全一致。
 
 ## 4. `translate` 模式（翻译）
 
@@ -228,7 +237,7 @@ user: <第二轮追问>
 
 - `answer`（卡片上的原回答）截断至 `MAX_FOLLOWUP_ANSWER = 6000`；`text` 截断 4000 字、`paragraphText` 截断 8000 字；追问历史走 `normalizeChatMessages()`（20 条 / 总 12000 字）。
 - 失败、停止、生成中的追问不进入后续上下文；重试原回答不会清空已完成的追问（仍属同一释义会话）。
-- `sentence` 模式下 `text` 为悬停句、`paragraphText` 为整段原文，追问会自动带上同一上下文。
+- `sentence` 模式下 `text` 为悬停句、`paragraphText` 为整段原文，可附带 `redlineTexts`（本句红线标记内容，随句解记录持久化，重试时一并重发），追问会自动带上同一上下文。
 
 ## 8. 输入截断与字段
 
@@ -236,4 +245,5 @@ user: <第二轮追问>
 - `MAX_CONTEXT_TEXT = 8000`：`context.paragraphText` 超过 8000 字截断；`MAX_INSTRUCTION = 500`：`instruction` 超过 500 字截断。
 - `chat` 模式：单条消息 `MAX_CHAT_CONTENT = 4000`、最多 `MAX_CHAT_MESSAGES = 20` 条、总字数 `MAX_CHAT_TOTAL_CHARS = 12000`。
 - `followup` 模式：`answer` 截断 `MAX_FOLLOWUP_ANSWER = 6000`，`messages` 同样按 20 条 / 总 12000 字清洗。
+- `sentence` 模式 `redlineTexts`：最多 `MAX_REDLINE_TEXTS = 20` 条、每条截断 `MAX_REDLINE_TEXT = 1000` 字，去空去重；仅 `sentence` 模式生效，其它模式忽略该字段。
 - 修改提示词时建议保留「简体中文回答」「Markdown 输出」「不得编造」等约束，避免模型输出格式或语言漂移。

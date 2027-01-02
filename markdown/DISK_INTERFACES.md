@@ -281,23 +281,23 @@
 | -------------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | `sidePanelState`           | `src/App.vue:165,169,180`                                                                | 右侧 AI 面板当前站点 `{site}`（元宝 / 豆包 / 本地 / AI 释义；旧值自动回退元宝） |
 | `localChatConversations`   | `src/composables/useLocalChat.js:8,44,139`                                               | 本地模型聊天会话列表 `{activeId, conversations:[{id,title,messages,createdAt,updatedAt}]}`（最多 30 个会话 / 每会话 200 条消息，支持新建 / 历史切换 / 删除，刷新保留） |
-| `aiExplainConversations`   | `src/composables/useAiExplain.js:8,105,163`                                              | AI 释义会话列表 `{activeId, records:[{id,mode,text,paragraphText,answer,error,stopped,elapsedMs,createdAt,updatedAt,followups:[{id,question,answer,...}]}]}`（每次释义及其追问为一次对话，最多 30 条会话 / 每条 50 条追问，400ms 防抖保存，刷新 / 切换文章保留） |
+| `aiExplainConversations`   | `src/composables/useAiExplain.js:8,116,176`                                              | AI 释义会话列表 `{activeId, records:[{id,mode,text,paragraphText,articleId,articleTitle,answer,error,stopped,elapsedMs,createdAt,updatedAt,followups:[{id,question,answer,...}]}]}`（每次释义及其追问为一次对话，记录带所属文章 id / 标题快照，会话栏按文章分组为二级表；最多 30 条会话 / 每条 50 条追问，400ms 防抖保存，刷新 / 切换文章保留） |
 | `lastPage`                 | `src/App.vue:189`、`src/views/ArticlePage.vue:526`、`src/stores/fileExplorer.js:145-146` | 最后浏览页面 `article:<id>` / `folder:<id>`，重启恢复 |
 | `lastFolderId`             | `src/stores/fileExplorer.js:145-146,153`                                                 | 最后浏览文件夹 ID                                     |
-| `fontSize`                 | `src/views/ArticlePage.vue:309,312`                                                      | 阅读字号 12–32（默认 16）                             |
+| `fontSize`                 | `src/composables/useFontSize.js:9,19,31`（`useFontSize()`；`ArticlePage.vue` 工具栏与 `LocalExplainCard.vue` AI 释义卡片共用） | 阅读字号 12–32（默认 16），AI 释义卡片文字同步同号 |
 | `readerScroll:<articleId>` | `src/views/ArticlePage.vue:345,348,355`                                                  | 正文滚动位置（200ms 防抖）                            |
 | `noteMarkedView`           | `src/components/NotePanel.vue:433,435,443,529,1063`                                      | 集中卡片当前视图 `annotations`/`vocab`/`favorites`    |
 | `noteScroll:<articleId>`   | `src/components/NotePanel.vue:573,868,888`                                               | 笔记面板滚动位置                                      |
 | `_manual_word_card_pos`    | `src/components/ManualWordCard.vue:73,77,83`                                             | 手动查词卡片位置 `{x,y}`                              |
 | `read-aloud-voice`         | `src/composables/useReadAloud.js:15,19,30`                                               | 当前朗读音色 ShortName                                |
 | `wordLookupSettings`       | `src/composables/useWordLookup.js:7,10,44`                                               | 查词开关 `{auto,manual,hover}`（划词自动 / 手动 / 悬停查词，各自独立；悬停默认关） |
-| `wordAutoPronounce`        | `src/composables/useWordTts.js:5,8,14,16`                                                | 查词后自动发音统一开关（自动 / 手动共用，默认 false，记住上次状态） |
+| `wordAutoPronounce`        | `src/composables/useWordTts.js:6,9,15,17`                                                | 查词后自动发音统一开关（自动 / 手动共用，默认 false，记住上次状态；开关按钮已在顶部工具栏「工具」抽屉面板（`ArticleToolbar.vue`）） |
 | `videoDemoFontSize`        | `src/views/VideoDemoPage.vue:139,161,225`                                                | 视频样片页字幕字号 42–108（默认 69，watch 持久化）                 |
 | `videoDemoBurnSubtitles`   | `src/views/VideoDemoPage.vue:140,162,228`                                                | 视频样片页是否烧录双语字幕到画面（英上中下，默认 false，watch 持久化） |
 | `videoDemoBurnVocabPanel`  | `src/views/VideoDemoPage.vue:141,163,231`                                                | 视频样片页是否烧录右侧词汇栏到画面（默认 true，watch 持久化）      |
-| `readSubtitleEnabled`      | `src/components/ArticleReader.vue:334,336,344,366,374`                                   | 朗读双语字幕开关（英文上中文下，默认 false，记住上次状态）         |
-| `readSubtitlePos`          | `src/components/ArticleReader.vue:335,341,352-354,407,421`                               | 字幕浮层位置 `{x,y,scope:'viewport'}`（相对整个网页视口，可全页拖动；旧 `{x,y}` 自动忽略，双击复位） |
-| `autoRedLineEnabled`       | `src/components/ArticleReader.vue:57,58,60,62`                                            | 划词自动添加红线开关（默认 false，记住上次状态）                   |
+| `readSubtitleEnabled`      | `src/components/ArticleReader.vue:389,391,429`                                           | 朗读双语字幕开关（英文上中文下，默认 false，记住上次状态；开关按钮已在顶部工具栏「工具」抽屉面板（`ArticleToolbar.vue`）） |
+| `readSubtitlePos`          | `src/components/ArticleReader.vue:390,409,462,476`                                       | 字幕浮层位置 `{x,y,scope:'viewport'}`（相对整个网页视口，可全页拖动；旧 `{x,y}` 自动忽略，双击复位） |
+| `autoRedLineEnabled`       | `src/components/ArticleReader.vue:64,65,69`                                              | 划词自动添加红线开关（默认 false，记住上次状态；开关按钮已在顶部工具栏「工具」抽屉面板（`ArticleToolbar.vue`）） |
 | `number-listening-stats`   | `src/views/NumberListening.vue:22,290,304`                                                 | 数字听力训练累计正确率 / 分类统计（不设错题本）                   |
 | `number-listening-prefs`   | `src/views/NumberListening.vue:23,310,323`                                                 | 数字听力训练界面偏好：各分类细分类型与连续号码长度 10–20          |
 
@@ -1081,10 +1081,10 @@
 
 | 字段     | 内容                                                                                                                                            |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| 位置     | `src/composables/useWordTts.js:6-18`（模块级 `autoPronounce` 与读写）、`src/components/ArticleReader.vue:1480-1490`（左侧工具条喇叭按钮）      |
+| 位置     | `src/composables/useWordTts.js:6-18`（模块级 `autoPronounce` 与读写）、`src/components/ArticleToolbar.vue:107-120`（顶部工具栏「工具」抽屉面板内的喇叭按钮，原左侧工具条按钮已移入）      |
 | 作用     | 自动查词与手动查词共用 `autoPlayAudio()` 入口，一个开关统一控制查词结果是否自动发音；不影响手动点音标播放                                       |
 | 当前值   | `localStorage.wordAutoPronounce`，缺省 `false`（首次无键按关闭处理，之后恢复上次状态）                                                         |
-| 覆盖方式 | 无（仅左侧工具条按钮；浏览器本地）                                                                                                              |
+| 覆盖方式 | 无（仅顶部工具栏「工具」抽屉面板内按钮；浏览器本地）                                                                                                              |
 | 移植动作 | 无需迁移，新机默认关闭                                                                                                                          |
 | 失败症状 | 开关状态不恢复；关闭后查词不再自动出声，但音标区手动播放仍可用                                                                                  |
 

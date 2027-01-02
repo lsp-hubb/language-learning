@@ -77,17 +77,37 @@ body {
   box-shadow: 0 24px 64px rgba(20, 35, 60, 0.22) !important;
   max-width: 92vw;
 }
-/* 笔记面板内的确认弹窗：遮罩只覆盖笔记面板，不遮正文 */
-.el-overlay-message-box.note-confirm-overlay {
+/* 笔记面板内的确认弹窗：遮罩与弹窗都限制在笔记面板范围内，不遮正文 */
+.el-overlay.is-message-box.note-confirm-overlay {
   position: absolute !important;
   inset: 0 !important;
   height: 100% !important;
+}
+.note-confirm-overlay .el-overlay-message-box {
+  position: absolute !important;
+  inset: 0 !important;
   padding: 16px !important;
   overflow: auto !important;
 }
 .note-confirm-box.el-message-box {
   margin: 0 auto !important;
+  max-width: 100% !important;
   text-align: left;
+}
+/* 右侧 AI 面板内的确认弹窗：遮罩与弹窗都限制在右侧面板范围内，不覆盖正文与左侧面板 */
+.el-overlay.is-message-box.ep-confirm-overlay {
+  position: absolute !important;
+  inset: 0 !important;
+  height: 100% !important;
+}
+.ep-confirm-overlay .el-overlay-message-box {
+  position: absolute !important;
+  inset: 0 !important;
+  padding: 12px !important;
+  overflow: auto !important;
+}
+.ep-confirm-box.el-message-box {
+  max-width: 100% !important;
 }
 .fb-message-box .el-message-box__header { padding: 18px 20px 8px !important; }
 .fb-message-box .el-message-box__title {

@@ -45,6 +45,7 @@ watch(() => props.visible, async (val) => {
     sugIndex.value = -1
     cardPos.value = calcPosition()
     await nextTick()
+    clampCardPos()
     inputRef.value?.focus()
   } else {
     if (cardRef.value) {
@@ -102,6 +103,22 @@ function calcPosition() {
   if (y + 200 > vh - margin) y = vh - margin - 200
   return { x, y }
 }
+
+// 卡片内容高度随查词结果变化：按真实尺寸做底部防裁切，超出视口就整体上移（不压到底部）
+function clampCardPos() {
+  if (!cardRef.value || !props.visible) return
+  const margin = 16
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const { offsetWidth: w, offsetHeight: h } = cardRef.value
+  let { x, y } = cardPos.value
+  if (y + h > vh - margin) y = Math.max(margin, vh - margin - h)
+  if (y < margin) y = margin
+  if (x + w > vw - margin) x = Math.max(margin, vw - margin - w)
+  if (x < margin) x = margin
+  cardPos.value = { x, y }
+}
+watch([result, loading], () => nextTick(clampCardPos), { deep: true })
 
 async function doLookup() {
   const word = query.value.trim()

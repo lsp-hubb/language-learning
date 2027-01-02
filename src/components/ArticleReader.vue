@@ -35,8 +35,6 @@ const props = defineProps({
   contentReadyTick: { type: Number, default: 0 },
   // 编辑保存标记：=1 表示正文段落文本已变，需停止过期朗读、清前端 blob 缓存并刷新状态面板（不自动下载）
   audioForceTick: { type: Number, default: 0 },
-  // 批注章节横版（仅影响 PDF 中「批注」一节），开关在本组件左侧工具条
-  annotationsLandscape: { type: Boolean, default: true },
   fontSize: { type: Number, default: 16 },
   scrollTop: { type: Number, default: 0 },
   // 悬停查词独立开关（与划词自动查词互不影响）
@@ -48,8 +46,6 @@ const emit = defineEmits([
   'annotMouseLeave',
   'annotClick',
   'scrollAway',
-  'toggleBookmarks',
-  'toggleAnnotationsLandscape',
   'readStats',
   'wordHover',
   'wordHoverLeave',
@@ -148,15 +144,8 @@ async function selectVoice(id) {
   }
 }
 
-// 左侧工具条：悬停半圆钮 / 按钮组即展开，点击工具条以外区域收起
-const leftToolsOpen = ref(false)
-function onLeftToolsOutsideClick(e) {
-  if (!leftToolsOpen.value) return
-  if (e.target?.closest?.('.reader-left-tools')) return
-  leftToolsOpen.value = false
-}
-
-// 音频准备情况查看器：左侧工具条按钮开 / 关面板（按钮高亮表示面板处于打开态）
+// 音频准备情况查看器：按钮已移到顶部工具栏（ArticleToolbar），状态与开关仍由本组件持有；
+// 按钮高亮表示面板处于打开态
 const audioStatusVisible = ref(false)
 const audioStatusPanelRef = ref(null)
 function toggleAudioStatus() {
@@ -250,7 +239,8 @@ function summarizePara() {
   }
   emit('summarize', { text, x, y })
 }
-// 解释当前悬停句：发送整段原文作为上下文，在右侧「本地」站点释义列表以 sentence 模式解释悬停句
+// 解释当前悬停句：发送整段原文作为上下文，在右侧「本地」站点释义列表以 sentence 模式解释悬停句；
+// 同时收集本句中已被红线标记的内容一并发送，让 AI 一并解释
 function explainSentence() {
   const i = copyToolbar.value.para
   const { x, y, anchorStart } = copyToolbar.value
@@ -264,12 +254,14 @@ function explainSentence() {
     notifyWarning('未能定位到悬停句，请将鼠标悬停在句中的单词上再右键')
     return
   }
-  const sentence = sentenceRangeAt(paragraphText, anchorStart).text
+  const range = sentenceRangeAt(paragraphText, anchorStart)
+  const sentence = range.text
   if (!sentence) {
     notifyWarning('未能定位到悬停句，请将鼠标悬停在句中的单词上再右键')
     return
   }
-  emit('explainSentence', { sentence, paragraphText, x, y })
+  const redlineTexts = collectRedlineTextsInRange(i, paragraphText, range.start, range.end)
+  emit('explainSentence', { sentence, paragraphText, redlineTexts, x, y })
 }
 function onCopyToolbarOutsideClick(e) {
   if (!copyToolbar.value.visible) return
@@ -303,7 +295,8 @@ async function loadReadParagraphs() {
 function isParaRead(i) {
   return readParagraphs.value.includes(i)
 }
-async function setParaRead(read) {
+// 单个按钮切换当前悬停段的已读 / 未读标记
+async function toggleParaRead() {
   const i = copyToolbar.value.para
   hideCopyToolbar()
   if (i < 0 || !props.articleId) {
@@ -311,7 +304,7 @@ async function setParaRead(read) {
     return
   }
   const was = isParaRead(i)
-  if (was === read) return
+  const read = !was
   const next = read
     ? [...readParagraphs.value, i].sort((a, b) => a - b)
     : readParagraphs.value.filter((n) => n !== i)
@@ -324,6 +317,24 @@ async function setParaRead(read) {
     readParagraphs.value = was ? [...next, i].sort((a, b) => a - b) : next.filter((n) => n !== i)
     notifyError('已读标记保存失败，请重试')
   }
+}
+
+// ===== 正文段下中文翻译区（默认折叠不可见，右键工具条按悬停段开关）=====
+// 展开的段下标列表，仅对当前悬停段生效；切换文章时清空回到默认折叠。
+const transOpenParas = ref([])
+function isParaTransOpen(i) {
+  return transOpenParas.value.includes(i)
+}
+function toggleParaTrans() {
+  const i = copyToolbar.value.para
+  hideCopyToolbar()
+  if (i < 0) {
+    notifyWarning('未定位到段落，请在正文段落上右键')
+    return
+  }
+  transOpenParas.value = isParaTransOpen(i)
+    ? transOpenParas.value.filter((n) => n !== i)
+    : [...transOpenParas.value, i]
 }
 
 // ===== 笔记面板搜索联动：正文选中文本 → 通知笔记面板查找高亮 =====
@@ -529,6 +540,36 @@ const redlineRangesByPara = computed(() => {
   }
   return map
 })
+// 在 [start, end) 句子区间内截取被红线标记的文本：与段落红线区间求交、合并重叠 / 相邻区间后
+// 按段落原文切片去重（红线一个选区跨多行时会拆成多段 stroke，合并后还原为完整标记内容）
+function collectRedlineTextsInRange(paraIdx, paragraphText, start, end) {
+  const ranges = redlineRangesByPara.value.get(paraIdx)
+  if (!ranges || !ranges.length) return []
+  const clipped = []
+  for (const [s, e] of ranges) {
+    const a = Math.max(start, Math.min(s, e), 0)
+    const b = Math.min(end, Math.max(s, e))
+    if (b > a) clipped.push([a, b])
+  }
+  if (!clipped.length) return []
+  clipped.sort((a, b) => a[0] - b[0])
+  const merged = []
+  for (const [s, e] of clipped) {
+    const last = merged[merged.length - 1]
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e)
+    else merged.push([s, e])
+  }
+  const seen = new Set()
+  const out = []
+  for (const [s, e] of merged) {
+    const text = paragraphText.slice(s, e).trim()
+    if (!text || seen.has(text)) continue
+    seen.add(text)
+    out.push(text)
+  }
+  return out
+}
+
 // 按红线区间再切分渲染片段，仅给被红线覆盖的片段加 note-redline 类：
 // ::selection 由浏览器绘制在选区层，能把重叠处压成更深的粉色 #f4c0c8（与笔记侧一致），
 // 不受 SVG 覆盖层与选区的绘制先后顺序影响。
@@ -653,6 +694,20 @@ const sentenceList = computed(() => {
   })
   return list
 })
+// 段落中文翻译：从笔记区共享的笔记句（noteSentences 的 chinese）按正文落点归到对应段，
+// 同段多句按正文出现顺序（sentenceList 已排序）拼接成一段。
+const paraTranslations = computed(() => {
+  const map = new Map()
+  for (const s of sentenceList.value) {
+    if (s.para < 0 || !s.chinese) continue
+    map.set(s.para, (map.get(s.para) || '') + s.chinese)
+  }
+  return map
+})
+function paraTranslation(i) {
+  return paraTranslations.value.get(i) || ''
+}
+
 // 笔记划词 → 正文的「同一句」范围：与逐句朗读共用 sentenceList（笔记英文行 → 正文段内区间），
 // 按 noteIdx 找到该卡片对应句的 [start,end)。找不到 / 定位不到正文时返回 null，
 // buildDisplayParagraphs 退回全文查找（兼容改写过的笔记句与 ?q= 全文查找）。
@@ -702,19 +757,56 @@ function stopReading() {
   clearReading()
 }
 
-// 仅当朗读词不在滚动容器可视区内才滚动（瞬时，不用 smooth 连续动画导致页面持续漂移）。
-// 视口内则完全不动，用户可稳定地拖拽选区。
+// 批注栏 🔊「朗读选中内容」：复用本组件的 Edge TTS 实例与当前音色，在线合成并播放选区文本；
+// 通过 readEpoch + readAloud.stop() 与正文各朗读模式天然互斥，不强清选区以便对照阅读。
+async function speakSelection(text) {
+  let selText = String(text || '').trim()
+  if (!selText) {
+    notifyWarning('未获取到选中内容')
+    return
+  }
+  // 后端 /api/tts/read 上限 3000 字，超长截断并提示
+  if (selText.length > 3000) {
+    selText = selText.slice(0, 3000)
+    notifyWarning('选中内容超过 3000 字，仅朗读前 3000 字')
+  }
+  const epoch = ++readEpoch
+  voiceSwitchToken++
+  activePlayback = null
+  speakPending = true
+  readAloud.stop()
+  clearReading()
+  try {
+    const payload = await readAloud.prepare(selText, selText, 0, currentVoice.value)
+    if (epoch !== readEpoch) return
+    readAloud.play(payload, {
+      onEnd: (err) => {
+        if (epoch !== readEpoch) return
+        speakPending = false
+        if (err) notifyError('朗读播放失败：' + (err?.message || '未知错误'))
+      },
+    })
+  } catch (err) {
+    if (epoch !== readEpoch) return
+    speakPending = false
+    notifyError('朗读音频生成失败：' + (err?.message || '未知错误'))
+  }
+}
+
+// 朗读跟随滚动（分页式，瞬时，不用 smooth 连续动画导致页面持续漂移）：
+// 当前朗读词落在可视区中间的 [上 1/6, 下 1/6] 区间内时完全不动，用户可稳定地拖拽选区；
+// 一旦向下越过底部 1/6 线（或向上越过顶部 1/6 线），把朗读词顶部对齐到可视区上方 1/6 位置。
 function scrollReadingWord() {
   nextTick(() => {
     const el = document.querySelector('.reader .reading-current')
-    if (!el || !el.scrollIntoView) return
+    if (!el) return
     const scroller = document.querySelector('.reader .reader-content')
     if (!scroller) return
     const er = el.getBoundingClientRect()
     const sr = scroller.getBoundingClientRect()
-    const margin = 24
-    if (er.top >= sr.top + margin && er.bottom <= sr.bottom - margin) return
-    el.scrollIntoView({ block: 'center', behavior: 'auto' })
+    const edge = sr.height / 6
+    if (er.top >= sr.top + edge && er.bottom <= sr.bottom - edge) return
+    scroller.scrollTop += er.top - (sr.top + edge)
   })
 }
 
@@ -1677,6 +1769,9 @@ function onReaderMouseUp(e) {
   if (!noteSearchText || !noteSearchNonce) return
   const sel = window.getSelection()
   if (!sel || sel.isCollapsed || !sel.rangeCount) return
+  // 段下中文翻译区仅阅读：不参与正文 → 笔记高亮联动
+  const transEl = (n) => (n && n.nodeType === 3 ? n.parentElement : n)
+  if (transEl(sel.anchorNode)?.closest?.('.para-translation') || transEl(sel.focusNode)?.closest?.('.para-translation')) return
   // 仅处理落在正文 DOM 内的选区，避免与笔记侧（反向联动）互相干扰
   const inReader = (node) => {
     const el = node && node.nodeType === 3 ? node.parentElement : node
@@ -1706,8 +1801,6 @@ onMounted(() => {
   // 正文按下即冻结朗读高亮（赶在选区形成前），松手后再恢复；同时用于选中 → 笔记高亮联动
   document.addEventListener('mousedown', onReaderMouseDown)
   document.addEventListener('mouseup', onReaderMouseUp)
-  // 左侧工具条：点击工具条以外区域收起
-  document.addEventListener('mousedown', onLeftToolsOutsideClick)
   // 复制工具条：点外部 / Esc 收起（捕获阶段先于文章页的 Esc 返回列表处理）
   document.addEventListener('mousedown', onCopyToolbarOutsideClick)
   document.addEventListener('keydown', onCopyToolbarKeydown, true)
@@ -1730,6 +1823,7 @@ watch(() => props.articleId, () => {
   abortWarmup()
   stopReading()
   loadReadParagraphs() // 重新加载新文章的已读段
+  transOpenParas.value = [] // 新文章中文翻译区回到默认折叠
 })
 // 正文数据 / 批注 / 滚动恢复落地后只刷新已打开的状态面板，不触发任何下载。
 watch(() => props.contentReadyTick, () => {
@@ -1749,7 +1843,6 @@ onUnmounted(() => {
   cancelWordHoverFrame()
   document.removeEventListener('mousedown', onReaderMouseDown)
   document.removeEventListener('mouseup', onReaderMouseUp)
-  document.removeEventListener('mousedown', onLeftToolsOutsideClick)
   document.removeEventListener('mousedown', onCopyToolbarOutsideClick)
   document.removeEventListener('keydown', onCopyToolbarKeydown, true)
   document.removeEventListener('keydown', onReadingEscape, true)
@@ -1853,7 +1946,20 @@ function addRedLineRange(pos) {
 function deleteRedLineGroup(groupId) {
   return overlayRef.value?.deleteGroup?.(groupId) || false
 }
-defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
+// 工具按钮已移到顶部工具栏（ArticleToolbar），这里暴露开关状态与切换方法供 ArticlePage 转发
+defineExpose({
+  redlines,
+  addRedLineRange,
+  deleteRedLineGroup,
+  readSubtitleEnabled,
+  audioStatusVisible,
+  autoRedLine,
+  toggleReadSubtitle,
+  toggleAudioStatus,
+  toggleAutoRedLine,
+  speakSelection,
+  stopReading,
+})
 
 </script>
 
@@ -1861,83 +1967,6 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
   <div class="reader">
     <div class="reader-top-bar"></div>
     <div class="reader-content" @wheel="onWheel">
-      <div
-        class="reader-left-tools"
-        :class="{ open: leftToolsOpen }"
-        @mouseenter="leftToolsOpen = true"
-      >
-        <div
-          class="lt-handle"
-          :title="leftToolsOpen ? '左侧工具已展开（点击其他位置收起）' : '悬停展开左侧工具'"
-          :aria-expanded="leftToolsOpen"
-        >{{ leftToolsOpen ? '◀' : '▶' }}</div>
-        <div class="lt-buttons">
-          <button class="lt-btn" title="书签" @click="emit('toggleBookmarks')">
-            <img class="lt-icon" src="/list.png" alt="书签" width="20" height="20" />
-          </button>
-          <button
-            class="lt-btn"
-            :class="{ active: readSubtitleEnabled }"
-            :title="`朗读双语字幕：当前${readSubtitleEnabled ? '开启' : '关闭'}，点击切换（仅笔记卡片覆盖的句子显示英文原句 + 中文译文，英文在上，可拖到网页任意位置）`"
-            @click="toggleReadSubtitle"
-          >
-            <svg class="lt-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="5" width="20" height="14" rx="2" />
-              <path d="M6 10h8M6 14h5" />
-              <path d="M17 14h1" />
-            </svg>
-          </button>
-          <button
-            class="lt-btn"
-            :class="{ active: audioStatusVisible }"
-            :title="audioStatusVisible ? '关闭音频准备情况面板' : '查看音频准备情况'"
-            @click="toggleAudioStatus"
-          >
-            <svg class="lt-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 20V10" />
-              <path d="M10 20V4" />
-              <path d="M16 20v-7" />
-              <path d="M22 20H2" />
-            </svg>
-          </button>
-          <button
-            v-if="drawMode"
-            class="lt-btn"
-            :class="{ active: autoRedLine }"
-            :title="`划词自动添加红线：当前${autoRedLine ? '开启' : '关闭'}，点击切换（开启后正文划词松手即自动加线，再次划同一处取消；状态重启后保持）`"
-            @click="toggleAutoRedLine"
-          >
-            <svg class="lt-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 17c1.5-2 3-2 4.5 0s3 2 4.5 0 3-2 4.5 0 3 2 4.5 0" />
-              <path d="M8 3v6M6 4h4M6 8h4" />
-            </svg>
-          </button>
-          <button
-            class="lt-btn"
-            :class="{ active: autoPronounce }"
-            :title="`查词后自动发音：当前${autoPronounce ? '开启' : '关闭'}，点击切换（自动/手动查词通用）`"
-            @click="autoPronounce = !autoPronounce"
-          >
-            <svg class="lt-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M11 5 6 9H2v6h4l5 4V5Z" />
-              <path v-if="autoPronounce" d="M15.5 8.5a5 5 0 0 1 0 7" />
-              <path v-if="autoPronounce" d="M18.5 5.5a9 9 0 0 1 0 13" />
-              <path v-if="!autoPronounce" d="m17 9 5 6m0-6-5 6" />
-            </svg>
-          </button>
-          <button
-            class="lt-btn"
-            :class="{ active: annotationsLandscape }"
-            :title="`批注章节横版排版（PDF）：当前${annotationsLandscape ? '开启' : '关闭'}，点击切换`"
-            @click="emit('toggleAnnotationsLandscape')"
-          >
-            <svg class="lt-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="6" width="20" height="12" rx="2" />
-              <path d="M6 10h8M6 14h5" />
-            </svg>
-          </button>
-        </div>
-      </div>
       <div class="reader-title-row">
         <button
           class="para-read-btn title-read-btn"
@@ -2020,6 +2049,10 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
                 ><template v-for="(part, pi) in seg.renderParts" :key="pi"><mark v-if="part.hitIdx >= 0" class="reader-hit" :class="{ 'reader-hit-current': part.hitIdx === readerHit.index, 'reading-current': part.reading, 'favorite-bold': part.favorite }" :data-hit-index="part.hitIdx">{{ part.text }}</mark><mark v-else-if="part.reading" class="reading-current" :class="{ 'favorite-bold': part.favorite }">{{ part.text }}</mark><span v-else-if="part.favorite" class="favorite-bold">{{ part.text }}</span><template v-else>{{ part.text }}</template></template></span>
             </template>
           </p>
+          <!-- 段落中文翻译区：默认折叠不渲染，由右键工具条「中文翻译」按悬停段开关；译文从笔记区对应段落拉取 -->
+          <div v-if="isParaTransOpen(i)" class="para-translation">
+            {{ paraTranslation(i) || '该段暂无中文翻译（笔记区未收录对应译文）' }}
+          </div>
         </div>
       </div>
       <RedLineOverlay
@@ -2050,13 +2083,14 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
           @contextmenu.prevent.stop
           @wheel.prevent.stop
         >
-          <button class="copy-tb-btn" title="复制当前悬停段原文" @click="copyOriginal('para')">复制当前段原文</button>
-          <button class="copy-tb-btn" title="复制全文原文" @click="copyOriginal('all')">复制全文原文</button>
+          <button class="copy-tb-btn" title="复制当前段原文（P = 该段）" @click="copyOriginal('para')">P</button>
+          <button class="copy-tb-btn" title="复制全文原文（A = 全文）" @click="copyOriginal('all')">A</button>
           <div class="copy-tb-divider"></div>
-          <button class="copy-tb-btn" title="将当前段标记为已读（正文加橙黄色线框）" @click="setParaRead(true)">已读</button>
-          <button class="copy-tb-btn" title="将当前段标记为未读（移除线框）" @click="setParaRead(false)">未读</button>
+          <button class="copy-tb-btn" :title="isParaRead(copyToolbar.para) ? '取消当前段已读标记（移除橙黄色线框）' : '将当前段标记为已读（正文加橙黄色线框）'" @click="toggleParaRead">{{ isParaRead(copyToolbar.para) ? '取消已读' : '标记已读' }}</button>
           <div class="copy-tb-divider"></div>
-          <button class="copy-tb-btn copy-tb-ai" title="用本地 AI 解释当前悬停句（发送整段上下文）" @click="explainSentence">✦ 解释本句</button>
+          <button class="copy-tb-btn" :title="isParaTransOpen(copyToolbar.para) ? '折叠当前段中文翻译区' : '展开当前段中文翻译区（译文从笔记区拉取对应段）'" @click="toggleParaTrans">{{ isParaTransOpen(copyToolbar.para) ? '隐藏中文' : '中文翻译' }}</button>
+          <div class="copy-tb-divider"></div>
+          <button class="copy-tb-btn copy-tb-ai" title="用本地 AI 解释当前悬停句（发送整段上下文与本句红线标记内容）" @click="explainSentence">✦ 解释本句</button>
           <button class="copy-tb-btn copy-tb-ai" title="用本地 AI 总结当前悬停段（中文）" @click="summarizePara">✦ 总结该段</button>
         </div>
       </Teleport>
@@ -2202,6 +2236,18 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
 }
 .article-para {
   margin: 0 0 16px;
+  white-space: pre-wrap;
+}
+/* 段下中文翻译区：仅由右键工具条展开的段渲染，默认折叠不可见 */
+.para-translation {
+  margin: -8px 0 16px;
+  padding: 6px 10px;
+  border-left: 3px solid #c9d8f0;
+  background: #f6f9ff;
+  border-radius: 4px;
+  color: #4a5568;
+  font-size: 0.9em;
+  line-height: 1.7;
   white-space: pre-wrap;
 }
 /* 收藏的笔记句子在正文中加粗；可与批注色 / 下划线 / 朗读高亮叠加。
@@ -2416,137 +2462,6 @@ defineExpose({ redlines, addRedLineRange, deleteRedLineGroup })
 }
 .title-read-btn:hover {
   transform: translateY(-50%) scale(1.15);
-}
-.reader-left-tools {
-  position: fixed;
-  /* 贴中间正文区左缘（= 左侧笔记面板右边界）；原来贴视口左缘会被左侧笔记面板挡住。
-     --side-panel-w 由 App.vue 的 .article-layout 定义，无该变量时回退 0。 */
-  left: var(--side-panel-w, 0px);
-  top: 50%;
-  transform: translateY(-50%);
-  /* 必须高于画布 canvas 的 900：橡皮激活时 canvas 变为 pointer-events:auto，
-     层级低会被它盖住，导致按钮点不到（尤其开启橡皮后无法再点按钮关闭） */
-  z-index: 1000;
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-}
-/* 悬停展开：鼠标进入 .reader-left-tools 即显示，点击工具条以外区域收起 */
-.reader-left-tools.open .lt-buttons {
-  visibility: visible;
-  opacity: 1;
-}
-/* 自动添加线开关：开=绿、关=红，清晰显示右键状态 */
-.lt-status {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 1px solid #d4c5b0;
-  border-radius: 8px;
-  background: #fff;
-  cursor: pointer;
-  font-size: 11px;
-  line-height: 1.1;
-  flex-direction: column;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-  transition: all 0.15s;
-}
-.lt-status b {
-  font-size: 13px;
-}
-/* 开关图标：开启时旋转 180°，拨钮从左侧移到右侧，直观表示开/关 */
-.lt-switch {
-  transition: transform 0.15s;
-}
-.lt-status.on .lt-switch {
-  transform: rotate(180deg);
-}
-.lt-status.on {
-  background: #e6f7e6;
-  border-color: #52c41a;
-  color: #389e0d;
-}
-.lt-status.off {
-  background: #fff1f0;
-  border-color: #ffa39e;
-  color: #cf1322;
-}
-/* 小半圆钮：贴左缘，悬停即展开按钮组（箭头与 title 同步状态） */
-.lt-handle {
-  position: relative;
-  flex: 0 0 auto;
-  width: 14px;
-  height: 64px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-left: none;
-  border-radius: 0 10px 10px 0;
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.06);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 9px;
-  color: #909399;
-  cursor: pointer;
-  user-select: none;
-}
-/* 纵向悬停判定范围扩大两倍（64px → 128px）：视觉高度不变，命中区上下各外扩 32px */
-.lt-handle::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -32px;
-  bottom: -32px;
-}
-/* 按钮组：绝对定位脱离流，不占宽；默认隐藏，半圆钮点击后展开 */
-.lt-buttons {
-  position: absolute;
-  left: 100%;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px 8px 8px;
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-left: none;
-  border-radius: 0 10px 10px 0;
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.06);
-  margin-left: -1px;
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-.lt-btn {
-  width: 36px;
-  height: 36px;
-  border: 1px solid #d4c5b0;
-  border-radius: 8px;
-  background: #fff;
-  cursor: pointer;
-  font-size: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  align-self: center;
-  transition: all 0.15s;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-}
-.lt-btn:hover {
-  background: #f0e8d8;
-  border-color: #8b3a2a;
-  transform: scale(1.08);
-}
-.lt-btn.active {
-  background: #e6f0ff;
-  color: #409eff;
-  border-color: #409eff;
 }
 /* 无选区右键的独立复制工具条（与批注栏互斥） */
 .copy-original-toolbar {

@@ -9,7 +9,15 @@ const DEFAULT_EST_HEIGHT = 200
 export function computeFloatingPos(
   baseX,
   baseY,
-  { width = 0, height = 0, maxWidth = DEFAULT_MAX_WIDTH, estHeight = DEFAULT_EST_HEIGHT } = {},
+  {
+    width = 0,
+    height = 0,
+    maxWidth = DEFAULT_MAX_WIDTH,
+    estHeight = DEFAULT_EST_HEIGHT,
+    // 翻到上方时额外让出的锚点行高度：基准点通常是鼠标位置或标注元素底边，
+    // 只留 GAP 会让卡片底边压住被标注单词所在的那一行
+    anchorPad = 0,
+  } = {},
 ) {
   const vw = window.innerWidth
   const vh = window.innerHeight
@@ -21,16 +29,19 @@ export function computeFloatingPos(
   if (x + w > vw - MARGIN) x = vw - MARGIN - w
   if (x < MARGIN) x = MARGIN
 
-  // 垂直：优先放下方；下方放不下则翻到上方；上下都放不下则强制贴顶
-  let y = baseY + GAP
-  let placeAbove = false
-  if (y + h > vh - MARGIN) {
-    placeAbove = true
-    y = baseY - h - GAP
-  }
-  if (y < MARGIN) {
+  // 垂直：下方放得下就放下方；否则一律翻到上方（贴底选词时绝不留在下方被裁切）。
+  // 上方也放不下时贴顶显示，并保持「在选区上方」的箭头方向，不再回退到下方。
+  const spaceBelow = vh - MARGIN - (baseY + GAP)
+  let y
+  let placeAbove
+  if (h <= spaceBelow) {
+    y = baseY + GAP
     placeAbove = false
-    y = MARGIN
+  } else {
+    placeAbove = true
+    y = Math.max(MARGIN, baseY - anchorPad - h - GAP)
+    // 仅当卡片连「贴顶」都放不下（h > vh - MARGIN*2）时，才受视口高度限制
+    if (y + h > vh - MARGIN) y = Math.max(MARGIN, vh - MARGIN - h)
   }
 
   return { x, y, placeAbove }

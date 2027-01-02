@@ -289,6 +289,9 @@ export function useAnnotations(route, wordResult, closeWordCard, onTextSelection
 
   // ===== 工具栏 =====
   function onMouseUp(e, paragraphs) {
+    // 段下中文翻译区仅阅读：中文没有空白 / 连字符边界，applyExpandedSelection 会把选中的一两个字
+    // 自动扩展到整段译文区域；这里直接跳过扩展、划词查词与批注选区。
+    if (e.target?.closest?.('.para-translation')) return
     // 笔记中的选中不要扩展到单词边界（笔记面板根为 .note-root，不含 .side-panel，需一并排除）；
     // 正文侧统一走共享的 applyExpandedSelection（单词划半截 / 多词短语都补全到词边界）。
     // 批注卡片 / 手动查词卡片内的选中是给用户复制或编辑用的，不扩展词边界、不触发划词查词。

@@ -201,6 +201,7 @@
                     @mouseenter="hoveredVocabCardIndex = i; hoveredVocabIndex = vi"
                     @mouseleave="clearHoveredVocab(i, vi)"
                     @click="toggleMark(i, v)"
+                    @mousedown="onVocabMouseDown"
                     @contextmenu.prevent.stop="copyVocab(v, $event)"
                   >
                     <span v-html="highlight(v, i)"></span>
@@ -222,6 +223,9 @@
          打开时恢复上次退出前的视图（localStorage.noteMarkedView），首次默认三栏批注集中
          （正文中黄色高亮 / 红色下划线的文本，悬停即弹出只读注释卡片）；
          头部「批注 / 重点 / 句子」按钮切换视图，切换即记住偏好。 -->
+    <!-- 全屏集中卡片需脱离左侧面板的层叠上下文（.side-panel 为 z-index:9000 的独立层叠上下文），
+         否则会被常驻的右侧 AI 面板盖住；Teleport 到 body 后 z-index 才能与两侧面板同级比较 -->
+    <Teleport to="body">
     <div v-if="markedPanelVisible" class="marked-panel">
       <div class="marked-header">
         <div class="marked-header-left">
@@ -386,6 +390,7 @@
         <p v-else class="marked-empty">暂无收藏：在笔记卡片中文区右键即可收藏该卡片</p>
       </div>
     </div>
+    </Teleport>
     <!-- 笔记英文行右键 → 批注工具栏（与正文同款：黄色高亮 / 红色下划线） -->
     <AnnotToolbar
       :visible="noteAnnotToolbarVisible"
@@ -966,7 +971,12 @@ export default {
         this.saving = false
       }
     },
-    // 右键单击复制词汇内容到剪贴板（兼容无 Clipboard API 的降级方案）
+    // 右键词汇前阻止默认 mousedown，保留正文里已有的选区（否则右键点击会清空正文选区）
+    onVocabMouseDown(e) {
+      if (e && e.button === 2) e.preventDefault()
+    },
+    // 右键单击复制词汇内容到剪贴板（兼容无 Clipboard API 的降级方案）；
+    // 若正文中已有选中内容，复制后在鼠标位置打开正文批注工具栏（对正文选区高亮 / 下划线 / 朗读 / AI）
     async copyVocab(v, e) {
       const text = this.normalizeQuotes(String(v || '').trim())
       if (!text) return
@@ -996,6 +1006,8 @@ export default {
       }
       // 在右键位置附近轻提示结果
       if (ok) this.showTip('已复制：' + text, e.clientX, e.clientY, 1200)
+      const b = this.bridge()
+      if (b && b.openBodyAnnotToolbar && e) b.openBodyAnnotToolbar(e.clientX, e.clientY)
     },
     // 判断某个词汇项是否被标记为重点
     isMarked(noteIndex, v) {
@@ -3021,7 +3033,8 @@ export default {
    汇总所有被标记为重点的词汇项；红色系与重点标记一致；内容只读，不可在此修改标记。 */
 .marked-panel {
   position: fixed;
-  z-index: 210;
+  /* 高于两侧常驻侧栏（.side-panel z-index:9000）；已 Teleport 到 body，不再受左侧面板层叠上下文限制 */
+  z-index: 9300;
   /* 顶满整个网页（宽 100vw、高 100vh），不居中留边 */
   left: 0;
   top: 0;
